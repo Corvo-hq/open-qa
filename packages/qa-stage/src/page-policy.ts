@@ -1,0 +1,155 @@
+import { z } from "zod";
+import type { BrowserContext, Page } from "playwright";
+import { idSchema } from "@corvo/qa-engine/protocol";
+import { targetSchema, targetAllowsUrl } from "@corvo/qa-engine";
+import { StageError } from "./drivers";
+
+const originSchema = z.url().refine((value) => {
+  if (!URL.canParse(value)) return false;
+  const url = new URL(value);
+  return ["http:", "https:"].includes(url.protocol) && url.origin === value;
+}, "Allowed origins must be exact HTTP(S) origins without a trailing slash");
+export const pageConfigSchema = z
+  .strictObject({
+    target: z.enum(["dev", "staging", "prod"]),
+    allowedOrigins: z.array(originSchema).default([]),
+    allowedHosts: targetSchema.shape.allow.optional(),
+    targetOrigin: originSchema.optional(),
+    access: z
+      .strictObject({
+        origin: originSchema.refine(
+          (value) => value.startsWith("https://"),
+          "Access requires HTTPS"
+        ),
+        clientId: z.string().min(3).max(4096),
+        clientSecret: z.string().min(3).max(4096),
+      })
+      .optional(),
+    headed: z.boolean().default(false),
+    timeoutMs: z.number().int().min(100).max(60000).default(10000),
+    permissions: z.record(idSchema, z.array(idSchema)).default({}),
+  })
+  .refine(
+    (value) => value.allowedOrigins.length > 0 || !!value.allowedHosts?.length,
+    "At least one allowed origin or host is required"
+  )
+  .refine(
+    (value) => !value.allowedHosts?.length || !!value.targetOrigin,
+    "Host allow lists require a target origin to constrain protocol and port"
+  );
+export type PageConfig = z.infer<typeof pageConfigSchema>;
+
+export function assertPageUrl(value: string, config: PageConfig): void {
+  const url = new URL(value);
+  if (
+    !["http:", "https:"].includes(url.protocol) ||
+    !(
+      config.allowedOrigins.includes(url.origin) ||
+      (config.targetOrigin &&
+        config.allowedHosts &&
+        targetAllowsUrl({ url: config.targetOrigin, allow: config.allowedHosts }, value))
+    ) ||
+    url.username ||
+    url.password
+  )
+    throw new StageError(403, "url_forbidden", "URL is outside the allowed origins");
+}
+
+export async function installPagePolicy(context: BrowserContext, config: PageConfig, page: Page) {
+  await context.route("**/*", async (route) => {
+    const request = route.request();
+    try {
+      // A popup's first navigation can precede its page event. Refuse it before
+      // any request/redirect escapes the managed page's CDP guard.
+      if (request.isNavigationRequest() && request.frame().page() !== page)
+        throw new Error("Unmanaged popup navigation");
+      assertPageUrl(request.url(), config);
+      if (config.target === "prod" && !["GET", "HEAD", "OPTIONS"].includes(request.method())) {
+        await route.abort("blockedbyclient");
+        return;
+      }
+      const headers = { ...request.headers() };
+      delete headers["cf-access-client-id"];
+      delete headers["cf-access-client-secret"];
+      if (config.access && new URL(request.url()).origin === config.access.origin) {
+        headers["cf-access-client-id"] = config.access.clientId;
+        headers["cf-access-client-secret"] = config.access.clientSecret;
+      }
+      await route.continue({ headers });
+    } catch {
+      await route.abort("blockedbyclient").catch(() => {});
+    }
+  });
+  await context.routeWebSocket("**/*", (socket) => {
+    try {
+      const url = new URL(socket.url());
+      url.protocol = url.protocol === "wss:" ? "https:" : "http:";
+      assertPageUrl(url.href, config);
+      if (config.target === "prod") throw new Error("Production sockets are read-only");
+      socket.connectToServer();
+    } catch {
+      socket.close();
+    }
+  });
+}
+
+export const storageStateSchema = z.strictObject({
+  cookies: z.array(
+    z.strictObject({
+      name: z.string(),
+      value: z.string(),
+      domain: z.string(),
+      path: z.string(),
+      expires: z.number(),
+      httpOnly: z.boolean(),
+      secure: z.boolean(),
+      sameSite: z.enum(["Strict", "Lax", "None"]),
+      partitionKey: z.string().optional(),
+    })
+  ),
+  origins: z.array(
+    z.strictObject({
+      origin: originSchema,
+      localStorage: z.array(z.strictObject({ name: z.string(), value: z.string() })),
+    })
+  ),
+});
+
+export async function installRedirectPolicy(page: Page, config: PageConfig) {
+  const session = await page.context().newCDPSession(page);
+  // Playwright's routes only see the first URL of a redirect chain. Chromium's
+  // response interception sees every hop before the next request is sent.
+  session.on("Fetch.requestPaused", (event) => {
+    void (async () => {
+      try {
+        assertPageUrl(event.request.url, config);
+        const location = event.responseHeaders?.find(
+          (header) => header.name.toLowerCase() === "location"
+        )?.value;
+        if (
+          event.responseStatusCode &&
+          event.responseStatusCode >= 300 &&
+          event.responseStatusCode < 400 &&
+          location
+        ) {
+          const destination = new URL(location, event.request.url);
+          assertPageUrl(destination.href, config);
+          // Route headers persist across redirects. Never forward service tokens
+          // from the credential origin to another (even allowlisted) origin.
+          if (
+            config.access &&
+            new URL(event.request.url).origin === config.access.origin &&
+            destination.origin !== config.access.origin
+          )
+            throw new Error("Access credentials cannot follow cross-origin redirects");
+        }
+        await session.send("Fetch.continueResponse", { requestId: event.requestId });
+      } catch {
+        await session
+          .send("Fetch.failRequest", { requestId: event.requestId, errorReason: "BlockedByClient" })
+          .catch(() => {});
+      }
+    })();
+  });
+  await session.send("Fetch.enable", { patterns: [{ urlPattern: "*", requestStage: "Response" }] });
+}

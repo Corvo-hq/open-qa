@@ -1,0 +1,291 @@
+@custom-variant dark (&:is([data-theme="dark"] *));
+
+@custom-variant data-open {
+  &:where([data-state="open"]),
+  &:where([data-open]:not([data-open="false"])) {
+    @slot;
+  }
+}
+
+@custom-variant data-closed {
+  &:where([data-state="closed"]),
+  &:where([data-closed]:not([data-closed="false"])) {
+    @slot;
+  }
+}
+
+@custom-variant data-active {
+  &:where([data-state="active"]),
+  &:where([data-active]:not([data-active="false"])) {
+    @slot;
+  }
+}
+
+@custom-variant data-disabled {
+  &:where([data-state="disabled"]),
+  &:where([data-disabled]:not([data-disabled="false"])) {
+    @slot;
+  }
+}
+
+/* A screen with no hover (a phone): what a pointer finds on hover shows
+   there all the time (`opacity-0 group-hover:opacity-100
+   no-hover:opacity-100`), or a thumb can't reach it (DESIGN.md › Layout). */
+@custom-variant no-hover {
+  @media (hover: none) {
+    @slot;
+  }
+}
+
+:root {
+  --measure-reading: 680px;
+  /* Toasts sit 24 px above the bottom on desktop; on a phone, below,
+     they sit over the home indicator or a pinned bar. */
+  --toast-bottom: 24px;
+}
+
+/* Consumers write --toast-floor on [data-cv-toaster]. Keep this selector
+   contract with the toaster when components move into this package in N1b. */
+@media (width < 48rem) {
+  [data-cv-toaster] {
+    --toast-bottom: var(--toast-floor, calc(16px + env(safe-area-inset-bottom, 0px)));
+  }
+}
+
+/* Type steps, radii and motion (DESIGN.md › Type, Space and shape, Motion).
+   tailwind-merge needs these names: keep src/tokens.ts in sync. */
+@theme {
+  --text-micro: 0.6875rem;
+  --text-micro--line-height: 0.875rem;
+  --text-caption: 0.75rem;
+  --text-caption--line-height: 1rem;
+  --text-small: 0.8125rem;
+  --text-small--line-height: 1.25rem;
+  --text-body: 0.875rem;
+  --text-body--line-height: 1.25rem;
+  --text-prose: 0.9375rem;
+  --text-prose--line-height: 1.5rem;
+  --text-title-s: 1rem;
+  --text-title-s--line-height: 1.5rem;
+  --text-title: 1.25rem;
+  --text-title--line-height: 1.75rem;
+  --text-display: 1.5rem;
+  --text-display--line-height: 2rem;
+  --text-large-title: 1.75rem;
+  --text-large-title--line-height: 2.125rem;
+  /* Phone only (DESIGN.md › Type): below 768 or in a phone-only piece. */
+  --text-phone-count: 0.6875rem;
+  --text-phone-count--line-height: 1.125rem;
+  --text-phone-meta: 0.8125rem;
+  --text-phone-meta--line-height: 1.125rem;
+  --text-phone-body: 0.9375rem;
+  --text-phone-body--line-height: 1.25rem;
+  --text-phone-action: 1rem;
+  --text-phone-action--line-height: 1.375rem;
+  --text-phone-prose: 1rem;
+  --text-phone-prose--line-height: 1.625rem;
+
+  --radius-xs: 2px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+  --radius-2xl: 16px;
+
+  --ease-enter: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+  --default-transition-duration: 80ms;
+
+  --animate-cv-fade-in: cv-fade-in 120ms var(--ease-enter);
+  --animate-cv-fade-out: cv-fade-out 120ms var(--ease-exit);
+  /* The keyboard sets --cv-entrance-scale to 0 (@layer base below). */
+  --animate-cv-menu-in: cv-menu-in calc(200ms * var(--cv-entrance-scale, 1)) var(--ease-enter);
+  --animate-cv-pop-in: cv-pop-in calc(200ms * var(--cv-entrance-scale, 1)) var(--ease-enter);
+  --animate-cv-sheet-up: cv-sheet-up calc(280ms * var(--cv-entrance-scale, 1)) var(--ease-enter);
+  --animate-cv-drawer-in: cv-drawer-in calc(280ms * var(--cv-entrance-scale, 1)) var(--ease-enter);
+  --animate-cv-tint: cv-tint 600ms var(--ease-exit);
+  /* The caller sets animation-duration to the time left. */
+  --animate-cv-drain: cv-drain linear forwards;
+}
+
+/* Bottom padding over the home indicator, for anything pinned to the bottom
+   of the screen: `pb-safe-2` is 8 px plus the inset, which is 0 on a
+   desktop and when viewport-fit=cover is absent. */
+@utility pb-safe-* {
+  padding-bottom: calc(var(--spacing) * --value(integer) + env(safe-area-inset-bottom, 0px));
+}
+
+/* A control drawn smaller than a thumb keeps a 44 x 44 target: its ::after
+   reaches past its edges, and nothing moves. Written `max-md:tap-target`,
+   since 44 is the phone's minimum (DESIGN.md › Layout); it makes the
+   control `position: relative`. */
+@utility tap-target {
+  position: relative;
+  &::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: max(100%, 44px);
+    height: max(100%, 44px);
+    transform: translate(-50%, -50%);
+  }
+}
+
+@layer base {
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+  html,
+  body {
+    margin: 0;
+    padding: 0;
+  }
+  html {
+    scrollbar-gutter: stable;
+  }
+  body {
+    /* With viewport-fit=cover, keep content clear of the notch in landscape.
+       These insets are 0 when the viewport does not extend under it. */
+    padding-right: env(safe-area-inset-right, 0px);
+    padding-left: env(safe-area-inset-left, 0px);
+    background: var(--canvas);
+    color: var(--fg);
+    font-family: var(--font-sans);
+    font-size: var(--text-body);
+    line-height: var(--text-body--line-height);
+    font-feature-settings: "ss01", "cv11", "cv01";
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  ::selection {
+    background: var(--fg);
+    color: var(--canvas);
+  }
+  ::placeholder {
+    color: var(--fg-3);
+    opacity: 1;
+  }
+  :focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+  /* Action-sheet and command-menu selectors are component contracts; keep
+     them with their components when those move into this package in N1b. */
+  :is(
+    [role="option"],
+    [role="menuitem"],
+    [role="menuitemradio"],
+    [role="menuitemcheckbox"],
+    [data-slot="action-sheet-item"],
+    [cmdk-item]
+  ):focus-visible {
+    outline-offset: -2px;
+  }
+  a {
+    color: inherit;
+    text-decoration: none;
+  }
+  hr {
+    border: 0;
+    border-top: 1px solid var(--hairline);
+  }
+
+  /* DESIGN.md › Motion: no movement, only short fades. */
+  @media (prefers-reduced-motion: reduce) {
+    :root {
+      --animate-cv-menu-in: cv-fade-in calc(120ms * var(--cv-entrance-scale, 1)) linear;
+      --animate-cv-pop-in: cv-fade-in calc(120ms * var(--cv-entrance-scale, 1)) linear;
+      --animate-cv-sheet-up: cv-fade-in calc(120ms * var(--cv-entrance-scale, 1)) linear;
+      --animate-cv-drawer-in: cv-fade-in calc(120ms * var(--cv-entrance-scale, 1)) linear;
+      --animate-cv-tint: cv-tint 120ms linear;
+      --animate-cv-drain: none;
+    }
+    *,
+    *::before,
+    *::after {
+      transition-duration: 0s !important;
+    }
+  }
+
+  /* Anything opened from the keyboard appears in place; only what a click
+     opened moves in. Consumers set data-input. Only the length
+     goes to 0: a new animation name would replay the entrance on whatever is
+     already open. */
+  :root[data-input="keyboard"] {
+    --cv-entrance-scale: 0;
+  }
+}
+
+@keyframes cv-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes cv-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes cv-menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+@keyframes cv-pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+}
+
+@keyframes cv-sheet-up {
+  from {
+    transform: translateY(100%);
+  }
+}
+
+@keyframes cv-drawer-in {
+  from {
+    transform: translateX(-100%);
+  }
+}
+
+@keyframes cv-tint {
+  from {
+    background-color: var(--surface-3);
+  }
+  to {
+    background-color: transparent;
+  }
+}
+
+@keyframes cv-drain {
+  from {
+    width: 100%;
+  }
+  to {
+    width: 0%;
+  }
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--hairline-strong);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--control-border);
+}

@@ -1,0 +1,19 @@
+name: open-qa
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: qa
+      POSTGRES_PASSWORD: qa-local-only
+      POSTGRES_DB: corvo_qa
+    ports:
+      - "127.0.0.1:${QA_POSTGRES_PORT:-55437}:5432"
+    volumes:
+      - qa-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U qa -d corvo_qa"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+volumes:
+  qa-postgres:

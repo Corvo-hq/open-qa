@@ -1,0 +1,157 @@
+// JIT consumers need the CSS declaration even when they do not include this package's tsconfig.
+// eslint-disable-next-line @typescript-eslint/triple-slash-reference
+/// <reference path="./style.d.ts" />
+import { Replayer } from "@rrweb/replay";
+import "@rrweb/replay/dist/style.css";
+import "./cursor.css";
+import { replayWindow, runTime, cursorAt, type CursorPoint, type ReplayView } from "./index";
+
+export class ViewPlayer {
+  private player?: Replayer;
+  private speed = 1;
+  private resize: ResizeObserver;
+  private firstTime = 0;
+  private closed = false;
+  private readonly points: CursorPoint[];
+  private cursor?: HTMLElement;
+  constructor(
+    private readonly root: HTMLElement,
+    private readonly view: ReplayView
+  ) {
+    const native = Object.values(view.blocks)
+      .flat()
+      .flatMap((row): CursorPoint[] => {
+        const d = row.event.data;
+        if (row.event.type !== 3 || !d || typeof d !== "object" || Array.isArray(d)) return [];
+        if (d.source === 1 && Array.isArray(d.positions))
+          return d.positions.flatMap((p) =>
+            p &&
+            typeof p === "object" &&
+            !Array.isArray(p) &&
+            typeof p.x === "number" &&
+            typeof p.y === "number" &&
+            typeof p.timeOffset === "number"
+              ? [{ t: runTime(view, row) + p.timeOffset, x: p.x, y: p.y, click: false }]
+              : []
+          );
+        if (d.source === 2 && typeof d.x === "number" && typeof d.y === "number")
+          return [{ t: runTime(view, row), x: d.x, y: d.y, click: d.type === 2 }];
+        return [];
+      })
+      .sort((a, b) => a.t - b.t);
+    this.points = [
+      ...native,
+      ...(view.timeline?.cursors ?? []).filter(
+        (p, i, points) => !native.some((n) => n.t >= (points[i - 1]?.t ?? p.t - 250) && n.t <= p.t)
+      ),
+    ].sort((a, b) => a.t - b.t);
+    this.resize = new ResizeObserver(() => this.fit());
+    this.resize.observe(root);
+  }
+  seek(t: number, playing = false) {
+    this.resize.observe(this.root);
+    const timeline = this.view.timeline;
+    if (timeline && t < timeline.openedAt) {
+      this.player?.destroy();
+      this.player = undefined;
+      this.root.textContent = "Not opened yet";
+      return;
+    }
+    this.closed = timeline?.closedAt != null && t >= timeline.closedAt;
+    if (this.closed) {
+      t = timeline!.closedAt!;
+      playing = false;
+    }
+    this.player?.destroy();
+    this.player = undefined;
+    this.root.replaceChildren();
+    this.cursor = undefined;
+    const events = replayWindow(this.view, t, playing);
+    if (events.length < 2) {
+      this.root.textContent = "Waiting for recording";
+      return;
+    }
+    // The boundary is validated on ingestion; rrweb's union is narrower than its JSON wire type.
+    this.player = new Replayer(events as ConstructorParameters<typeof Replayer>[0], {
+      root: this.root,
+      useVirtualDom: false,
+      showWarning: false,
+      showDebug: false,
+      UNSAFE_replayCanvas: false,
+      mouseTail: true,
+      skipInactive: false,
+      loadTimeout: 0,
+      speed: this.speed,
+    });
+    const offset = Math.max(0, t - events[0].timestamp) + 0.01;
+    this.firstTime = events[0].timestamp;
+    if (playing) this.player.play(offset);
+    else this.player.pause(offset);
+    this.fit();
+    const wrapper = this.root.querySelector<HTMLElement>(".replayer-wrapper");
+    if (wrapper) {
+      for (const mouse of wrapper.querySelectorAll<HTMLElement>(".replayer-mouse"))
+        mouse.style.visibility = "hidden";
+      this.cursor = document.createElement("div");
+      this.cursor.className = "replayer-mouse open-qa-cursor";
+      this.cursor.setAttribute("aria-hidden", "true");
+      wrapper.append(this.cursor);
+      this.drawCursor(t);
+    }
+    if (this.closed) {
+      const label = document.createElement("p");
+      label.textContent = "View ended";
+      label.style.cssText =
+        "position:absolute;bottom:0;left:0;margin:0;padding:4px 8px;background:Canvas;color:CanvasText";
+      this.root.style.position = "relative";
+      this.root.append(label);
+    }
+  }
+  advance(t: number) {
+    if (this.view.timeline?.closedAt != null && t >= this.view.timeline.closedAt) {
+      if (!this.closed) this.seek(this.view.timeline.closedAt, false);
+      return;
+    }
+    if (!this.player) this.seek(t, true);
+    else if (Math.abs(this.firstTime + this.player.getCurrentTime() - t) > 100) this.seek(t, true);
+    this.drawCursor(t);
+  }
+  private drawCursor(t: number) {
+    if (!this.cursor) return;
+    const point = cursorAt(this.points, t);
+    this.cursor.hidden = !point;
+    if (point) {
+      this.cursor.style.left = `${point.x}px`;
+      this.cursor.style.top = `${point.y}px`;
+      this.cursor.classList.toggle("active", point.click);
+      this.cursor.dataset.click = String(point.click);
+    }
+  }
+  setSpeed(speed: number) {
+    this.speed = speed;
+    this.player?.setConfig({ speed });
+  }
+  private fit() {
+    const wrapper = this.root.querySelector<HTMLElement>(".replayer-wrapper");
+    const frame = this.root.querySelector<HTMLIFrameElement>("iframe, [data-rrweb-surface]");
+    if (!wrapper || !frame) return;
+    const width = Number(frame.width) || this.view.viewport.width;
+    const height = Number(frame.height) || this.view.viewport.height;
+    if (frame.hasAttribute("data-rrweb-surface")) {
+      frame.style.width = `${width}px`;
+      frame.style.height = `${height}px`;
+    }
+    const scale = Math.min(1, this.root.clientWidth / width);
+    wrapper.style.transformOrigin = "top left";
+    wrapper.style.transform = `scale(${scale})`;
+    this.root.style.height = `${height * scale}px`;
+  }
+  destroy() {
+    try {
+      this.player?.destroy();
+    } finally {
+      this.player = undefined;
+      this.resize.disconnect();
+    }
+  }
+}

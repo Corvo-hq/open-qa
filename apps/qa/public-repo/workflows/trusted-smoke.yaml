@@ -1,0 +1,56 @@
+name: Trusted paid smoke
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: BYO service to exercise (incurs charges)
+        type: choice
+        options: [provider, e2b]
+      confirm_cost:
+        description: I accept provider costs and will check cleanup after cancellation
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: trusted-smoke
+  cancel-in-progress: false
+jobs:
+  smoke:
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.confirm_cost &&
+      github.repository == vars.RELEASE_REPOSITORY &&
+      github.ref == 'refs/heads/main' && github.ref_protected
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: paid-smoke
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          cache: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --dir apps/qa exec playwright install --with-deps chromium
+      - name: BYO provider smoke
+        if: inputs.target == 'provider'
+        env:
+          QA_PI_SMOKE: "1"
+          OPENAI_API_KEY: ${{ secrets.SMOKE_OPENAI_API_KEY }}
+          OPENAI_BASE_URL: ${{ vars.SMOKE_OPENAI_BASE_URL }}
+          SMOKE_MODEL: ${{ vars.SMOKE_MODEL }}
+        run: >-
+          pnpm --dir apps/qa smoke:pi-heal
+          --model "$SMOKE_MODEL" --directory "$RUNNER_TEMP/paid-smoke"
+      - name: BYO E2B cloud smoke
+        if: inputs.target == 'e2b'
+        env:
+          QA_E2B_API_KEY: ${{ secrets.SMOKE_E2B_API_KEY }}
+          QA_STAGE_IMAGE_TAG: ${{ vars.SMOKE_STAGE_IMAGE_TAG }}
+        run: pnpm --dir apps/qa smoke:e2b --run

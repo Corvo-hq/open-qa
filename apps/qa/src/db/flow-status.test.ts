@@ -1,0 +1,940 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { QaDatabase, migrateQa } from "./database";
+import { postgresFixture } from "./testing/postgres";
+import { PgFlowStatus } from "./flow-status";
+import { PgResultNotifications } from "../worker/result-notifications";
+import type { ResultTransports } from "../result-notifier";
+import { quarantineCommand } from "../quarantine-command";
+import { compile, parseFlow, type ClassificationStore } from "@corvo/qa-engine";
+import type { Classification } from "@corvo/qa-engine/protocol";
+import { FakeExecutor, FakeStage, MemoryRunStore, ScriptedRuntime } from "@corvo/qa-engine/testing";
+import { createEngine } from "../engine";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { runCommand } from "../run-command";
+import { lifecycleCommand } from "../lifecycle-command";
+
+let fixture: Awaited<ReturnType<typeof postgresFixture>>;
+let a: QaDatabase;
+let b: QaDatabase;
+const send = vi.fn<ResultTransports["discord"]["send"]>(async () => {});
+const status = vi.fn<ResultTransports["github"]["status"]>(async () => {});
+const transports: ResultTransports = {
+  discord: { send },
+  github: {
+    appId: 1,
+    status,
+    comments: async () => ({ comments: [] }),
+    createComment: vi.fn(async () => {}),
+    updateComment: vi.fn(async () => {}),
+  },
+};
+const delivery = (db = a) =>
+  new PgResultNotifications(db, {
+    projects: ["project"],
+    transports: () => transports,
+    presentation: async () => ({ publicOrigins: [], runs: {} }),
+    onError: () => {},
+  });
+// Quarantine applies to active flows; these cases adopt each flow before recording it.
+class ActiveFlowStatus extends PgFlowStatus {
+  override async record(input: Parameters<PgFlowStatus["record"]>[0]) {
+    await this.baseline([input.flow], "baseline-test");
+    return super.record(input);
+  }
+}
+const store = (db = a, project = "project") => new ActiveFlowStatus(db, project);
+const record = (
+  id: string,
+  category: "flaky" | "env" | null = "flaky",
+  flow = "public-site.home"
+) => store().record({ flow, executionId: id, category, verdict: "passed", owner: "qa-owner" });
+
+beforeAll(async () => {
+  fixture = await postgresFixture();
+  if (!fixture) throw new Error("Flow status tests require local Docker PostgreSQL");
+  a = new QaDatabase(fixture.url);
+  b = new QaDatabase(fixture.url);
+  await migrateQa(a);
+}, 120_000);
+afterAll(async () => {
+  await Promise.all([a?.close(), b?.close()]);
+  await fixture?.cleanup();
+});
+describe("persistent flow quarantine", () => {
+  beforeEach(async () => {
+    await a.pool.query(
+      "TRUNCATE qa.flow_statuses,qa.flow_results,qa.quarantine_notifications,qa.batches,qa.runs CASCADE"
+    );
+    vi.clearAllMocks();
+  });
+  it("resets on pass, counts each completed execution once across connections, and isolates projects", async () => {
+    await record("one");
+    await record("two");
+    await record("pass", null);
+    expect(await store().get("public-site.home")).toMatchObject({
+      status: "active",
+      flakyStreak: 0,
+    });
+    await record("three");
+    await record("four");
+    await Promise.all([
+      record("five"),
+      store(b).record({
+        flow: "public-site.home",
+        executionId: "five",
+        verdict: "passed",
+        category: "flaky",
+      }),
+    ]);
+    expect(await store(b).get("public-site.home")).toMatchObject({
+      status: "quarantined",
+      flakyStreak: 3,
+      owner: "qa-owner",
+    });
+    expect(await store(a, "other").list()).toEqual([]);
+    expect((await a.pool.query("SELECT * FROM qa.quarantine_notifications")).rowCount).toBe(1);
+    await record("six", null);
+    expect(await store().get("public-site.home")).toMatchObject({
+      status: "quarantined",
+      flakyStreak: 0,
+    });
+  });
+  it("sends one owner entry notice, suppresses quarantined results, and completes a non-blocking commit status", async () => {
+    await record("one");
+    await record("two");
+    await record("three");
+    await a.pool.query(
+      "INSERT INTO qa.batches(project_id,id,trigger) VALUES('project','batch','staging')"
+    );
+    await a.pool.query(
+      "INSERT INTO qa.runs(project_id,id,batch_id,flow,started_at,verdict) VALUES('project','three','batch','public-site.home',0,'failed')"
+    );
+    await a.pool.query(
+      "INSERT INTO qa.jobs(project_id,id,run_id,state,cleaned_at) VALUES('project','job','three','done',clock_timestamp())"
+    );
+    await delivery().enqueue("project", "batch", {
+      source: "staging",
+      target: "staging",
+      commit: "a".repeat(40),
+      repository: "example/product",
+    });
+    await Promise.all([delivery().drain(), delivery(b).drain()]);
+    await delivery().drain();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0]?.[0]).toMatchObject({
+      content: expect.stringContaining("qa-owner"),
+      allowedMentions: { parse: [] },
+    });
+    expect(status).toHaveBeenCalledTimes(1);
+    expect(status.mock.calls[0]?.[0]).toMatchObject({
+      state: "success",
+      description: expect.stringContaining("1 quarantined"),
+    });
+    expect(
+      (await a.pool.query("SELECT verdict FROM qa.runs WHERE id='three'")).rows[0].verdict
+    ).toBe("failed");
+    // A later release cannot make this historical result blocking or noisy.
+    await store().release("public-site.home");
+    expect(await record("three")).toEqual({ quarantined: true, status: "active" });
+    await delivery().drain();
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+  it("quarantines on the third actual classified retry and suppresses engine notifications immediately", async () => {
+    const plan = compile(
+      parseFlow({
+        key: "smoke",
+        tier: "T1",
+        name: "Smoke",
+        story: "Read page",
+        record: [],
+        actors: { visitor: { views: ["web"] } },
+        views: { web: { surface: "web" } },
+        steps: [{ do: "Read page", expect: [{ "web.visible": { text: "Hello" } }] }],
+      })
+    );
+    const saved = new Map<string, Classification>();
+    const classifications: ClassificationStore = {
+      saveClassification: async (id, value) => {
+        saved.set(id, value);
+      },
+      getClassification: async (id) => ({ classification: saved.get(id) ?? null, labels: [] }),
+      labelClassification: async () => {
+        throw new Error("No manual labels in this fixture");
+      },
+    };
+    const notify = vi.fn(async () => {});
+    const runs = new MemoryRunStore();
+    for (let execution = 1; execution <= 4; execution++) {
+      let attempt = 0;
+      const result = await createEngine({
+        root: ".",
+        target: { url: "https://example.test" },
+        brief: { qaMd: "Fixture", personas: {} },
+        executor: new FakeExecutor(),
+        connectStage: () => new FakeStage(undefined, [{ passed: ++attempt === 2, evidence: {} }]),
+        runtime: new ScriptedRuntime([[{ kind: "turn_end", reason: "done" }]]),
+        credentials: { resolve: async () => ({ mode: "inherit-login" }) },
+        runStore: runs,
+        classifications,
+        targetRevision: async () => "a".repeat(40),
+        flowStatus: store(),
+        notifier: { notify },
+        classificationOwners: { flowOwner: "owner", areaOwner: "area" },
+        retries: 1,
+        replay: "off",
+        replayCache: {
+          latest: async () => undefined,
+          history: async () => [],
+          append: async (entry) => ({ ...entry, version: 1 }),
+        },
+      }).run(plan);
+      expect(result).toMatchObject({
+        verdict: "passed",
+        category: "flaky",
+        quarantined: execution >= 3,
+      });
+      expect(result.runs).toHaveLength(2);
+    }
+    expect(notify).toHaveBeenCalledTimes(2);
+    expect(await runs.listRuns(20)).toHaveLength(8);
+    await delivery().drain();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0]?.[0].content).toContain("Owner: owner");
+    expect(await store().get("smoke")).toMatchObject({ status: "quarantined", flakyStreak: 4 });
+  });
+  it("counts each repeat iteration, quarantines mid-repeat, and includes retry passes in the pass rate", async () => {
+    const root = await mkdtemp(join(tmpdir(), "qa-repeat-policy-"));
+    const saved = new Map<string, Classification>();
+    const classifications: ClassificationStore = {
+      saveClassification: async (id, value) => {
+        saved.set(id, value);
+      },
+      getClassification: async (id) => ({ classification: saved.get(id) ?? null, labels: [] }),
+      labelClassification: async () => {
+        throw new Error("No labels in fixture");
+      },
+    };
+    try {
+      await writeFile(
+        join(root, "config.yaml"),
+        JSON.stringify({
+          projectId: "project",
+          targets: {
+            local: { url: "http://localhost:3000", allow: ["localhost"], revision: "a".repeat(40) },
+          },
+        })
+      );
+      await writeFile(
+        join(root, "smoke.flow.yaml"),
+        JSON.stringify({
+          key: "smoke",
+          tier: "T1",
+          name: "Smoke",
+          story: "Read",
+          record: [],
+          actors: { visitor: { views: ["web"] } },
+          views: { web: { surface: "web" } },
+          steps: [{ do: "Read", expect: [{ "web.visible": { text: "Hello" } }] }],
+        })
+      );
+      await store().baseline(["smoke"], "baseline-test");
+      let stages = 0;
+      const runs = new MemoryRunStore();
+      const lines: string[] = [];
+      expect(
+        await runCommand(
+          root,
+          { root, repeat: 4 },
+          {
+            flowStatus: store(),
+            classifications,
+            runStore: runs,
+            executor: new FakeExecutor(),
+            runtime: new ScriptedRuntime([[{ kind: "turn_end", reason: "done" }]]),
+            connectStage: () =>
+              new FakeStage(undefined, [{ passed: ++stages % 2 === 0, evidence: {} }]),
+            output: (line) => lines.push(line),
+          }
+        )
+      ).toBe(0);
+      expect(stages).toBe(8);
+      expect(await runs.listRuns(20)).toHaveLength(8);
+      expect(lines.filter((line) => line.includes("result is non-blocking"))).toHaveLength(2);
+      expect(lines.join("\n")).toContain("4/4 passed (100.0%)");
+      expect(await store().get("smoke")).toMatchObject({
+        flakyStreak: 4,
+        status: "quarantined",
+        latestRepeat: {
+          requested: 4,
+          runs: Array.from({ length: 4 }, () =>
+            expect.objectContaining({ category: "flaky", verdict: "passed" })
+          ),
+        },
+      });
+      expect((await a.pool.query("SELECT * FROM qa.quarantine_notifications")).rowCount).toBe(1);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+  it("retries an entry notification without re-enqueuing it and allows one new notice after release", async () => {
+    await record("one");
+    await record("two");
+    await record("three");
+    send.mockRejectedValueOnce(new Error("private transport details"));
+    await expect(delivery().drain()).rejects.toThrow("QA result delivery failed");
+    expect(
+      (await a.pool.query("SELECT attempts,completed_at FROM qa.quarantine_notifications")).rows[0]
+    ).toMatchObject({ attempts: 1, completed_at: null });
+    await a.pool.query("UPDATE qa.quarantine_notifications SET available_at=clock_timestamp()");
+    await delivery().drain();
+    await delivery().drain();
+    expect(send).toHaveBeenCalledTimes(2);
+    await store().release("public-site.home");
+    await record("four");
+    await record("five");
+    await record("six");
+    await delivery().drain();
+    expect(send).toHaveBeenCalledTimes(3);
+  });
+  it("continues due entry receipts when both transport and logger fail", async () => {
+    for (const flow of ["first", "second"])
+      for (let n = 0; n < 3; n++) await record(`${flow}-${n}`, "flaky", flow);
+    send.mockRejectedValueOnce(new Error("synthetic transport detail"));
+    const notifications = new PgResultNotifications(a, {
+      projects: ["project"],
+      transports: () => transports,
+      presentation: async () => ({ publicOrigins: [], runs: {} }),
+      onError: () => {
+        throw new Error("synthetic logger detail");
+      },
+    });
+    await expect(notifications.drain()).rejects.toThrow("QA result delivery failed");
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(
+      (
+        await a.pool.query(
+          "SELECT attempts,completed_at IS NOT NULL AS completed FROM qa.quarantine_notifications ORDER BY flow"
+        )
+      ).rows
+    ).toEqual([
+      { attempts: 1, completed: false },
+      { attempts: 0, completed: true },
+    ]);
+  });
+  it("reports safe retry and abandonment diagnostics and never attempts a sixth delivery", async () => {
+    const flow = "https://example.test/private?token=synthetic-token";
+    for (let n = 0; n < 3; n++) await record(`unsafe-${n}`, "flaky", flow);
+    const logs: string[] = [];
+    const notifications = new PgResultNotifications(a, {
+      projects: ["project"],
+      transports: () => transports,
+      presentation: async () => ({ publicOrigins: [], runs: {} }),
+      onError: (message) => logs.push(message),
+    });
+    send.mockRejectedValue(new Error("https://example.test/?token=synthetic-provider-token"));
+    try {
+      for (let attempt = 1; attempt <= 5; attempt++) {
+        await a.pool.query("UPDATE qa.quarantine_notifications SET available_at=clock_timestamp()");
+        await expect(notifications.drain()).rejects.toThrow("QA result delivery failed");
+        expect(logs.at(-1)).toContain(`attempt=${attempt}`);
+      }
+      await notifications.drain();
+      expect(send).toHaveBeenCalledTimes(5);
+      expect(logs[0]).toMatch(
+        /QA_QUARANTINE_DELIVERY_RETRY project=project flow=[a-f0-9]{64} generation=1 attempt=1 retryDelaySeconds=60/
+      );
+      expect(logs.at(-1)).toMatch(
+        /QA_QUARANTINE_DELIVERY_ABANDONED project=project flow=[a-f0-9]{64} generation=1 attempt=5/
+      );
+      expect(logs.join("\n")).not.toMatch(/https:|synthetic|token=/);
+      expect(
+        (
+          await a.pool.query(
+            "SELECT attempts,abandoned_at IS NOT NULL AS abandoned FROM qa.quarantine_notifications"
+          )
+        ).rows
+      ).toEqual([{ attempts: 5, abandoned: true }]);
+    } finally {
+      send.mockResolvedValue(undefined);
+    }
+  });
+  it("leaves an already active flow's streak intact and reports release as a no-op", async () => {
+    await record("first");
+    expect(await store().release("public-site.home")).toBeUndefined();
+    const output: string[] = [];
+    expect(
+      await quarantineCommand(
+        "release",
+        "public-site.home",
+        {},
+        { store: store(), output: (line) => output.push(line) }
+      )
+    ).toBe(0);
+    expect(output.join("\n")).toContain("already active");
+    expect(await store().get("public-site.home")).toMatchObject({
+      status: "active",
+      flakyStreak: 1,
+    });
+    await record("second");
+    await record("third");
+    expect(
+      await quarantineCommand(
+        "release",
+        "public-site.home",
+        {},
+        { store: store(), output: (line) => output.push(line) }
+      )
+    ).toBe(0);
+    expect(await store().get("public-site.home")).toMatchObject({
+      status: "active",
+      flakyStreak: 0,
+      latestRepeat: null,
+    });
+    expect(output.join("\n")).toContain("flaky streak reset");
+  });
+  it.each(["pr-label", "new-flow"] as const)(
+    "keeps active failures blocking and quarantined-only %s results silent",
+    async (source) => {
+      await record("one");
+      await record("two");
+      await record("three");
+      await delivery().drain();
+      vi.clearAllMocks();
+      await a.pool.query(
+        "INSERT INTO qa.batches(project_id,id,trigger) VALUES('project','mixed','staging'),('project','silent','pr-label')"
+      );
+      await a.pool.query(`INSERT INTO qa.runs(project_id,id,batch_id,flow,started_at,verdict) VALUES
+      ('project','three','mixed','public-site.home',0,'failed'),
+      ('project','active','mixed','checkout',1,'failed'),
+      ('project','silent','silent','public-site.home',2,'failed')`);
+      await store().record({
+        flow: "checkout",
+        executionId: "active",
+        verdict: "failed",
+        category: "product-bug",
+      });
+      await store().record({
+        flow: "public-site.home",
+        executionId: "silent",
+        verdict: "failed",
+        category: "agent",
+      });
+      await a.pool.query(
+        "INSERT INTO qa.jobs(project_id,id,run_id,state,cleaned_at) SELECT project_id,id,id,'done',clock_timestamp() FROM qa.runs"
+      );
+      const context = {
+        target: "staging" as const,
+        commit: "a".repeat(40),
+        repository: "example/product",
+      };
+      await delivery().enqueue("project", "mixed", { ...context, source: "staging" });
+      await delivery().enqueue("project", "silent", {
+        ...context,
+        source,
+        pullRequest: 12,
+      });
+      await delivery().drain();
+      expect(status).toHaveBeenCalledTimes(1);
+      expect(status.mock.calls[0]?.[0]).toMatchObject({ state: "failure" });
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(send.mock.calls[0]?.[0].content).toContain("1 blocking flow, 1 failed");
+      expect(send.mock.calls[0]?.[0].content).toContain("1 quarantined");
+      expect(transports.github.createComment).not.toHaveBeenCalled();
+      expect(
+        (await a.pool.query("SELECT 1 FROM qa.result_notifications WHERE completed_at IS NULL"))
+          .rowCount
+      ).toBe(0);
+      if (source === "new-flow") {
+        expect(
+          (
+            await a.pool.query(
+              "SELECT outcome FROM qa.result_notification_flows WHERE batch_id='silent'"
+            )
+          ).rows
+        ).toEqual([{ outcome: "superseded" }]);
+        await delivery().drain();
+        expect(transports.github.createComment).not.toHaveBeenCalled();
+      }
+    }
+  );
+  it("suppresses an older pending new-flow result after silent quarantine completion without suppressing other flows", async () => {
+    await record("old-home");
+    await store().record({
+      flow: "checkout",
+      executionId: "old-checkout",
+      verdict: "passed",
+      category: null,
+    });
+    await a.pool.query(`INSERT INTO qa.batches(project_id,id,trigger,created_at) VALUES
+      ('project','old','new-flow',clock_timestamp()-interval '1 hour'),
+      ('project','new','new-flow',clock_timestamp())`);
+    await a.pool.query(`INSERT INTO qa.runs(project_id,id,batch_id,flow,started_at,verdict) VALUES
+      ('project','old-home','old','public-site.home',0,'passed'),
+      ('project','old-checkout','old','checkout',0,'passed'),
+      ('project','new-home','new','public-site.home',1,'passed')`);
+    await a.pool.query(
+      "INSERT INTO qa.jobs(project_id,id,run_id,state,cleaned_at) SELECT project_id,id,id,'done',clock_timestamp() FROM qa.runs"
+    );
+    const context = {
+      source: "new-flow" as const,
+      target: "staging" as const,
+      commit: "a".repeat(40),
+      repository: "example/product",
+      pullRequest: 12,
+    };
+    vi.mocked(transports.github.createComment)
+      .mockRejectedValueOnce(new Error("temporary failure"))
+      .mockRejectedValueOnce(new Error("temporary failure"));
+    await delivery().enqueue("project", "old", context);
+    await expect(delivery().drain()).rejects.toThrow("QA result delivery failed");
+    await record("second-home");
+    await record("new-home");
+    await delivery().enqueue("project", "new", context);
+    await delivery().drain();
+    vi.clearAllMocks();
+    await a.pool.query(
+      "UPDATE qa.result_notification_flows SET available_at=clock_timestamp() WHERE batch_id='old'"
+    );
+    await a.pool.query(
+      "UPDATE qa.result_notifications SET available_at=clock_timestamp() WHERE batch_id='old'"
+    );
+    await delivery().drain();
+    expect(transports.github.createComment).toHaveBeenCalledTimes(1);
+    expect(
+      (
+        await a.pool.query(
+          "SELECT batch_id,flow,outcome FROM qa.result_notification_flows ORDER BY batch_id,flow"
+        )
+      ).rows
+    ).toEqual([
+      { batch_id: "new", flow: "public-site.home", outcome: "superseded" },
+      { batch_id: "old", flow: "checkout", outcome: "delivered" },
+      { batch_id: "old", flow: "public-site.home", outcome: "superseded" },
+    ]);
+    expect(
+      (await a.pool.query("SELECT 1 FROM qa.result_notifications WHERE completed_at IS NULL"))
+        .rowCount
+    ).toBe(0);
+  });
+  it.each([
+    ["checkout.v2", "QA Team", "run_12345678-1234-1234-1234-123456789abc"],
+    ["Checkout_V2 smoke-3", "QA_Team 42", "12345678-1234-1234-1234-123456789abc"],
+    ["_Checkout", "QA Team", "run_12345678-1234-1234-1234-123456789ABC"],
+    ["QA-AKIA-tools", "ASIA Pacific", "run_12345678-1234-1234-1234-123456789abc"],
+    ["docs.example.test", "www-example.test", "run_12345678-1234-1234-1234-123456789abc"],
+    [
+      "QAAKIA0123456789ABCDEF",
+      "AKIA0123456789ABCDEFprod",
+      "run_12345678-1234-1234-1234-123456789abc",
+    ],
+    ["AKIA0123 456789ABCDEF", "QA Team", "run_12345678-1234-1234-1234-123456789abc"],
+  ])(
+    "preserves ordinary entry labels and supported run IDs (%s, %s)",
+    async (flow, owner, runId) => {
+      for (const executionId of ["first", "second", runId])
+        await store().record({ flow, owner, executionId, verdict: "passed", category: "flaky" });
+      await delivery().drain();
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(send.mock.calls[0]![0]).toMatchObject({
+        content: expect.stringContaining(`QA flow quarantined: ${flow}\nOwner: ${owner}\n`),
+        allowedMentions: { parse: [] },
+      });
+      expect(send.mock.calls[0]![0].content).toContain(`Run: ${runId}\n`);
+    }
+  );
+  it.each(
+    [
+      "AKIA0123456789ABCDEF",
+      "ASIA0123456789ABCDEF",
+      "www.example.test",
+      ...[" ", "-", "_", "."].flatMap((separator) => [
+        `QA${separator}AKIA0123456789ABCDEF`,
+        `QA${separator}ASIA0123456789ABCDEF`,
+        `QA${separator}www.example.test`,
+        `AKIA0123456789ABCDEF${separator}QA`,
+        `ASIA0123456789ABCDEF${separator}QA`,
+        `QA${separator}www.example.test${separator}team`,
+      ]),
+    ].flatMap((value) => [
+      { flow: value, owner: "QA Team", safeFlow: "flow", safeOwner: "QA Team" },
+      { flow: "checkout.v2", owner: value, safeFlow: "checkout.v2", safeOwner: "owner" },
+    ])
+  )(
+    "filters embedded AWS keys and www addresses in entry labels ($flow, $owner)",
+    async ({ flow, owner, safeFlow, safeOwner }) => {
+      const runId = "run_12345678-1234-1234-1234-123456789abc";
+      for (const executionId of ["first", "second", runId])
+        await store().record({ flow, owner, executionId, verdict: "passed", category: "flaky" });
+      await delivery().drain();
+      await delivery().drain();
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(send.mock.calls[0]![0]).toMatchObject({
+        content: expect.stringContaining(`QA flow quarantined: ${safeFlow}\nOwner: ${safeOwner}\n`),
+        allowedMentions: { parse: [] },
+      });
+      expect(send.mock.calls[0]![0].content).toContain(`Run: ${runId}\n`);
+      expect(await store().get(flow)).toMatchObject({ flow, owner });
+    }
+  );
+  it.each([
+    ["https://example.test/private?token=synthetic-review-only", "qa-owner"],
+    ["smoke", "https://example.test/private?token=synthetic-review-only"],
+    ["smoke", "Bearer synthetic-review-only"],
+    ["smoke", "sk-synthetic-secret"],
+    ["smoke", "ghp_syntheticReviewOnly012345678901234567890"],
+    ["sk-syntheticReviewOnly012345678901234567890", "sk-syntheticReviewOnly012345678901234567890"],
+    ["smoke", "@everyone\n<@12345>"],
+    ["smoke", "TOKEN synthetic-review-only"],
+    ["token_synthetic-review-only", "QA Team"],
+    ["smoke", "XOXB-synthetic-review-only"],
+    ["smoke", "AKIA0123456789ABCDEF"],
+    ["smoke", "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJzeW50aGV0aWMifQ.signature"],
+    ["checkout?token=synthetic-review-only", "QA Team"],
+    ["smoke", "www.example.test"],
+    ["smoke", "QA @here"],
+    ["smoke", "<@12345>"],
+    ["smoke", "0123456789abcdef0123456789abcdef"],
+    ["smoke", "github_pat_synthetic-review-only"],
+  ])("keeps private flow/owner metadata out of entry notices (%s, %s)", async (flow, owner) => {
+    for (let n = 0; n < 3; n++)
+      await store().record({
+        flow,
+        owner,
+        executionId: `private-${n}`,
+        verdict: "passed",
+        category: "flaky",
+      });
+    await delivery().drain();
+    expect(send).toHaveBeenCalledTimes(1);
+    const message = send.mock.calls[0]![0];
+    expect(message.allowedMentions).toEqual({ parse: [] });
+    expect(message.content).not.toMatch(
+      /https?:|example\.test|synthetic|token=|Bearer|ghp_|sk-|@everyone|@here|<@|AKIA|eyJ|0123456789abcdef/
+    );
+    expect(await store().get(flow)).toMatchObject({ flow, owner });
+  });
+  it.each([
+    "https://example.test/?token=synthetic-review-only",
+    "run_ghp_synthetic-review-only",
+    "<@12345>",
+  ])("uses a fixed run label for unsafe entry run IDs (%s)", async (executionId) => {
+    await record("first");
+    await record("second");
+    await record("third");
+    await a.pool.query("UPDATE qa.quarantine_notifications SET run_id=$1", [executionId]);
+    await delivery().drain();
+    expect(send.mock.calls[0]![0].content).toContain("Run: run\n");
+    expect(send.mock.calls[0]![0].content).not.toContain(executionId);
+  });
+  it("persists the latest repeat across restarts and shows it on CLI release", async () => {
+    await record("one");
+    await record("two");
+    await record("three");
+    const latest = {
+      startedAt: 2,
+      finishedAt: 3,
+      target: "local",
+      requested: 2,
+      runs: [
+        { runId: "repeat-one", verdict: "passed" as const, category: null },
+        { runId: "repeat-two", verdict: "failed" as const, category: "agent" as const },
+      ],
+    };
+    await store().saveRepeat("public-site.home", latest);
+    await store(b).saveRepeat("public-site.home", { ...latest, startedAt: 1 });
+    const lines: string[] = [];
+    await quarantineCommand(
+      "release",
+      "public-site.home",
+      {},
+      { store: store(b), output: (line) => lines.push(line) }
+    );
+    expect(lines.join("\n")).toContain("1/2 passed (50.0%)");
+    expect(lines.join("\n")).toContain("repeat-two · failed · agent");
+    expect(await store().get("public-site.home")).toMatchObject({
+      status: "active",
+      flakyStreak: 0,
+      latestRepeat: latest,
+    });
+    expect(await store().list()).toEqual([]);
+  });
+});
+
+describe("persistent flow lifecycle", () => {
+  const revision = "a".repeat(64);
+  const changed = "b".repeat(64);
+  const lifecycle = (project = "project") => new PgFlowStatus(a, project);
+  const run = (
+    executionId: string,
+    verdict: "passed" | "failed" | "canceled" | "error" = "passed"
+  ) =>
+    lifecycle().record({
+      flow: "checkout",
+      executionId,
+      verdict,
+      category: verdict === "failed" ? "flaky" : null,
+      revision,
+    });
+  beforeEach(async () => {
+    await a.pool.query(
+      "TRUNCATE qa.flow_statuses,qa.flow_results,qa.quarantine_notifications CASCADE"
+    );
+  });
+  it("starts an unrecorded flow as a draft and moves it to review after its first run", async () => {
+    expect(await lifecycle().get("checkout")).toBeUndefined();
+    expect(await run("canceled", "canceled")).toEqual({ quarantined: false, status: "draft" });
+    expect(await lifecycle().get("checkout")).toMatchObject({ status: "draft", firstRun: null });
+    expect(await run("first", "failed")).toEqual({ quarantined: false, status: "review" });
+    expect(await lifecycle().get("checkout")).toMatchObject({
+      status: "review",
+      flakyStreak: 0,
+      firstRun: { runId: "first", revision, at: expect.any(Number) },
+    });
+    await run("second");
+    expect((await lifecycle().get("checkout"))?.firstRun?.runId).toBe("second");
+    expect((await a.pool.query("SELECT * FROM qa.quarantine_notifications")).rowCount).toBe(0);
+  });
+  it("keeps a draft for error runs and runs without a flow revision, such as cloud workers", async () => {
+    await lifecycle().record({
+      flow: "checkout",
+      executionId: "worker",
+      verdict: "failed",
+      category: "flaky",
+    });
+    expect(await run("env", "error")).toEqual({ quarantined: false, status: "draft" });
+    expect(await lifecycle().get("checkout")).toMatchObject({
+      status: "draft",
+      flakyStreak: 0,
+      firstRun: null,
+    });
+    await run("first");
+    await run("later-error", "error");
+    expect(await lifecycle().get("checkout")).toMatchObject({
+      status: "review",
+      firstRun: { runId: "first" },
+    });
+  });
+  it("never quarantines a draft or review flow, and keeps quarantine transitions for active flows", async () => {
+    const flaky = (flow: string, executionId: string, revision?: string) =>
+      lifecycle().record({
+        flow,
+        executionId,
+        verdict: "passed",
+        category: "flaky",
+        ...(revision && { revision }),
+      });
+    for (let n = 0; n < 3; n++) await flaky("draft-only", `worker-${n}`);
+    for (let n = 0; n < 3; n++) await flaky("reviewed", `manual-${n}`, revision);
+    expect(await lifecycle().get("draft-only")).toMatchObject({ status: "draft", flakyStreak: 0 });
+    expect(await lifecycle().get("reviewed")).toMatchObject({ status: "review", flakyStreak: 0 });
+    expect((await a.pool.query("SELECT * FROM qa.quarantine_notifications")).rowCount).toBe(0);
+    await lifecycle().baseline(["adopted"], "baseline");
+    for (let n = 0; n < 3; n++) await flaky("adopted", `active-${n}`, revision);
+    expect(await lifecycle().get("adopted")).toMatchObject({
+      status: "quarantined",
+      flakyStreak: 3,
+    });
+    expect((await a.pool.query("SELECT * FROM qa.quarantine_notifications")).rowCount).toBe(1);
+    expect(await flaky("adopted", "still-quarantined", revision)).toEqual({
+      quarantined: true,
+      status: "quarantined",
+    });
+    expect(await lifecycle().release("adopted")).toMatchObject({
+      status: "active",
+      flakyStreak: 0,
+    });
+    await lifecycle().saveRepeat("repeat-only", {
+      startedAt: 1,
+      finishedAt: 2,
+      target: "local",
+      requested: 1,
+      runs: [],
+    });
+    expect(await lifecycle().get("repeat-only")).toMatchObject({ status: "draft" });
+  });
+  it("accepts a reviewed flow, after which quarantine counting applies", async () => {
+    await run("first");
+    const accepted = await lifecycle().accept("checkout", { revision, by: "reviewer" });
+    expect(accepted).toMatchObject({
+      ok: true,
+      status: { status: "active", acceptedBy: "reviewer", acceptedAt: expect.any(Number) },
+    });
+    for (const id of ["f1", "f2", "f3"]) await run(id, "failed");
+    expect(await lifecycle().get("checkout")).toMatchObject({ status: "quarantined" });
+  });
+  it("returns a reviewed flow to draft when its definition changed since the first run", async () => {
+    await run("first");
+    expect(await lifecycle().accept("checkout", { revision: changed, by: "reviewer" })).toEqual({
+      ok: false,
+      reason: "changed",
+    });
+    expect(await lifecycle().get("checkout")).toMatchObject({ status: "draft", acceptedAt: null });
+    await lifecycle().record({
+      flow: "checkout",
+      executionId: "rerun",
+      verdict: "passed",
+      category: null,
+      revision: changed,
+    });
+    expect(
+      await lifecycle().accept("checkout", { revision: changed, by: "reviewer" })
+    ).toMatchObject({ ok: true });
+  });
+  it("refuses to accept a draft, an active flow or a retired flow", async () => {
+    expect(await lifecycle().accept("checkout", { revision, by: "reviewer" })).toEqual({
+      ok: false,
+      reason: "draft",
+    });
+    await lifecycle().baseline(["checkout"], "baseline");
+    expect(await lifecycle().accept("checkout", { revision, by: "reviewer" })).toEqual({
+      ok: false,
+      reason: "active",
+    });
+    await lifecycle().retire("checkout");
+    expect(await lifecycle().accept("checkout", { revision, by: "reviewer" })).toEqual({
+      ok: false,
+      reason: "retired",
+    });
+  });
+  it("retires active and quarantined flows only, and a retired flow stays retired", async () => {
+    expect(await lifecycle().retire("checkout")).toEqual({ ok: false, reason: "draft" });
+    await run("first");
+    expect(await lifecycle().retire("checkout")).toEqual({ ok: false, reason: "review" });
+    await lifecycle().baseline(["home"], "baseline");
+    await a.pool.query("UPDATE qa.flow_statuses SET status='quarantined' WHERE flow='home'");
+    expect(await lifecycle().retire("home")).toMatchObject({
+      ok: true,
+      status: { status: "retired", retiredAt: expect.any(Number) },
+    });
+    expect(
+      await lifecycle().record({
+        flow: "home",
+        executionId: "late",
+        verdict: "failed",
+        category: "flaky",
+      })
+    ).toEqual({ quarantined: false, status: "retired" });
+    expect(await lifecycle().retire("home")).toEqual({ ok: false, reason: "retired" });
+  });
+  it("baselines flows without a record or still in draft and reads states in bulk per project", async () => {
+    await run("first");
+    await lifecycle().record({
+      flow: "canceled",
+      executionId: "canceled-first",
+      verdict: "canceled",
+      category: null,
+      revision,
+    });
+    expect(
+      await lifecycle().baseline(["home", "checkout", "home", "canceled"], "baseline")
+    ).toEqual(["canceled", "home"]);
+    expect(await lifecycle().get("canceled")).toMatchObject({
+      status: "active",
+      acceptedBy: "baseline",
+    });
+    expect(await lifecycle().baseline(["home"], "baseline")).toEqual([]);
+    const states = await lifecycle().states(["home", "checkout", "missing"]);
+    expect([...states.keys()].sort()).toEqual(["checkout", "home"]);
+    expect(states.get("home")).toMatchObject({ status: "active", acceptedBy: "baseline" });
+    expect(states.get("checkout")).toMatchObject({ status: "review" });
+    expect((await lifecycle("other").states(["home"])).size).toBe(0);
+  });
+  it("treats a renamed key as a new draft", async () => {
+    await lifecycle().baseline(["checkout"], "baseline");
+    expect(await lifecycle().get("checkout.v2")).toBeUndefined();
+    await lifecycle().record({
+      flow: "checkout.v2",
+      executionId: "renamed",
+      verdict: "passed",
+      category: null,
+      revision,
+    });
+    expect(await lifecycle().get("checkout.v2")).toMatchObject({ status: "review" });
+  });
+  it("joins suite runs only after a person accepts the first run of a new flow", async () => {
+    const root = await mkdtemp(join(tmpdir(), "qa-lifecycle-run-"));
+    try {
+      await writeFile(
+        join(root, "config.yaml"),
+        JSON.stringify({
+          projectId: "project",
+          targets: { local: { url: "http://localhost:3000", allow: ["localhost"] } },
+        })
+      );
+      const flowFile = (key: string) =>
+        JSON.stringify({
+          key,
+          tier: "T1",
+          name: key,
+          story: "Read",
+          record: [],
+          actors: { visitor: { views: ["web"] } },
+          views: { web: { surface: "web" } },
+          steps: [{ do: "Read", expect: [{ "web.visible": { text: "Hello" } }] }],
+        });
+      await writeFile(join(root, "existing.flow.yaml"), flowFile("existing"));
+      await writeFile(
+        join(root, "new.flow.yaml"),
+        flowFile("new").replace('"tier":"T1"', '"tier":"T1","tags":["fresh"]')
+      );
+      await lifecycle().baseline(["existing"], "baseline");
+      const runs = new MemoryRunStore();
+      const execute = async (path: string, tag?: string) => {
+        const lines: string[] = [];
+        const code = await runCommand(
+          path,
+          { root, tag },
+          {
+            flowStatus: lifecycle(),
+            lifecycle: lifecycle(),
+            runStore: runs,
+            executor: new FakeExecutor(),
+            runtime: new ScriptedRuntime([[{ kind: "turn_end", reason: "done" }]]),
+            connectStage: () => new FakeStage(undefined, [{ passed: true, evidence: {} }]),
+            output: (line) => lines.push(line),
+          }
+        );
+        return { code, lines: lines.join("\n") };
+      };
+      await expect(execute(root, "fresh")).rejects.toThrow(
+        "1 flow(s) outside drafts/ have no lifecycle record"
+      );
+      const suite = await execute(root);
+      expect(suite.code).toBe(0);
+      expect(suite.lines).toContain("Skipped 1 flow(s) by lifecycle: 1 draft");
+      expect(suite.lines).toMatch(/1 flow\(s\)/);
+      expect(suite.lines).not.toContain("  new ·");
+      const first = await execute(join(root, "new.flow.yaml"));
+      expect(first.code).toBe(0);
+      expect(first.lines).toContain("new · draft · this manual run becomes its first run");
+      const recorded = await lifecycle().get("new");
+      expect(recorded).toMatchObject({
+        status: "review",
+        firstRun: { revision: expect.stringMatching(/^[a-f0-9]{64}$/) },
+      });
+      expect((await execute(root)).lines).toContain("1 review");
+      const output: string[] = [];
+      expect(
+        await lifecycleCommand(
+          "accept",
+          "new",
+          { root, by: "reviewer" },
+          {
+            store: lifecycle(),
+            output: (line) => output.push(line),
+            interactive: true,
+            confirm: async () => true,
+          }
+        )
+      ).toBe(0);
+      expect(output[0]).toContain(`first run ${recorded!.firstRun!.runId}`);
+      const after = await execute(root);
+      expect(after.lines).not.toContain("Skipped");
+      expect(after.lines).toContain("2 flow(s)");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});

@@ -1,0 +1,47 @@
+key: chat.group-binding
+name: 只有綁定者能解除群組綁定，兩人同時發問都得到各自的回覆
+story: |
+  alice（admin）把團隊的 Telegram 群組綁到 Sample app，bob 是群組成員。
+  只有綁定的人可以解除綁定。兩個人同時在群組問 Sample app，兩個人都要得到回答自己問題的回覆。
+tier: T2
+actors:
+  alice: { role: admin, lease: app-user+telegram-user, views: [web, tg] }
+  bob: { role: member, lease: app-user+telegram-user, views: [tg] }
+views:
+  web: { surface: web, start: /settings/channels }
+  tg: { surface: telegram, chat: "{{lease.telegram.group}}" } # 每個 actor 各自一個 tg view
+setup:
+  - hook: workspace.with-members # 兩人加入 workspace 與同一個測試群組
+steps:
+  - {
+      id: code,
+      actor: alice,
+      do: 在網頁上為 Telegram 群組產生綁定碼,
+      save: { bind_code: 畫面上的綁定碼 },
+    }
+  - id: bind
+    actor: alice
+    do: 在群組裡把綁定碼傳給 Sample app 的 bot
+    expect: [telegram.message: { from: bot, within: 1m }]
+  - id: refused
+    actor: bob
+    after: bind
+    do: 在群組裡傳 /unbind
+    judge: bot 拒絕了，並說明只有綁定的人能解除
+  - id: ask
+    together: [alice, bob]
+    after: refused
+    do:
+      alice: 問 Sample app「staging 最近一小時有沒有錯誤？」
+      bob: 問 Sample app「目前有幾個進行中的調查？」
+  - id: answers
+    actor: [alice, bob]
+    do: 等 Sample app 回覆你剛剛的問題
+    expect: [telegram.message: { from: bot, reply_to: mine, within: 5m }]
+    judge: 每個人收到的回覆都在回答自己的問題，沒有串錯
+  - {
+      id: unbind,
+      actor: alice,
+      do: 傳 /unbind 解除綁定,
+      expect: [telegram.message: { from: bot, within: 1m }],
+    }

@@ -1,0 +1,173 @@
+/* ============================================================
+   Tokens v2 (DESIGN.md › Tokens). Dark is the default; the boot script in
+   src/theme.ts sets data-theme on <html> from the cv-theme cookie before
+   paint. Both blocks define every token, and globals.test.ts checks every
+   pair the design uses for contrast in both themes.
+   Keep :has() out of these selector lists: Next's CSS transform (Lightning
+   CSS) wraps such a list in :is(), which lifts :root above the light theme.
+   ============================================================ */
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --canvas: #0a0a0b;
+  --surface-1: #111113;
+  --surface-2: #18181b;
+  --surface-3: #202024;
+  --hairline: rgba(255, 255, 255, 0.08);
+  --hairline-strong: rgba(255, 255, 255, 0.14);
+  --control-border: #6b6b74;
+
+  --fg: #ededef;
+  --fg-2: #a1a1aa;
+  --fg-3: #909099;
+  --fg-disabled: #6b6b74;
+  --accent: #ededef;
+  --accent-on: #0a0a0b;
+
+  --info: #7aa2f7;
+  --info-soft: rgba(122, 162, 247, 0.12);
+  --info-border: rgba(122, 162, 247, 0.32);
+  --info-line: rgba(122, 162, 247, 0.6);
+  --warning: #e0a52e;
+  --warning-soft: rgba(224, 165, 46, 0.12);
+  --warning-border: rgba(224, 165, 46, 0.32);
+  --danger: #f07167;
+  --danger-soft: rgba(240, 113, 103, 0.12);
+  --danger-border: rgba(240, 113, 103, 0.32);
+  --success: #5fb98a;
+  --success-soft: rgba(95, 185, 138, 0.12);
+  --success-border: rgba(95, 185, 138, 0.32);
+
+  --chart-bar: #6e6e76;
+  --agent: #f6efd9;
+  --focus: rgba(122, 162, 247, 0.6);
+  --diff-add: rgba(95, 185, 138, 0.1);
+  --diff-del: rgba(240, 113, 103, 0.1);
+  --scrim: rgba(0, 0, 0, 0.6);
+  /* The same in both themes: a phone reads dark modules on light paper. */
+  --qr-paper: #ffffff;
+  --qr-ink: #0a0a0b;
+
+  --shadow-pop: 0 8px 24px rgba(0, 0, 0, 0.45), 0 0 0 1px var(--hairline-strong);
+  --shadow-dialog: 0 24px 64px rgba(0, 0, 0, 0.6);
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+
+  --canvas: #ffffff;
+  --surface-1: #fafafa;
+  --surface-2: #f4f4f5;
+  --surface-3: #ebebed;
+  --hairline: rgba(0, 0, 0, 0.08);
+  --hairline-strong: rgba(0, 0, 0, 0.14);
+  --control-border: #82828b;
+
+  --fg: #18181b;
+  --fg-2: #52525b;
+  --fg-3: #5f5f68;
+  --fg-disabled: #a1a1aa;
+  --accent: #18181b;
+  --accent-on: #ffffff;
+
+  --info: #1d4ed8;
+  --info-soft: rgba(29, 78, 216, 0.12);
+  --info-border: rgba(29, 78, 216, 0.32);
+  --info-line: rgba(29, 78, 216, 0.75);
+  --warning: #7c5100;
+  --warning-soft: rgba(124, 81, 0, 0.12);
+  --warning-border: rgba(124, 81, 0, 0.32);
+  --danger: #b3261e;
+  --danger-soft: rgba(179, 38, 30, 0.12);
+  --danger-border: rgba(179, 38, 30, 0.32);
+  --success: #17663f;
+  --success-soft: rgba(23, 102, 63, 0.12);
+  --success-border: rgba(23, 102, 63, 0.32);
+
+  --chart-bar: #84848c;
+  --agent: #7a5f17;
+  --focus: rgba(29, 78, 216, 0.7);
+  --diff-add: rgba(23, 102, 63, 0.1);
+  --diff-del: rgba(179, 38, 30, 0.1);
+  --scrim: rgba(0, 0, 0, 0.4);
+  --qr-paper: #ffffff;
+  --qr-ink: #0a0a0b;
+
+  --shadow-pop: 0 8px 24px rgba(0, 0, 0, 0.12), 0 0 0 1px var(--hairline-strong);
+  --shadow-dialog: 0 24px 64px rgba(0, 0, 0, 0.18);
+}
+
+/* Only keyboard focus draws the ring: lib/input-modality.ts marks a pointer
+   user. Outside any layer, like the theme blocks it overrides. A text field
+   shows focus with its border instead (DESIGN.md › Focus). */
+:root[data-input="pointer"],
+:root[data-input="pointer"] [data-theme] {
+  --focus: transparent;
+}
+
+@theme inline {
+  --font-sans:
+    var(--font-geist-sans), "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", ui-sans-serif,
+    system-ui, -apple-system, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, "JetBrains Mono", Menlo, monospace;
+
+  --color-canvas: var(--canvas);
+  --color-surface-1: var(--surface-1);
+  --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
+  --color-hairline: var(--hairline);
+  --color-hairline-strong: var(--hairline-strong);
+  --color-control-border: var(--control-border);
+
+  --color-fg: var(--fg);
+  --color-fg-2: var(--fg-2);
+  --color-fg-3: var(--fg-3);
+  --color-fg-disabled: var(--fg-disabled);
+
+  --color-info: var(--info);
+  --color-info-soft: var(--info-soft);
+  --color-info-border: var(--info-border);
+  --color-info-line: var(--info-line);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-warning-border: var(--warning-border);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-danger-border: var(--danger-border);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-success-border: var(--success-border);
+
+  --color-chart-bar: var(--chart-bar);
+  --color-agent: var(--agent);
+  --color-focus: var(--focus);
+  --color-diff-add: var(--diff-add);
+  --color-diff-del: var(--diff-del);
+  --color-scrim: var(--scrim);
+  --color-qr-paper: var(--qr-paper);
+  --color-qr-ink: var(--qr-ink);
+
+  /* shadcn's names, so registry components (`shadcn add`, `ai-elements add`)
+     render in this palette unedited. Write our own components against the
+     names above. Our --accent is the primary button fill, which shadcn
+     calls primary; shadcn's accent stays the hover surface. */
+  --color-background: var(--canvas);
+  --color-foreground: var(--fg);
+  --color-card: var(--surface-1);
+  --color-card-foreground: var(--fg);
+  --color-popover: var(--surface-2);
+  --color-popover-foreground: var(--fg);
+  --color-muted: var(--surface-2);
+  --color-muted-foreground: var(--fg-3);
+  --color-accent: var(--surface-2);
+  --color-accent-foreground: var(--fg);
+  --color-primary: var(--accent);
+  --color-primary-foreground: var(--accent-on);
+  --color-secondary: var(--surface-2);
+  --color-secondary-foreground: var(--fg);
+  --color-destructive: var(--danger);
+  --color-destructive-foreground: var(--accent-on);
+  --color-input: var(--control-border);
+  --color-ring: var(--focus);
+}

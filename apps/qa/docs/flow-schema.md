@@ -1,0 +1,396 @@
+# Flow schema v2
+
+> Framework reads neutral names only. Convert old consumer data before upgrading; see the [cutover contract](open-qa-compatibility.md).
+
+`@corvo/qa-engine` exports `flowSchema`, `suiteSchema`, `qaConfigSchema`, `FlowSpec`,
+`SuiteSpec`, `QaConfig`, `defineFlow` and `parseFlow`. The engine validates data without
+file access or variable resolution. `apps/qa` owns file loading and source positions.
+
+## Validate
+
+Run from the repository root:
+
+```bash
+pnpm --silent qa validate apps/qa/fixtures/flows/changelog.flow.yaml --root apps/qa/fixtures/flows
+pnpm --silent qa validate apps/qa/fixtures/flows/single-alert.flow.yaml --root apps/qa/fixtures/flows
+```
+
+Each command prints `validated 1 flows`. Directory input recursively discovers
+`*.flow.yaml` and `*.flow.ts`, sorted by path. It validates every `_suite.yaml`
+and checks duplicate flow keys across the entire root, even for a selected
+subdirectory; only selected flows are returned. An empty selection fails.
+The nearest `.qa` ancestor supplies the config root; `--root` overrides it.
+Without a `.qa` ancestor, the error asks for `--root`. A missing input path
+reports `not found: <path>` and exits with status 1.
+
+To demonstrate a validation failure:
+
+```bash
+pnpm --silent qa validate apps/qa/fixtures/invalid/unknown-expect.flow.yaml --root apps/qa/fixtures/invalid
+```
+
+It exits with status 1 and reports a path ending in:
+
+```text
+unknown-expect.flow.yaml:11:9 schema steps[0].expect[0]: unknown expect type web.urll
+```
+
+Missing fields point to their nearest existing parent (the root for missing `story`).
+Invalid inherited values point to the config or suite file that supplied them.
+Directory checks collect independent schema, parsing and compilation errors across
+files in one pass. Invalid shared configuration and duplicate flow keys may stop
+the check early. Sources and their parents within the configured root cannot be
+symlinks; they are rejected before source contents are read. Discovery skips linked
+flow files and linked directories.
+
+## Lint
+
+```bash
+pnpm qa lint                          # defaults to .qa
+pnpm qa lint .qa/suites/smoke
+pnpm qa lint .qa --strict
+```
+
+Both commands accept `--root`. Diagnostics on stderr use `file:line:column rule message`;
+the summary goes to stdout. Schema and compilation errors exit 1. Lint warnings
+exit 0 by default and 1 with `--strict`; no warnings exits 0 in either mode.
+
+| Rule             | Warning                                                        |
+| ---------------- | -------------------------------------------------------------- |
+| `story-length`   | Story has fewer than 20 Unicode characters after trimming      |
+| `step-intent`    | `do` names a CSS selector, element id or numbered button       |
+| `prefer-expect`  | `judge` is a fixed URL comparison or quoted literal text check |
+| `require-expect` | No step `expect` or `expect_always` condition exists           |
+| `smoke-budget`   | A T1 flow has neither an actions nor minutes budget            |
+
+Lint uses conservative text heuristics, including English and Chinese phrasing;
+it cannot determine whether a story describes a complete journey. Values inherited
+from config or suite files count toward budgets and expectations, and diagnostics
+retain their source file. Issue numbers such as `#123`, menu paths such as
+`Settings > Billing`, and array indices such as `items[0]` are accepted. Class
+selectors are flagged when backtick-quoted or introduced with `class` or `selector`.
+
+CI checks `.qa` changes when at least one regular `*.flow.yaml` or `*.flow.ts` file
+remains. CLI commands still reject empty selections. CI runs validate first, then
+non-strict lint only if validation passes, avoiding duplicate error annotations.
+Problem matchers annotate schema/compile errors as errors and lint findings as
+warnings, and are removed even if a QA step fails.
+
+## Configuration and merge order
+
+`projectId` is a persistent opaque project ID, required by `run` and never generated
+implicitly. `timeZone` optionally selects an IANA time zone; otherwise runs record
+the CLI machine zone. Both belong at config top level, outside defaults. See
+[execution snapshots](execution-snapshots.md) for the safe historical DTO and reader.
+
+```yaml
+# .qa/config.yaml
+projectId: c7fced1c-f663-44d8-bd67-06a2ebbb4835
+timeZone: Asia/Taipei
+budgets:
+  T1: { actions: 40, minutes: 6, usd: 1 }
+  T2: { actions: 80, minutes: 12, usd: 3 }
+confirmAbove: { actions: 500, minutes: 30, usd: 5 }
+defaults:
+  tier: T2
+  budget: { actions: 80, minutes: 12 }
+  record: [rrweb]
+```
+
+```yaml
+# .qa/suites/smoke/_suite.yaml
+tier: T1
+budget: { actions: 40 }
+tags: [smoke]
+```
+
+The loader uses optional `config.yaml`, the nearest optional `_suite.yaml` between
+the flow directory and config root, and the flow itself. Directory validation checks all suite files, including empty and shadowed suites,
+before loading flows. Each configuration layer is validated before merging. Later values override earlier ones; objects merge
+recursively and arrays replace completely (including `[]`). A flow with
+`budget: { minutes: 6 }` gets `{ actions: 40, minutes: 6, usd: 1 }` in this example.
+
+`config.yaml` also accepts top-level `judge: { confidenceThreshold, timeoutMs, model }`: threshold 0–1 (default 0.7), timeout 1–300000 ms (default 60000), and an optional team LiteLLM deployment alias (required for team calls). Local tool-free runtime sessions use their runtime default model. See [independent judge](manual.md#獨立-judge).
+
+`config.yaml` also accepts top-level `budgets` keyed by `T1`–`T4`, and `confirmAbove`. Resolve the effective tier from defaults → suite → flow first, then merge each budget field in ascending precedence: `budgets[resolvedTier]` → `defaults.budget` → suite `budget` → flow `budget`. An omitted limit is unrestricted. Every actions limit is a positive integer; minutes and usd are positive finite numbers. Subscription runs have no dollar amount and do not apply usd limits. USD limits stop work once reported spend reaches the limit. Overshoot depends on runtime reporting frequency; there is no 110% guarantee (H96=A). Pre-call hard limits are tracked separately in [#1266](../../../ARCHITECTURE.md).
+
+`confirmAbove` uses the same positive field constraints, with omitted fields defaulting to 500 actions, 30 minutes and USD 5. It controls CLI estimate confirmation, separately from run limits. Both local and remote CLI read it from `--root` (default `.qa`); remote still executes published flows. Estimates exclude budget-interrupted attempts.
+
+`config.yaml` accepts `defaults` and `targets`. Suite fields are written directly
+at the root. Both support `tier`, `tags`, `prod`, `budget`, `record`, `actors`,
+`views`, `setup`, `teardown` and `expect_always`.
+
+## Named targets
+
+Optional `systems` selects `db`, `logs` and `github` by key from private `QA_RESOURCES`;
+`systems.secrets` maps a tool secret name to a private env key. No credentials go in
+`config.yaml`. See the [system surface guide](manual.md#系統-surface唯讀查詢) and
+[resource inventory](accounts.md#系統-surface使用者要建立的資源).
+
+Both `validate` and `lint` validate these fields, including unknown-field rejection:
+
+```yaml
+targets:
+  local:
+    url: http://localhost:3000
+    allow: [localhost]
+  staging:
+    url: https://staging.example.test
+    allow: [staging.example.test, "*.example.test"]
+    access: cloudflare
+  pre-deploy:
+    url: https://staging.example.test
+    allow: [staging.example.test]
+    access: cloudflare
+  prod:
+    url: https://staging.example.test
+    allow: [example.test]
+    prodSafeOnly: true
+```
+
+Each target requires an HTTP(S) `url` without credentials, query or fragment and
+at least one `allow` hostname. Exact names match that host; `*.example.com` matches
+subdomains, not the apex or `example.com.evil.test`. Hostname rules contain no port
+or scheme; every matched host inherits the target URL's protocol and effective port.
+Thus an HTTPS target cannot downgrade to HTTP, and `localhost:3000` does not allow
+other localhost ports. Include required asset/CDN domains explicitly; the same
+protocol and port restriction applies to them. The target URL
+must also match its allow list. Relative view `start` URLs resolve against `url`.
+`--target` defaults to `local`; an unknown name lists available names.
+
+`access: cloudflare` loads `QA_CF_ACCESS_CLIENT_ID` and `QA_CF_ACCESS_CLIENT_SECRET`
+from the private `.qa/.env.local`. The stage attaches them only to the target's
+exact HTTPS origin and blocks cross-origin redirects from that origin so tokens
+cannot follow redirects. They cannot be resolved through agent secret references.
+`prodSafeOnly: true` (and the name `prod`) rejects flows without `prod: safe` before
+provisioning and enables the stage's production read-only network policy.
+
+## Declarative fields
+
+| Field                  | Shape                                                                                                                                                                                               |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `key`, `name`, `story` | Required nonempty text; keys must be unique across the config root                                                                                                                                  |
+| `version`              | Positive integer, default `1`; manually increment to invalidate caches                                                                                                                              |
+| `tier`                 | `T1`, `T2`, `T3`, `T4`                                                                                                                                                                              |
+| `heal`                 | Optional `auto`, `review`, `off`; defaults to review for T1, auto otherwise. T1 rejects explicit or inherited auto during validation. Inherits through defaults/suite.                              |
+| `prod`                 | `never` (default) or `safe`                                                                                                                                                                         |
+| `tags`                 | Text array                                                                                                                                                                                          |
+| `budget`               | Optional positive integer `actions`, positive finite numbers `minutes` and `usd`                                                                                                                    |
+| `record`               | Array containing only `rrweb`, per ADR 0008                                                                                                                                                         |
+| `actors`               | Required nonempty name map: `role`, `kind` (`user`/`system`), `lease`, `views` (name array), `persona`, `count` (integer 1–20), `tools` (array of `db`, `logs`, `github`, `http`; defaults to none) |
+| `views`                | Required name map: required `surface`, optional `start`, `chat`, `owner` (actor name)                                                                                                               |
+| `lease`                | Optional flow-owned resource kind, or kinds joined with `+`, e.g. `telegram-group`                                                                                                                  |
+| `setup`, `teardown`    | Array of `{ hook, params? }`; params contain JSON values                                                                                                                                            |
+| `steps`                | Nonempty array when `run` is absent; each step needs `do`, `run`, `expect` or `wait_for`                                                                                                            |
+| `expect_always`        | Expect array applied throughout the run                                                                                                                                                             |
+
+Actor `lease: app-user+telegram-user` requests one resource of each kind; root
+`lease: telegram-group` adds a shared flow resource. The conductor submits all
+declarations in one atomic acquisition. Other single names retain legacy
+`QA_RESOURCES` behavior. See the [manual](manual.md#lease-與-pool借用與帳號池)
+for `QA_RESOURCE_POOLS`, migration, deadlines and public `{{lease.*}}` aliases.
+In a view or step, `{{lease.self.*}}` reads the acting actor's own named
+`QA_RESOURCES` lease, so one shared view can open each actor's workspace.
+Hook params and step strings also accept `{{run.marker}}`; credentials are never
+exposed by lease interpolation. These fields preserve actor ownership across user lanes.
+
+Supported surfaces: `web`, `telegram`, `discord`, `email`, `testapp`, `desktop`.
+Desktop is reserved for browser-external dialogs per ADR 0007. Schema validation
+checks named actor/view references, unique step IDs, `after` references to existing
+step IDs, and actor names in `do` maps. The engine's `compile` function adds
+execution restrictions, cycle and prod safety checks; see its
+[compilation guide](../../../packages/qa-engine/README.md#flow-compilation).
+Both `validate` and `lint` perform schema validation and compilation, without starting a browser, running hooks, resolving secrets or calling a model. The group-binding reference fixture still fails compilation because its plain multi-actor `answers` step is unsupported. `together` steps compile into per-actor arm steps and a barrier. They require user actors with `count: 1` (or omitted `count`) and either a shared `do` string or a `do` map naming exactly those actors; `actor` and `run` cannot be combined with `together`. A participant naming a `count > 1` group or one of its generated instances (for example, `member` or `member-1`) fails compilation with `together does not support counted actors yet: <name>`; define individually named user actors for the participants. Counted actors that do not participate in the `together` remain supported. The next step in each participating lane and explicit `after: <together-id>` wait for every participant to finish its fired action and checks. See the [manual](manual.md#together-怎麼做到真的同時) for arm/fire, deadlines and skew events.
+
+Steps accept optional `id`, `actor` (name or name array), `do` (text or actor-to-text
+map), `run` (text), `expect`, `judge` (text), `save` (name-to-text map), `level`
+(`semantic`, `pixel`, `hybrid`), `after` (step ID or step ID array, any actor's), `wait_for` (a
+signal as `<actor>.<signal>` or one expect), `together` (actor name array), and `within`. Durations use a positive
+number followed by `ms`, `s`, `m` or `h`.
+
+Every expect is a single-key object. All parameter objects accept optional `view`
+and `within`:
+
+| Kind                    | Other parameters                                                                 |
+| ----------------------- | -------------------------------------------------------------------------------- |
+| `web.url`               | Required `matches`                                                               |
+| `web.visible`           | `text`, or both `role` and `name`                                                |
+| `web.images_loaded`     | None                                                                             |
+| `web.no_console_errors` | Optional `ignore` text array                                                     |
+| `telegram.message`      | Optional `from`, `contains`, `reply_to`, positive integer `count`                |
+| `telegram.no_message`   | Same as message, plus required duration `for`                                    |
+| `discord.message`       | Same as message, plus optional `channel`, `embed_title`, `has_button`            |
+| `email.received`        | Required `to`, optional `subject`                                                |
+| `http.status`           | Required `url`, integer `equals` from 100 to 599                                 |
+| `db.count`              | Required `sql`, nonnegative integer `equals`                                     |
+| `db.row`                | Required `sql`, nonnegative row count or object `equals` with JSON values        |
+| `logs.contains`         | Required `filter`                                                                |
+| `logs.entry`            | Required `filter`, optional `contains`                                           |
+| `http.json`             | Required `url`, JSON `equals`                                                    |
+| `github.pr`             | Required `repo`, optional `title_contains`, `state` (`open`, `closed`, `merged`) |
+
+Unknown fields and expect kinds are rejected. Strings allow `{{run.marker}}`,
+`{{lease.some.path}}`, `{{vars.name}}` and `{{secrets.name}}`. Validation checks
+only syntax; it never reads secrets or substitutes values. Only `{{` followed
+by an identifier (allowing whitespace) starts a variable. Other braces, including
+JSON closings `}}`, remain literal text. Missing closings after an identifier,
+unknown variable paths, and extra braces such as `{{{run.marker}}}` are errors.
+
+## TypeScript flows
+
+```typescript
+import { defineFlow } from "@corvo/qa-engine";
+
+export default defineFlow({
+  key: "public-site.changelog",
+  name: "訪客看 changelog",
+  story: "訪客想知道最近改了什麼",
+  actors: { visitor: { views: ["web"] } },
+  views: { web: { surface: "web", start: "/" } },
+  steps: [{ do: "找到 changelog", expect: [{ "web.url": { matches: "/changelog" } }] }],
+});
+```
+
+The `defineFlow` value import shown above is required. The loader statically reads
+the AST and preserves field locations. Metadata accepts literal objects, arrays,
+strings, numbers, booleans and null; parentheses, `as` and `satisfies` wrappers are
+allowed. Variables, spreads, computed metadata and other top-level statements are
+rejected.
+
+A flow may provide an async `run(context)` instead of `steps`. `defineFlow` types
+actor names and `context.expect` parameters. `context.<actor>.tool(name, args)`
+dispatches through the stage gateway and returns `ToolResult`, including `ok: false`;
+a negative result still fails that step and the run. Expected-denial checks cannot
+pass, even when the flow inspects the negative result or catches the error. `.do(instruction)` uses an agent
+turn. Program tools emit `by: "program"`; agent tools keep `by: "agent"`. Both are
+counted by the event pump and terminal reporter and displayed by reports/event
+projections. Successful program `vars_set` writes are available to later
+`{{vars.<actor>.<name>}}` resolution; program `signal_send` releases the same
+`wait_for` signals as agent calls.
+
+For `actors: { visitor: { count: 2 } }`, `run(ctx)` exposes only
+`ctx["visitor-1"]` and `ctx["visitor-2"]`, never `ctx.visitor`. `defineFlow` infers
+these exact instance names from literal counts for proxies, together calls and
+expectation actor parameters; the base name and out-of-range instances are type
+errors. Omitted count or `count: 1` preserves the base name. Use instance names in
+blackboard references too, such as `{{vars.visitor-2.code}}`; program flows do not
+rebind base-name references to instances.
+
+`context.together([{ actor, tool, args }, ...])` arms distinct actors' steps before
+one batch dispatch. Each actor checks its own result; only failed results fail their
+steps, while the combined Promise rejects on any failure. This API has no declarative
+barrier `arm`/`fire` API. Declarative together is already provided by
+[PR 1223](../../../ARCHITECTURE.md); only declarative flows record
+`together_fired`, skew and the over-100ms `together_warning`. Program together does
+not record these events or skew. Every call creates a dynamic step; a tool consumes one action.
+Equivalent actor/step specifications reuse compiled templates within the run, with
+fresh IDs and variable resolution per call. Tool args resolve `{{vars.*}}`, `{{run.*}}`
+and `{{lease.*}}` like declarative steps; unknown paths fail, including template-like
+literal test data. Failed operations stop queued calls and remain in the verdict even
+when caught. Actors named `expect`, `together`, `signal` or `then` are reserved.
+
+Validation and lint inspect the AST without evaluating code. A program without
+`expect.*` or `actor.do()` calls receives `require-expect` (unless `expect_always`
+exists). This syntactic check does not prove that a check executes. Only the
+`defineFlow` import is allowed; embed data in the file instead of importing helpers.
+Product imports, dynamic imports, import types, `require` (also parenthesized or used
+as a value), `getBuiltinModule`, `eval` and `Function` (including `new Function`)
+violate a **lint rule, not isolation**.
+
+At execution, the app transpiles the exact checked snapshot without executing it
+in the host, then sends it over IPC to a Node `--permission` child. The child gets
+only fixed `LANG`/`TZ`, read access to its worker entry and a fresh scratch directory,
+and write access only to scratch. The original flow directory is never granted,
+even when the flow sits next to `.qa/.env.local`. Child processes, workers, native
+addons and inspector are denied. Node 22 does not restrict networking: a Python 3
+launcher installs Linux seccomp rules denying socket creation/connect, io_uring,
+links and process signals before execing Node. Program flows require Linux
+x86_64/aarch64, `/usr/bin/python3` and seccomp; unsupported hosts fail closed.
+
+Plain stdin/fd-3 pipes carry NDJSON, never Node's reserved IPC protocol. Child frames
+are bounded to 1 MiB, depth 32, strings 64 Ki UTF-16 code units, names/keys 128
+characters and errors 2,048 characters. Parsing/schema exceptions and invalid
+frames kill the child with `Invalid program worker IPC message`. Valid calls reuse
+the parent context, preserving queues, vars/signals, failed-run tracking and events.
+At most 128 calls may be in flight, and stdin pending writes including the next
+frame are capped at 8 MiB. Either limit stops the worker with an explicit error.
+
+The CLI defaults program `budget.minutes` to 15; explicit values override it.
+Cancellation/deadlines and kernel parent-death SIGKILL stop synchronous loops.
+Startup checks Node >=22.13 and includes at most 2,048 characters of startup stderr.
+Limits: V8 old-space 256 MiB, NOFILE 128, FSIZE 64 MiB per file, AS 2 GiB (tested
+with Node 22.23.4/24.21.0). Scratch uses `~/.cache/open-qa/program-<pid>-*`, avoiding
+`/tmp` tmpfs; a tmpfs home still consumes memory. Cleanup restores directory modes,
+logs errors without changing results and sweeps abandoned scratch older than 24h
+on startup, skipping live owners and never following links. Host SIGKILL can leave
+scratch. The stage supervisor cleans stage/browser groups independently; local
+leases remain held until TTL expiry and recovery on the next acquire.
+
+Known permission bypasses: native SQLite file I/O is disabled with
+`--no-experimental-sqlite`; no secret descriptors are inherited; seccomp denies new
+links. The deny list also covers ptrace/process_vm/pidfd, signal queues,
+setpriority, mount/umount2/unshare/setns/pivot_root/chroot, bpf/perf, keyrings,
+userfaultfd, kexec and kernel modules. clone/clone3 namespace flags are not filtered.
+Node upgrades must re-audit builtins that perform native file/network/process/V8
+operations without permission checks, including SQLite, v8, report, module cache,
+fs variants, inspector, process bindings and execution APIs.
+
+These restrictions are defense in depth, not a hostile-code sandbox. Node's
+[permission limitations](https://nodejs.org/download/release/v22.23.4/docs/api/permissions.html)
+include descriptors, symlinks and runtime escapes. V8 flags/native syntax remain
+available; processes share a UID, execve/clone remain available for startup/threads,
+and there is no total disk quota, CPU cgroup or container isolation. Only run
+reviewed flows; unreviewed branches require an external OS sandbox. See the
+[manual](manual.md#用程式寫的-flow) for the exact boundary.
+
+`prod: safe` rejects program execution at compile time. Targets named `prod` or
+configured with `prodSafeOnly: true` accept only safe flows, before provisioning.
+Production aliases must set that flag; URL detection is not automatic. See the
+[program flow manual](manual.md#用程式寫的-flow) for examples and failure behavior.
+
+### Discord observer validation
+
+The local runner supports `discord` alongside `web`. A Discord view requires
+`chat`, a numeric channel ID or a variable such as `"{{lease.discord.channel}}"`.
+The stage opens it as a rendered chat source and records it through rrweb. The bot
+credential is the private inventory key `QA_DISCORD_BOT_TOKEN`.
+
+`discord_read`, `discord_wait_for` and `discord_open_button` are the only Discord
+tools. Compilation rejects unknown `discord_*` operations and explicit slash or
+interaction instructions. Reply/post detection targets agent imperatives; waiting
+for the product bot to reply and using URL paths such as `/report` are allowed.
+Generic slash paths are not treated as commands; known `/stop` and `/steer` commands
+remain rejected. Natural-language validation is conservative; runtime
+permissions enforce the observer boundary. URL buttons open into an owned page
+view under the existing target domain policy. See the [manual](manual.md#discord觀察卡片與開啟網址按鈕)
+for the flow, tool arguments, filtering rules and limits.
+
+System expectations (`db.row`, `logs.entry`, `github.pr`, `http.status`, `http.json`)
+need no view and do not require actor `tools`. `db.row.equals` accepts a nonnegative
+result row count or a field/value object matched within one row; `http.json.equals`
+accepts any JSON value. Safe DB integers are numbers; integers outside the JS safe
+range are exact strings, TEXT stays text, and blobs are base64. `logs.entry` accepts `filter`, optional `contains` and
+`within`; `github.pr` accepts `repo`, optional `title_contains`, `state`
+(`open`, `closed`, `merged`) and `within`. Existing `db.count` and `logs.contains`
+remain supported. See [manual](manual.md#系統-surface唯讀查詢) for the read-only policy
+and bounded result/pagination behavior.
+
+DB CTE bodies cannot reference their own table name, even without `RECURSIVE`;
+matching is case-insensitive and includes subqueries. Use distinct nested CTE names
+because the check conservatively rejects shadowing. Logs, GitHub and HTTP expectations
+(including `http.status`) retry every 5 seconds; `within` shorter than 5 seconds may
+only check once. Allow at least one full interval when retries are needed.
+
+## Count and personas
+
+User actor `count: N` (integer 1–20) expands the actor and its steps into independent lanes; see the [manual](manual.md#6-多個使用者與同時操作) for generated IDs, dependency fan-out and typed-lease requirements. Same-group `{{vars.<actor>.name}}` references throughout cloned steps are rebound to each instance; cross-group references to the unexpanded group are rejected as ambiguous. Explicit instance references remain valid. System counts greater than one are rejected. `expect_always` is checked after every completed step, using that lane's matching views when no view is explicit; view conditions with no matching surface are skipped, while system conditions still run. Explicitly bound view invariants run only in lanes that declare that view. Invariant variables are rebound per applicable lane using the same counted-actor rules as steps, including nested values and whitespace variants. If an applicable lane belongs to another actor, or no applicable lane can determine ownership, an unexpanded counted-actor reference fails compilation with `variable from counted actor member is ambiguous; use an explicit instance name` (for actor `member`). Use an explicit instance name or scope the invariant to a view held only by that counted group. Local expectations stop on the first failure, then all applicable invariants are checked without replacing an earlier failure with a later exception. Only `run` loads and validates persona files (regular files, no symlinks, at most 16 KiB); `validate` and `lint` do not read them. The CLI resolves `.qa/personas/<name>.md` or a builtin before provisioning; `run --persona <name>` overrides all user actors and changes their step hashes. Omitted user personas are filled with `default` before run compilation, so hashes differ from validation-only compilation of that same omitted value. Step hashes include the persona name, not its text: when you edit the text under an existing name, bump the flow `version` so replay caches recorded with the old text are not reused.
+
+`config.yaml` may also set top-level `heal.runtime` (`claude-code`, `codex` or `pi`),
+`heal.model` to choose self-heal sessions. Pi requires an explicit model and
+API/team credentials; subscription login is rejected. Its MCP image blocks are
+forwarded to vision-capable models. Only observed gateway costs are recorded. Scan-gated Discord
+notifications use the operator-controlled process environment
+`QA_HEAL_DISCORD_CHANNEL_ID`, never config.yaml or the QA inventory;
+`heal.discordChannelId` is rejected. See the
+[self-heal manual](manual.md#自我修正與-t1-審核). They are distinct from the
+flow's `heal` policy and cannot be placed under `defaults`.

@@ -1,0 +1,17 @@
+{
+  "name": "open-qa",
+  "private": true,
+  "packageManager": "pnpm@10.9.0",
+  "scripts": {
+    "qa": "node apps/qa/src/cli.ts",
+    "checks": "node apps/qa/scripts/public-ci.mjs checks",
+    "test": "node apps/qa/scripts/public-ci.mjs tests",
+    "release:dry-run": "node apps/qa/scripts/release-train.mjs dry-run"
+  },
+  "devDependencies": {
+    "prettier": "catalog:",
+    "typescript": "catalog:"
+  },
+  "version": "0.1.0-alpha.0",
+  "license": "Apache-2.0"
+}

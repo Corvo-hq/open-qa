@@ -1,0 +1,68 @@
+{
+  "from": {
+    "id": 1,
+    "is_bot": true,
+    "first_name": "Synthetic bot",
+    "username": "synthetic_bot"
+  },
+  "chat": {
+    "id": -10,
+    "type": "supergroup",
+    "title": "Synthetic workshop"
+  },
+  "date": 1,
+  "message_id": 3,
+  "rich_message": {
+    "blocks": [
+      {
+        "type": "paragraph",
+        "text": [
+          {
+            "type": "bold",
+            "text": "Next step"
+          },
+          ": ",
+          {
+            "type": "code",
+            "text": "foldPaper"
+          },
+          " makes a boat."
+        ]
+      },
+      {
+        "type": "list",
+        "items": [
+          {
+            "label": "•",
+            "blocks": [
+              {
+                "type": "paragraph",
+                "text": "Prepare 3 sheets of paper"
+              }
+            ]
+          },
+          {
+            "label": "•",
+            "blocks": [
+              {
+                "type": "paragraph",
+                "text": [
+                  "Choose ",
+                  {
+                    "type": "code",
+                    "text": "blue"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "pre",
+        "text": "const boat = foldPaper(\"blue\");",
+        "language": "ts"
+      }
+    ]
+  }
+}

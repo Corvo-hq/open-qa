@@ -1,0 +1,17 @@
+key: example.smoke
+name: Consumer hooks
+story: A visitor reads a prepared fixture.
+actors:
+  visitor:
+    views: [page]
+views:
+  page:
+    surface: web
+setup:
+  - hook: fixture.seed
+  - hook: workspace.ready
+teardown:
+  - hook: workspace.reset
+steps:
+  - id: read
+    do: Read fixture {{vars.fixtureId}}

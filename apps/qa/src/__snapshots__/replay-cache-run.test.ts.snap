@@ -1,0 +1,106 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`caches every expect step of a real local run without storing the fake secret 1`] = `
+[
+  {
+    "commands": [
+      {
+        "args": {
+          "value": "Alice",
+          "view": "web",
+        },
+        "target": {
+          "label": "Name",
+          "layer": "semantic",
+          "name": "Name",
+          "role": "textbox",
+        },
+        "tool": "web_fill",
+      },
+      {
+        "args": {
+          "value": "{{secrets.password}}",
+          "view": "web",
+        },
+        "target": {
+          "label": "Password",
+          "layer": "semantic",
+          "name": "Password",
+          "role": "textbox",
+        },
+        "tool": "web_fill",
+      },
+      {
+        "args": {
+          "view": "web",
+        },
+        "target": {
+          "label": undefined,
+          "layer": "semantic",
+          "name": "Sign in",
+          "role": "button",
+        },
+        "tool": "web_click",
+      },
+      {
+        "args": {
+          "text": "Signed in as Alice (red)",
+          "view": "web",
+        },
+        "target": {
+          "label": undefined,
+          "layer": "semantic",
+          "name": undefined,
+          "role": "status",
+        },
+        "tool": "web_wait_for",
+      },
+    ],
+    "postconditions": [
+      {
+        "text": "Signed in as Alice (red)",
+        "type": "web.visible",
+        "view": "web",
+      },
+    ],
+    "step": "login",
+  },
+  {
+    "commands": [
+      {
+        "args": {
+          "view": "web",
+        },
+        "target": {
+          "label": undefined,
+          "layer": "semantic",
+          "name": "<origin>/form.html",
+          "role": "document",
+        },
+        "tool": "web_reload",
+      },
+      {
+        "args": {
+          "text": "Signed out",
+          "view": "web",
+        },
+        "target": {
+          "label": undefined,
+          "layer": "semantic",
+          "name": undefined,
+          "role": "status",
+        },
+        "tool": "web_wait_for",
+      },
+    ],
+    "postconditions": [
+      {
+        "text": "Signed out",
+        "type": "web.visible",
+        "view": "web",
+      },
+    ],
+    "step": "reload",
+  },
+]
+`;

@@ -1,0 +1,12 @@
+{
+  "count": 25,
+  "ok": 25,
+  "firstWaitAt": 6,
+  "totalSec": 66,
+  "floodWaits": [
+    {
+      "method": "sendMessage",
+      "retryAfter": 41
+    }
+  ]
+}

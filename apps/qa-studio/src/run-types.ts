@@ -1,0 +1,39 @@
+import type { RunProjection } from "@corvo/qa-inspect";
+export type RunDetail = {
+  id: string;
+  title: string;
+  startedAt: number;
+  timeZone: string;
+  status: RunProjection["status"];
+  reason: string | null;
+  duration: number | null;
+  initialTime: number;
+  steps: {
+    id: string;
+    name: string;
+    actor: string;
+    seek: number;
+    end: number | null;
+    failure: number | null;
+    failureView: string | null;
+    status: RunProjection["steps"][number]["status"];
+    reason: string | null;
+  }[];
+  runtime: string | null;
+  modelAccess: RunProjection["modelAccess"];
+  heals: (Omit<RunProjection["heals"][number], "beforeShot" | "shot"> & {
+    before: boolean;
+    after: boolean;
+  })[];
+  usage: RunProjection["usage"];
+  usageBreakdown?: RunProjection["usageBreakdown"];
+  events: { seq: number; t: number; kind: string; step?: string; actor?: string; text?: string }[];
+  nextEvent: number | null;
+  recordings: (RunDetail["recording"] & { actor: string | null; type: string })[];
+  recording: {
+    state: "available" | "missing" | "unavailable";
+    view: string | null;
+    label: string;
+    warning: string | null;
+  };
+};

@@ -1,0 +1,55 @@
+[
+  {
+    "id": "123",
+    "channel_id": "456",
+    "type": 0,
+    "author": {
+      "id": "789",
+      "username": "Synthetic workshop",
+      "bot": true,
+      "global_name": null
+    },
+    "timestamp": "2026-01-01T12:00:00Z",
+    "edited_timestamp": null,
+    "content": "qa-marker recovered",
+    "attachments": [],
+    "mentions": [],
+    "flags": 0,
+    "embeds": [
+      {
+        "type": "rich",
+        "title": "Recovered",
+        "description": "Workshop delivery complete",
+        "fields": [
+          {
+            "name": "Status",
+            "value": "Resolved",
+            "inline": true
+          }
+        ],
+        "footer": {
+          "text": "Synthetic fixture"
+        }
+      }
+    ],
+    "components": [
+      {
+        "type": 1,
+        "components": [
+          {
+            "type": 2,
+            "style": 5,
+            "label": "Open report",
+            "url": "https://example.test/report"
+          },
+          {
+            "type": 2,
+            "style": 1,
+            "label": "Stop",
+            "custom_id": "fixture-stop"
+          }
+        ]
+      }
+    ]
+  }
+]

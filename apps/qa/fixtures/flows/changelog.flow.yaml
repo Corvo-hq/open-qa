@@ -1,0 +1,19 @@
+key: public-site.changelog
+name: 訪客從首頁看到最新的 changelog
+story: |
+  身為還沒註冊的訪客，我想知道 Sample app 最近改了什麼，
+  所以會從首頁找到 changelog，看最新一則的說明和示意圖。
+tier: T1
+prod: safe # 唯讀，可以對 prod 跑
+actors:
+  visitor: { views: [web] }
+views:
+  web: { surface: web, start: / }
+steps:
+  - do: 從首頁找到 changelog 頁面
+    expect:
+      - web.url: { matches: "/changelog" }
+  - do: 打開最新的一則，把內容和圖片看完
+    expect:
+      - web.images_loaded: { view: web } # 這頁的圖片都要載入成功
+    judge: 這一則有標題、日期和說明文字，圖片是產品畫面

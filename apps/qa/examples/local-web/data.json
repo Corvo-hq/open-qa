@@ -1,0 +1,16 @@
+{
+  "accounts": [
+    {
+      "id": "visitor-01",
+      "name": "Avery Example",
+      "email": "avery@example.test"
+    }
+  ],
+  "events": [
+    {
+      "id": "workshop-01",
+      "title": "Paper boat workshop",
+      "seats": 3
+    }
+  ]
+}

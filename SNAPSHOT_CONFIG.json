@@ -1,0 +1,12 @@
+{
+  "sourceSha": "354f5c4bd76c1aed3c5b305682f87a11526e075e",
+  "cutoverApproved": true,
+  "copyrightOwner": "Corvo AI (酷沃科技股份有限公司)",
+  "contributionPolicy": "DCO",
+  "securityContact": "[GitHub Private Vulnerability Reporting](https://github.com/Corvo-hq/open-qa/security/advisories/new) (preferred), or email support@corvoai.io",
+  "maintainers": "Corvo-hq organization members: Yuankai619, jimmyhealer, marvelcn015, owen0806",
+  "redistributionApproved": true,
+  "packageNamesApproved": true,
+  "copyrightYear": "2026",
+  "releaseConfig": "apps/qa/public-repo/release.json"
+}

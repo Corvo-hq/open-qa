@@ -1,0 +1,8 @@
+.open-qa-cursor {
+  transition: none;
+}
+.open-qa-cursor.active::after {
+  animation: none;
+  opacity: 1;
+  transform: scale(1.2);
+}

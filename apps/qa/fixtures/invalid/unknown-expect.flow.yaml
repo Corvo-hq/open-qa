@@ -1,0 +1,11 @@
+key: invalid.unknown-expect
+name: 拼錯 expect 的示範
+story: 訪客確認首頁網址
+actors:
+  visitor: { views: [web] }
+views:
+  web: { surface: web }
+steps:
+  - do: 看首頁
+    expect:
+      - web.urll: { matches: / }

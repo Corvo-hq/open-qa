@@ -1,0 +1,9 @@
+{
+  "id": "synthetic-email-01",
+  "to": "member@example.test",
+  "from": "sender@example.test",
+  "date": 1,
+  "subject": "654321 sign-in code",
+  "text": "OTP 654321 https://example.test/join/path-secret?token=query-secret#fragment-secret",
+  "html": "<script>evil</script><img src=\"https://tracker.test\"><p>OTP 654321</p><a href=\"https://example.test/join/path-secret?token=query-secret#fragment-secret\">Accept &amp; join</a>"
+}

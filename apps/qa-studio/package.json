@@ -1,0 +1,62 @@
+{
+  "name": "@corvo/qa-studio",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "open-qa-studio": "./scripts/launch.mjs"
+  },
+  "exports": {
+    "./cli": "./scripts/launch.mjs",
+    "./demo": "./scripts/demo-data.mjs"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "dev": "node scripts/launch.mjs --dev --root ../../.qa",
+    "test": "vitest run",
+    "lint": "eslint",
+    "check-types": "tsc --noEmit",
+    "format": "prettier --write . --ignore-path ../../.prettierignore",
+    "format:check": "prettier --check . --ignore-path ../../.prettierignore"
+  },
+  "dependencies": {
+    "@corvo/qa-inspect": "workspace:*",
+    "next": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "lucide-react": "catalog:",
+    "zod": "catalog:",
+    "yaml": "catalog:",
+    "geist": "catalog:",
+    "typescript": "catalog:",
+    "@corvo/qa-engine": "workspace:*",
+    "@corvo/qa-replay": "workspace:*",
+    "pg": "catalog:",
+    "clsx": "catalog:",
+    "tailwind-merge": "catalog:",
+    "radix-ui": "catalog:",
+    "@radix-ui/react-slot": "catalog:",
+    "@radix-ui/react-dialog": "catalog:",
+    "@radix-ui/react-select": "catalog:",
+    "class-variance-authority": "catalog:",
+    "sonner": "catalog:"
+  },
+  "devDependencies": {
+    "@corvo/tsconfig": "workspace:*",
+    "@corvo/eslint-plugin-corvo-ui": "workspace:*",
+    "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "eslint-config-next": "catalog:",
+    "prettier": "catalog:",
+    "vitest": "catalog:",
+    "playwright": "catalog:",
+    "eslint": "catalog:next",
+    "@tailwindcss/postcss": "catalog:",
+    "tailwindcss": "catalog:",
+    "@axe-core/playwright": "^4.11.0",
+    "esbuild": "catalog:",
+    "@types/pg": "catalog:"
+  },
+  "license": "Apache-2.0"
+}
