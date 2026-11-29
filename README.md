@@ -6,7 +6,7 @@ read-only local Studio, or operate optional self-hosted API and workers.
 Supported platform: **Linux x64 (glibc) only**. Other operating systems, CPU
 architectures and libc variants are unsupported.
 
-The seven `@open-qa/*` packages use `0.1.0-alpha.0` with npm dist-tag `next`.
+The next release train is `@open-qa/*@0.1.0-alpha.2` with npm dist-tag `next`.
 
 ## Five-minute local/fake quickstart
 
@@ -51,6 +51,9 @@ The dry run builds all seven packages, packs them and tests two clean consumers,
 including installed CLI, program flows, reports and Studio. It never publishes.
 Source workspaces retain private development names; registry names, version and
 bins come from `apps/qa/public-repo/release.json`.
+
+For consumer-owned CI artifact gates and flow inspection, see the
+[publication check and flow reader APIs](apps/qa/docs/consumer-readers.md).
 
 ## Reference
 
