@@ -1,0 +1,28 @@
+import { studioUrl } from "./urls";
+export const SETTINGS_PAGES = [
+  {
+    id: "config",
+    label: "Config",
+    title: "Config and targets",
+    description: "Current values and their sources",
+  },
+  {
+    id: "environment",
+    label: "Environment",
+    title: "Environment",
+    description: "Configuration presence and saved checks",
+  },
+  {
+    id: "runtime",
+    label: "Runtime",
+    title: "Runtime & stage",
+    description: "CLI defaults, supported capabilities and saved checks",
+  },
+] as const;
+export function settingsItems(projectId: string, active?: string) {
+  return SETTINGS_PAGES.map((page) => ({
+    href: studioUrl(projectId, "settings", page.id),
+    label: page.label,
+    active: page.id === active,
+  }));
+}

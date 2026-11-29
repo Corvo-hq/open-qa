@@ -1,0 +1,479 @@
+import { randomUUID } from "node:crypto";
+import { join } from "node:path";
+import {
+  runFlow,
+  selectAgentPlacement,
+  type AgentPlacement,
+  type ModelAccess,
+  SecretRedactor,
+  ModelJudge,
+  ModelReviewer,
+  type Classifier,
+  type Notifier,
+  type ClassificationStore,
+  type FlowStatusStore,
+  type BatchSummary,
+  type Reviewer,
+  type ReviewerConfig,
+  type Judge,
+  type JudgeConfig,
+  credentialSecrets,
+  type AgentRuntime,
+  type CredentialResolver,
+  type Executor,
+  type HookRunner,
+  type LeasePool,
+  type RunStore,
+  type RunHistory,
+  type ReplayCache,
+  type StageClient,
+  type StageHandle,
+  type ExecutionPlan,
+  type ConductorDeps,
+  type QaConfig,
+  type ExecutionObservation,
+} from "@corvo/qa-engine";
+import { ClaudeCodeRuntime, CodexRuntime, PiRuntime } from "@corvo/qa-agents";
+import { FileReplayCache, FileRunStore, FixedLeasePool, LocalCredentialResolver } from "./adapters";
+import { ClassifyingRuns, lastPassedDiff } from "./classify-runs";
+import { ModelClassifier } from "./classification-model";
+import { IndependentModelCaller } from "./independent-model";
+import { loadReplayImage } from "./replay-image";
+import { runDirectory } from "./adapters/local-files";
+import { HookRegistry } from "./hooks/registry";
+import { readConsumerManifest } from "./hooks/consumer";
+import { FileHookRunner } from "./hooks/runner";
+import { HttpStageClient } from "./http-stage-client";
+import { LocalHostExecutor, type LocalHostExecutorOptions } from "./local-host-executor";
+import { E2bExecutor } from "./adapters/e2b-executor";
+import { createQaE2bClient, e2bConfig, type QaE2bClient } from "./adapters/e2b-client";
+import { systemSecretValues } from "./system-config";
+
+export class FlowStatusWriteError extends Error {
+  constructor(
+    readonly result: Awaited<ReturnType<typeof runFlow>> & {
+      category: import("@corvo/qa-engine/protocol").FailureCategory | null;
+    }
+  ) {
+    super(
+      "Raw execution completed; quarantine metadata was not saved. Check QA PostgreSQL connectivity and applied migrations"
+    );
+  }
+}
+
+export interface EngineAdapters {
+  flowStatus?: FlowStatusStore;
+  notifier?: Notifier;
+  classificationOwners?: { flowOwner: string; areaOwner: string };
+  classifier?: Classifier;
+  classifications?: ClassificationStore;
+  targetRevision?: () => Promise<string | null>;
+  onClassified?: (
+    runId: string,
+    classification: import("@corvo/qa-engine/protocol").Classification,
+    verdict: "failed" | "error"
+  ) => Promise<void>;
+  e2bClient?: QaE2bClient;
+  onStage?: (runId: string, handle: StageHandle) => Promise<void>;
+  stageRuntime?: (handle: StageHandle, runtime: AgentRuntime) => AgentRuntime;
+  judge?: Judge;
+  reviewer?: Reviewer;
+  executor?: Executor;
+  runtime?: AgentRuntime;
+  healRuntime?: AgentRuntime;
+  credentials?: CredentialResolver;
+  runStore?: RunStore;
+  runHistory?: RunHistory;
+  replayCache?: ReplayCache;
+  leases?: LeasePool;
+  hooks?: HookRunner;
+  connectStage?: (handle: StageHandle) => StageClient;
+}
+export interface EngineOptions extends EngineAdapters {
+  billing?: "metered" | "subscription";
+  runId?: string;
+  // SHA-256 of the flow file, recorded with a draft's first run so accept can detect later edits.
+  flowRevision?: string;
+  onCleanup?: ConductorDeps["onCleanup"];
+  placement?: "local-host" | "e2b";
+  agentAt?: AgentPlacement;
+  origin?: "cli" | "server";
+  // Trusted assembly only: enable host code and public env metadata from this root.
+  allowConsumerHooks?: boolean;
+  consumerPublicEnv?: readonly string[];
+  modelAccess?: "login" | "env";
+  modelCredentials?: ModelAccess;
+  healCredentials?: ModelAccess;
+  e2b?: { projectId: string; batchId: string; budgetMs: number; imageTag: string };
+  redactor?: SecretRedactor;
+  classifierConfig?: QaConfig["classifier"];
+  judgeConfig?: JudgeConfig;
+  reviewerConfig?: ReviewerConfig;
+  batchId?: string;
+  root: string;
+  target: { url: string; revision?: string };
+  brief: ConductorDeps["brief"];
+  stage?: LocalHostExecutorOptions;
+  env?: NodeJS.ProcessEnv;
+  subscriptionToken?: string;
+  runtimeId?: "claude-code" | "codex";
+  retries?: 0 | 1;
+  level?: ConductorDeps["level"];
+  replay?: "off";
+  heal?: QaConfig["heal"];
+  principalId?: string;
+}
+
+export const PUBLIC_ENV_KEYS = new Set([
+  "QA_TARGET_ENV",
+  "QA_WEB_URL",
+  "QA_AGENT_SERVER_URL",
+  "QA_LITELLM_BASE_URL",
+  "QA_GMAIL_ADDRESS",
+  "QA_DISCORD_GUILD_ID",
+  "QA_DISCORD_CHANNEL_ID",
+  "QA_ENV_FILE",
+]);
+const PUBLIC_INDEXED_ENV_KEY = /^QA_TELEGRAM_(?:BOT_\d+_USERNAME|GROUP_\d+_CHAT_ID)$/;
+const PRIVATE_ENV_KEY = /(?:TOKEN|PASSWORD|SECRET|API_KEY)$/;
+
+// Unclassified env flags/aliases are not reliable secret identifiers. Explicit
+// subscription tokens and selected system credentials are masked at every length.
+export function privateEnvSecrets(
+  env: NodeJS.ProcessEnv,
+  publicEnv: readonly string[] = []
+): string[] {
+  const publicKeys = new Set([...PUBLIC_ENV_KEYS, ...publicEnv]);
+  return Object.entries(env)
+    .filter(([key]) => !publicKeys.has(key) && !PUBLIC_INDEXED_ENV_KEY.test(key))
+    .flatMap(([key, value]) => {
+      if (key === "QA_RESOURCES" || key === "QA_RESOURCE_POOLS") {
+        try {
+          const resources: unknown = JSON.parse(value ?? "{}");
+          if (!resources || typeof resources !== "object") return [];
+          return Object.values(resources).flatMap((resource: unknown) =>
+            key === "QA_RESOURCE_POOLS" && resource && typeof resource === "object"
+              ? Object.values(resource).flatMap((item: unknown) => credentialSecrets(item))
+              : credentialSecrets(resource)
+          );
+        } catch {
+          return value ? [value] : [];
+        }
+      }
+      return value && value.length >= (PRIVATE_ENV_KEY.test(key) ? 1 : 8) ? [value] : [];
+    });
+}
+
+export function createEngine(options: EngineOptions) {
+  const modelAccess = options.modelAccess ?? (options.origin === "server" ? "env" : "login");
+  const agentAt = selectAgentPlacement({
+    stage: options.placement ?? "local-host",
+    origin: options.origin ?? "cli",
+    requested: options.agentAt,
+    modelAccess,
+  });
+  if (
+    modelAccess === "env" &&
+    [
+      options.runtime?.id ?? options.runtimeId,
+      options.healRuntime?.id ?? options.heal?.runtime,
+    ].includes("codex")
+  )
+    throw new Error("Codex supports host subscription login only");
+  let activeHandle: StageHandle | undefined;
+  if (options.runId && options.retries !== 0)
+    throw new Error("A supplied run ID requires queue-managed retries");
+  const allowConsumerHooks = options.allowConsumerHooks ?? options.origin !== "server";
+  const publicEnv =
+    options.consumerPublicEnv ??
+    (allowConsumerHooks ? (readConsumerManifest(options.root)?.publicEnv ?? []) : []);
+  const redactor = options.redactor ?? new SecretRedactor();
+  const stageSecrets = [
+    ...(options.stage?.redactions ?? []),
+    ...systemSecretValues(options.stage?.systems),
+    ...Object.values(options.stage?.email ?? {}),
+    options.stage?.discord?.botToken ?? "",
+    options.stage?.page?.access?.clientId ?? "",
+    options.stage?.page?.access?.clientSecret ?? "",
+  ].filter(Boolean);
+  redactor.add([
+    ...privateEnvSecrets(options.env ?? {}, publicEnv),
+    options.subscriptionToken ?? "",
+    ...stageSecrets,
+  ]);
+  const runtime =
+    options.runtime ??
+    (options.runtimeId === "codex" ? new CodexRuntime() : new ClaudeCodeRuntime());
+  const credentials = options.credentials ?? new LocalCredentialResolver();
+  const observation: ExecutionObservation = {
+    runtime: null,
+    modelAccess: null,
+    credentialSource: null,
+    placement: null,
+    capabilities: null,
+  };
+  const stageOptions = { ...options.stage, redactions: stageSecrets };
+  const e2b =
+    options.placement === "e2b" && !options.executor
+      ? new E2bExecutor({
+          ...requiredE2bOptions(options),
+          client: options.e2bClient ?? createQaE2bClient(e2bConfig(process.env).apiKey),
+          stage: stageOptions,
+        })
+      : undefined;
+  const executor = options.executor ?? e2b ?? new LocalHostExecutor(stageOptions);
+  const wrapRuntime = (runtime: AgentRuntime, observe = true): AgentRuntime => ({
+    id: runtime.id,
+    async start(start, signal) {
+      const access = await credentials.resolve({
+        runtime: runtime.id,
+        actor: start.actor,
+        access:
+          runtime.id === "pi"
+            ? (options.healCredentials ?? options.modelCredentials)
+            : modelAccess === "env"
+              ? options.modelCredentials
+              : runtime.id !== "codex" && options.subscriptionToken
+                ? { mode: "env", env: { CLAUDE_CODE_OAUTH_TOKEN: options.subscriptionToken } }
+                : { mode: "inherit-login" },
+      });
+      if (access.mode === "env") {
+        redactor.add(Object.values(access.env));
+      }
+      const selectedRuntime =
+        agentAt === "stage"
+          ? activeHandle &&
+            (options.stageRuntime?.(activeHandle, runtime) ??
+              e2b?.agentRuntime(activeHandle, runtime.id))
+          : runtime;
+      if (!selectedRuntime) throw new Error("Stage agent transport unavailable");
+      const session = await selectedRuntime.start({ ...start, access }, signal);
+      if (observe) {
+        observation.runtime =
+          runtime.id === "claude-code" || runtime.id === "codex" || runtime.id === "scripted"
+            ? runtime.id
+            : null;
+        observation.modelAccess = modelAccess;
+        observation.credentialSource =
+          modelAccess === "env"
+            ? "model-env"
+            : access.mode === "env"
+              ? "subscription-token"
+              : "local-login";
+      }
+      return session;
+    },
+  });
+  const store = options.runStore ?? new FileRunStore(options.root);
+  const history =
+    options.runHistory ?? (store.listRuns ? { listRuns: store.listRuns.bind(store) } : undefined);
+  const classifications =
+    options.classifications ?? (store instanceof FileRunStore ? store : undefined);
+  const pendingNotifications: BatchSummary["runs"][number][] = [];
+  const classifying = classifications
+    ? new ClassifyingRuns({
+        store,
+        classifications,
+        redactor,
+        classifier:
+          options.classifier ??
+          new ModelClassifier(
+            new IndependentModelCaller({
+              credentials,
+              runtime,
+              redactor,
+              purpose: "classifier",
+              model: options.classifierConfig?.model,
+              subscriptionToken: options.subscriptionToken,
+              localAccess: modelAccess === "env" ? options.modelCredentials : undefined,
+              requireTeam: options.origin === "server",
+            }),
+            { ...options.classifierConfig, redactor }
+          ),
+        diff: async (flow) => {
+          let reason = "Run store has no classification history reader; inject runHistory";
+          const gitDiff = history
+            ? await lastPassedDiff({
+                root: options.root,
+                runs: history,
+                flow,
+                target: options.target.url,
+                revision: options.target.revision,
+                sourceFiles: options.classifierConfig?.sourceFiles,
+                redactor,
+                onUnavailable: (value) => {
+                  reason = value;
+                },
+              })
+            : null;
+          return { gitDiff, reason };
+        },
+        targetRevision: options.targetRevision,
+        onClassified: async (runId, classification, verdict, errorReason) => {
+          await options.onClassified?.(runId, classification, verdict);
+          pendingNotifications.push({
+            runId,
+            verdict,
+            classification,
+            ...(errorReason && { errorReason }),
+            ...options.classificationOwners,
+          });
+        },
+      })
+    : undefined;
+  const healRuntime =
+    options.healRuntime ??
+    (options.heal?.runtime
+      ? options.heal.runtime === "codex"
+        ? new CodexRuntime()
+        : options.heal.runtime === "pi"
+          ? new PiRuntime()
+          : new ClaudeCodeRuntime()
+      : runtime);
+  const deps: ConductorDeps = {
+    billing: options.billing ?? (modelAccess === "env" ? "metered" : "subscription"),
+    healBilling: healRuntime.id === "pi" ? "metered" : undefined,
+    executor: {
+      async provision(spec, signal) {
+        const handle = await executor.provision(spec, signal);
+        activeHandle = handle;
+        try {
+          await options.onStage?.(spec.runId, handle);
+        } catch (error) {
+          await handle.asyncDispose();
+          throw error;
+        }
+        redactor.add([
+          handle.conductorToken,
+          ...Object.values(handle.actorTokens),
+          handle.screenAccess?.token ?? "",
+        ]);
+        observation.placement = handle.placement;
+        return handle;
+      },
+    },
+    runtime: wrapRuntime(runtime),
+    healRuntime: wrapRuntime(healRuntime, false),
+    healModel: options.heal?.model,
+    healModelAccess: healRuntime.id === "pi" ? "env" : modelAccess,
+    principalId: options.principalId,
+    store: classifying?.store ?? store,
+    onCleanup: options.onCleanup,
+    judge:
+      options.judge ??
+      new ModelJudge(
+        new IndependentModelCaller({
+          credentials,
+          runtime,
+          redactor,
+          model: options.judgeConfig?.model,
+          subscriptionToken: options.subscriptionToken,
+          localAccess: modelAccess === "env" ? options.modelCredentials : undefined,
+          requireTeam: options.origin === "server",
+        }),
+        { ...options.judgeConfig, redactor }
+      ),
+    judgeTimeoutMs: (options.judgeConfig?.timeoutMs ?? 60_000) + 5000,
+    judgeScreenshots: options.judgeConfig?.screenshots !== false,
+    reviewer:
+      options.reviewer ??
+      new ModelReviewer(
+        new IndependentModelCaller({
+          credentials,
+          runtime,
+          redactor,
+          purpose: "reviewer",
+          model: options.reviewerConfig?.model,
+          subscriptionToken: options.subscriptionToken,
+          localAccess: modelAccess === "env" ? options.modelCredentials : undefined,
+          requireTeam: options.origin === "server",
+        }),
+        { ...options.reviewerConfig, redactor }
+      ),
+    reviewerTimeoutMs: (options.reviewerConfig?.timeoutMs ?? 60_000) + 5000,
+    reviewerScreenshots: options.reviewerConfig?.screenshots !== false,
+    replay: options.replay,
+    replayImage: (runId, crop) => loadReplayImage(options.root, runId, crop),
+    replayCache: options.replayCache ?? new FileReplayCache(options.root, redactor),
+    leases: options.leases ?? new FixedLeasePool(options.root),
+    hooks:
+      options.hooks ??
+      new FileHookRunner({
+        root: options.root,
+        registry: allowConsumerHooks ? undefined : new HookRegistry(),
+        hostEnv: options.env,
+      }),
+    connectStage: (handle) =>
+      options.connectStage?.(handle) ?? e2b?.connectStage(handle) ?? new HttpStageClient(handle),
+    placement: options.placement ?? "local-host",
+    clock: { now: Date.now },
+    ids: {
+      next: (prefix) =>
+        prefix === "run" && options.runId ? options.runId : `${prefix}_${randomUUID()}`,
+    },
+    target: options.target,
+    brief: options.brief,
+    artifacts: (id) => ({ type: "directory", path: join(runDirectory(options.root, id), "stage") }),
+    retries: options.retries,
+    level: options.level,
+    secrets: [
+      ...privateEnvSecrets(options.env ?? {}, publicEnv),
+      options.subscriptionToken,
+      ...systemSecretValues(options.stage?.systems),
+    ].filter((value): value is string => !!value),
+    redactor,
+    stageSecrets,
+  };
+  return {
+    observation,
+    run: async (plan: ExecutionPlan, signal?: AbortSignal) => {
+      const result = await runFlow(plan, deps, signal);
+      await classifying?.finish(plan.key, result, signal);
+      const records = await Promise.all(
+        result.runs.map((run) => classifications?.getClassification(run.runId))
+      );
+      const category =
+        records.find((record) => record?.classification?.category === "flaky")?.classification
+          ?.category ??
+        records.findLast((record) => record?.classification)?.classification?.category ??
+        null;
+      let state: Awaited<ReturnType<FlowStatusStore["record"]>> | undefined;
+      try {
+        state = await options.flowStatus?.record({
+          flow: plan.key,
+          executionId: result.runId,
+          verdict: result.verdict,
+          category,
+          owner: options.classificationOwners?.flowOwner,
+          ...(options.flowRevision && { revision: options.flowRevision }),
+        });
+      } catch {
+        throw new FlowStatusWriteError({ ...result, category });
+      }
+      if (!state?.quarantined)
+        for (const run of pendingNotifications.splice(0)) {
+          try {
+            await options.notifier?.notify({
+              batchId: options.batchId ?? result.runId,
+              runs: [run],
+            });
+          } catch {
+            console.warn("QA classification notification failed");
+          }
+        }
+      pendingNotifications.length = 0;
+      return {
+        ...result,
+        category,
+        quarantined: state?.quarantined ?? false,
+        lifecycle: state?.status,
+      };
+    },
+  };
+}
+
+function requiredE2bOptions(options: EngineOptions) {
+  if (!options.e2b)
+    throw new Error("QA E2B execution requires project, batch, template and budget configuration");
+  return options.e2b;
+}

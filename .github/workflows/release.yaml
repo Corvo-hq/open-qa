@@ -1,0 +1,83 @@
+name: Release
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the verified train (owner approval required)
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: npm-release
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == vars.RELEASE_REPOSITORY &&
+      startsWith(github.ref, 'refs/tags/v') && github.ref_protected
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          cache: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --dir apps/qa exec playwright install --with-deps chromium
+      - run: node apps/qa/scripts/release-train.mjs check-ref
+      - run: node apps/qa/scripts/public-ci.mjs checks
+      - run: node apps/qa/scripts/public-ci.mjs tests
+      - run: node apps/qa/scripts/synthetic-fixtures.mjs --check
+      - run: node apps/qa/scripts/release-train.mjs dry-run "$RUNNER_TEMP/train"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: verified-train
+          path: ${{ runner.temp }}/train/artifacts/
+          if-no-files-found: error
+          retention-days: 30
+  publish:
+    needs: verify
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.publish &&
+      github.repository == vars.RELEASE_REPOSITORY &&
+      startsWith(github.ref, 'refs/tags/v') && github.ref_protected &&
+      vars.NPM_PUBLISH_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    # Seven sequential registry waits (up to 10 minutes each), plus 20 minutes
+    # for setup, publication and receipt uploads.
+    timeout-minutes: 90
+    environment: npm-release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - run: npm install --global npm@11.5.1 --ignore-scripts
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: verified-train
+          path: ${{ runner.temp }}/verified-train
+      - run: node apps/qa/scripts/release-train.mjs publish "$RUNNER_TEMP/verified-train"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: publication-receipts-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/verified-train/published.json
+          if-no-files-found: warn
+          retention-days: 90

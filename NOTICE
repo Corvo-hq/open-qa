@@ -1,0 +1,7 @@
+open-qa
+Copyright 2026 Corvo AI (酷沃科技股份有限公司)
+
+Licensed under the Apache License, Version 2.0.
+Third-party components retain their own copyright and license notices.
+See THIRD_PARTY.md and THIRD_PARTY_NOTICES.md in package distributions,
+and apps/qa/scripts/distribution-notices.md in source distributions.

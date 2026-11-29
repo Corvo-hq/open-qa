@@ -1,0 +1,38 @@
+{
+  "name": "@corvo/qa-agents",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./pi-extension": "./src/pi/extension.ts"
+  },
+  "scripts": {
+    "test": "vitest run --passWithNoTests",
+    "lint": "eslint",
+    "check-types": "tsc --noEmit",
+    "format": "prettier --write . --ignore-path ../../.prettierignore",
+    "format:check": "prettier --check . --ignore-path ../../.prettierignore",
+    "smoke:claude-code": "tsx scripts/claude-code-smoke.ts",
+    "smoke:codex": "tsx scripts/codex-smoke.ts",
+    "smoke:pi": "tsx scripts/pi-smoke.ts"
+  },
+  "dependencies": {
+    "@corvo/qa-engine": "workspace:*",
+    "@earendil-works/pi-coding-agent": "catalog:",
+    "@openai/codex-sdk": "0.163.0",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@corvo/eslint-config": "workspace:*",
+    "@corvo/tsconfig": "workspace:*",
+    "@modelcontextprotocol/sdk": "catalog:",
+    "@types/node": "catalog:",
+    "eslint": "catalog:",
+    "prettier": "catalog:",
+    "tsx": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  },
+  "license": "Apache-2.0"
+}

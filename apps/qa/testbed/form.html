@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Form and login</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script src="/app.js" defer></script>
+  </head>
+  <body data-scenario="form">
+    <main>
+      <a href="/">Testbed home</a>
+      <h1>Form and login</h1>
+      <p id="session" role="status">Signed out</p>
+      <form id="form">
+        <label>Name<input id="name" autocomplete="username" required /></label
+        ><label
+          >Password<input
+            id="password"
+            type="password"
+            autocomplete="current-password"
+            required /></label
+        ><label
+          >Color<select id="color">
+            <option value="red">Red</option>
+            <option value="blue">Blue</option>
+          </select></label
+        ><button>Sign in</button><output id="result"></output>
+      </form>
+    </main>
+  </body>
+</html>

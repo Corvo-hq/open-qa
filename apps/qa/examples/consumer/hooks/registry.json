@@ -1,0 +1,5 @@
+{
+  "module": "./registry.ts",
+  "exportName": "createRegistry",
+  "hooks": ["fixture.seed"]
+}

@@ -1,0 +1,33 @@
+{
+  "name": "@corvo/qa-replay",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./isolated-surface": "./src/isolated-surface.ts",
+    ".": "./src/index.ts",
+    "./player": "./src/player.ts",
+    "./resources": "./src/resources.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "lint": "eslint",
+    "check-types": "tsc --noEmit",
+    "format": "prettier --write . --ignore-path ../../.prettierignore",
+    "format:check": "prettier --check . --ignore-path ../../.prettierignore"
+  },
+  "dependencies": {
+    "@corvo/qa-engine": "workspace:*",
+    "@rrweb/replay": "catalog:"
+  },
+  "devDependencies": {
+    "@corvo/eslint-config": "workspace:*",
+    "@corvo/tsconfig": "workspace:*",
+    "@types/node": "catalog:",
+    "eslint": "catalog:",
+    "prettier": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  },
+  "license": "Apache-2.0"
+}

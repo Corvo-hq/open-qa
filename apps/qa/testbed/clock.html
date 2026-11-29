@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Replay clock</title>
+    <style>
+      body {
+        font: 20px system-ui;
+        margin: 24px;
+      }
+      output {
+        display: block;
+        font: 40px monospace;
+      }
+      #scroll {
+        height: 140px;
+        overflow: auto;
+        border: 1px solid;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Replay clock</h1>
+    <output id="clock" aria-label="Recorded wall clock"></output>
+    <p id="ready">Recording clock</p>
+    <p id="scroll-ready">Not scrolled</p>
+    <div id="scroll" role="region" aria-label="Scroll box">
+      <div style="height: 900px">Scroll start</div>
+      <p>Scroll end</p>
+    </div>
+    <script>
+      const started = Date.now();
+      const clock = document.getElementById("clock");
+      document.getElementById("scroll").addEventListener(
+        "scroll",
+        () => {
+          // Let rrweb's throttled scroll capture settle before the test stops recording.
+          setTimeout(
+            () => (document.getElementById("scroll-ready").textContent = "Scroll ready"),
+            200
+          );
+        },
+        { once: true }
+      );
+      setInterval(() => {
+        clock.textContent = String(Date.now());
+        if (Date.now() - started >= 3000)
+          document.getElementById("ready").textContent = "Clock ready";
+      }, 25);
+    </script>
+  </body>
+</html>

@@ -1,0 +1,544 @@
+import { mkdtemp, mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { join, dirname, basename } from "node:path";
+import { tmpdir } from "node:os";
+import { pathToFileURL } from "node:url";
+import { build } from "esbuild";
+import { chromium } from "playwright";
+import { afterEach, expect, it } from "vitest";
+import { reportFixture } from "./testing/fixture";
+import { generateReport } from "./generate";
+import { loadReport } from "./load";
+const roots: string[] = [];
+afterEach(async () => {
+  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
+});
+async function fixture(checkpoints = 1, resourcePadding = 0) {
+  const qaRoot = await mkdtemp(join(tmpdir(), "qa-report-"));
+  roots.push(qaRoot);
+  const root = join(qaRoot, "runs", "one");
+  await mkdir(root, { recursive: true });
+  await reportFixture(root, checkpoints, resourcePadding);
+  return root;
+}
+
+it("labels unknown and partially priced reports without hiding zero or small known costs", async () => {
+  const root = await fixture();
+  const log = join(root, "events.ndjson");
+  const original = (await readFile(log, "utf8"))
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ offline: true });
+    for (const [usage, label] of [
+      [{ costUnknown: true }, "Cost unknown"],
+      [{ costUnknown: true, costUsd: 0.25 }, "Cost unknown (known subtotal $0.250000)"],
+      [{ costUsd: 0 }, "$0.000000"],
+      [{ costUsd: 0.000001 }, "$0.000001"],
+    ] as const) {
+      const events = original.map((event) =>
+        event.kind === "usage" ? { ...event, costUsd: undefined, ...usage } : event
+      );
+      await writeFile(log, events.map((event) => JSON.stringify(event)).join("\n") + "\n");
+      await page.goto(
+        pathToFileURL(await generateReport(dirname(dirname(root)), basename(root))).href
+      );
+      expect(await page.locator("#metrics").innerText()).toContain(label);
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
+it("opens a moved single HTML offline, seeks failure exactly and synchronizes all panels", async () => {
+  const small = await fixture(1, 3 * 1024 * 1024);
+  const smallHtml = await readFile(
+    await generateReport(dirname(dirname(small)), basename(small)),
+    "utf8"
+  );
+  const root = await fixture(40, 3 * 1024 * 1024);
+  const report = await generateReport(dirname(dirname(root)), basename(root));
+  const html = await readFile(report, "utf8");
+  expect(html).not.toMatch(/NEVER_EMBED_/);
+  // Adding 39 checkpoints adds event/index bytes, never another copy of the 3 MiB image.
+  expect(Buffer.byteLength(html) - Buffer.byteLength(smallHtml)).toBeLessThan(300_000);
+  expect(Buffer.byteLength(html)).toBeLessThan(6 * 1024 * 1024);
+  const payload = JSON.parse(
+    html.match(/<script id="report-data" type="application\/json">(.*?)<\/script>/s)![1]
+  );
+  expect(
+    Object.values(payload.resources).filter(
+      (asset: unknown) => (asset as { mime: string }).mime === "font/woff2"
+    )
+  ).toHaveLength(1);
+  expect(html).toContain("connect-src 'none'");
+  expect(html).toContain("script-src 'unsafe-inline';");
+  expect(html).toContain(
+    "style-src 'unsafe-inline' data: blob:; img-src data: blob:; font-src data: blob:;"
+  );
+  const moved = await mkdtemp(join(tmpdir(), "qa-report-moved-"));
+  roots.push(moved);
+  await rename(report, join(moved, "report.html"));
+  await rm(root, { recursive: true });
+  const browser = await chromium.launch();
+  try {
+    const context = await browser.newContext({
+      viewport: { width: 1440, height: 1200 },
+      offline: true,
+      serviceWorkers: "block",
+    });
+    const requests: string[] = [],
+      errors: string[] = [];
+    context.on("request", (request) => {
+      if (/^https?:/.test(request.url())) requests.push(request.url());
+    });
+    const page = await context.newPage();
+    page.setDefaultTimeout(3000);
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.goto(pathToFileURL(join(moved, "report.html")).href);
+    expect(await page.locator(".brand").innerText()).toBe("open-qa Run report");
+    expect(await page.evaluate(() => document.readyState)).toBe("complete");
+    expect(errors).toEqual([]);
+    expect(await page.locator("#verdict").textContent()).toBe("Failed");
+    expect(await page.locator("#review-status").textContent()).toContain("Reviewer incomplete");
+    expect(await page.locator("details.step.failed").getAttribute("open")).not.toBeNull();
+    await page.locator("details.step.failed > summary").click({ position: { x: 3, y: 3 } });
+    expect(await page.locator("details.step.failed").getAttribute("open")).toBeNull();
+    await page.locator("details.step.failed > summary").click({ position: { x: 3, y: 3 } });
+    expect(await page.locator("#report").getAttribute("data-time")).toBe("1300");
+    expect(await page.locator("#play").textContent()).toBe("Play");
+    await page.locator('[data-step="checkout"]').click();
+    expect(await page.locator("#report").getAttribute("data-time")).toBe("500");
+    await page.locator('[data-step-action="failure"]').click();
+    await expect
+      .poll(() => page.frameLocator("iframe").locator("#status").textContent())
+      .toBe("Checkout unavailable — please try again");
+    expect(await page.locator("#report").getAttribute("data-time")).toBe("1300");
+    expect(await page.locator("#play").textContent()).toBe("Play");
+    expect(
+      await page
+        .frameLocator("iframe")
+        .locator("#status")
+        .evaluate((element) => getComputedStyle(element).backgroundImage)
+    ).toMatch(/^url\("blob:/);
+    await expect
+      .poll(() =>
+        page
+          .frameLocator("iframe")
+          .locator("img")
+          .evaluate((el) => getComputedStyle(el).display)
+      )
+      .toBe("none");
+    expect(
+      await page
+        .frameLocator("iframe")
+        .locator("#status")
+        .evaluate((el) => getComputedStyle(el).gridTemplateColumns)
+    ).toMatch(/^56px /);
+    expect(await page.locator("#network").innerText()).toContain("POST 500");
+    expect(await page.locator("#console").innerText()).toContain("Checkout unavailable");
+    expect(await page.locator("#agent").innerText()).toContain("web_click");
+    expect(
+      await page
+        .locator(".event-panel")
+        .evaluateAll((panels) => panels.map((panel) => panel.getAttribute("data-time")))
+    ).toEqual(["1300", "1300", "1300"]);
+    await expect
+      .poll(() =>
+        page
+          .frameLocator("iframe")
+          .locator("h1")
+          .evaluate((element) => getComputedStyle(element).color)
+      )
+      .toBe("rgb(45, 65, 140)");
+    expect(
+      await page
+        .frameLocator("iframe")
+        .locator("img")
+        .evaluate((image) => (image as HTMLImageElement).naturalWidth)
+    ).toBe(32);
+    await expect
+      .poll(() =>
+        page
+          .frameLocator("iframe")
+          .locator("h1")
+          .evaluate((element) => {
+            const fonts = [...element.ownerDocument.fonts];
+            return fonts.map((font) => ({ family: font.family, status: font.status }));
+          })
+      )
+      .toEqual(
+        expect.arrayContaining([
+          { family: "ReportFixture", status: "loaded" },
+          { family: "DynamicFixture", status: "loaded" },
+        ])
+      );
+    if (process.env.QA_REPORT_SCREENSHOT)
+      await page.screenshot({ path: process.env.QA_REPORT_SCREENSHOT, fullPage: true });
+    await page.locator("#scrubber").fill("800");
+    await expect
+      .poll(() => page.frameLocator("iframe").locator("#status").textContent())
+      .toBe("Ready to place order");
+    expect(await page.locator("#network").innerText()).not.toContain("POST 500");
+    expect(await page.locator("#console").innerText()).not.toContain("Checkout unavailable");
+    await page.locator("#scrubber").fill("390800");
+    await expect
+      .poll(() => page.frameLocator("iframe").locator("#status").textContent())
+      .toBe("Ready to place order");
+    await page.locator("#play").click();
+    await expect.poll(() => page.locator("#report").getAttribute("data-time")).toBe("391500");
+    expect(await page.frameLocator("iframe").locator("#status").textContent()).toBe(
+      "Later page state"
+    );
+    expect(errors).toEqual([]);
+    await page.locator('[data-step="checkout"]').click();
+    expect(await page.locator("#report").getAttribute("data-time")).toBe("500");
+    await page.locator('[data-step-action="failure"]').click();
+    await expect
+      .poll(() => page.frameLocator("iframe").locator("#status").textContent())
+      .toBe("Checkout unavailable — please try again");
+    expect(await page.evaluate(() => "pwned" in window)).toBe(false);
+    expect(requests).toEqual([]);
+    expect(errors).toEqual([]);
+  } finally {
+    await browser.close();
+  }
+}, 20000);
+
+it("explains late recording and skips using the shared run clock", async () => {
+  const root = await fixture();
+  const report = await generateReport(dirname(dirname(root)), basename(root));
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.goto(pathToFileURL(report).href);
+    // Preserve the default failed-step seek, including backwards seeks before recording.
+    expect(await page.locator("#report").getAttribute("data-time")).toBe("1300");
+    await page.locator("#scrubber").fill("0");
+    expect(await page.locator("#recording-start").innerText()).toContain(
+      "Recording starts at 0.41s"
+    );
+    const notice = page.locator("#recording-start");
+    expect(await notice.getAttribute("role")).toBe("status");
+    const noticeHeight = await notice.evaluate((el) => el.getBoundingClientRect().height);
+    expect(noticeHeight).toBeGreaterThan(0);
+    await page.getByRole("button", { name: "Skip to recording" }).click();
+    expect(await page.locator("#report").getAttribute("data-time")).toBe("410");
+    expect(await page.locator("#scrubber").getAttribute("min")).toBe("0");
+    await expect
+      .poll(() => page.frameLocator("iframe").locator("h1").textContent())
+      .toContain("Synthetic workshop");
+    expect(await page.locator("#recording-start").isHidden()).toBe(true);
+    expect(await notice.evaluate((el) => el.getBoundingClientRect().height)).toBe(noticeHeight);
+    await page.locator("#scrubber").fill("0");
+    await page.locator("#play").click();
+    await expect.poll(() => page.locator("#recording-start").isHidden()).toBe(true);
+    await expect
+      .poll(() => page.frameLocator("iframe").locator("h1").textContent())
+      .toContain("Synthetic workshop");
+  } finally {
+    await browser.close();
+  }
+});
+
+it("shows the recording start immediately when a passed run opens", async () => {
+  const root = await fixture();
+  const path = join(root, "events.ndjson");
+  const events = (await readFile(path, "utf8"))
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  for (const event of events) {
+    if (event.kind === "step_finished") event.status = "passed";
+    if (event.kind === "run_finished") event.verdict = "passed";
+  }
+  await writeFile(path, events.map((event) => JSON.stringify(event)).join("\n") + "\n");
+  const report = await generateReport(dirname(dirname(root)), basename(root));
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({
+      offline: true,
+      viewport: { width: 390, height: 844 },
+      colorScheme: "dark",
+    });
+    await page.goto(pathToFileURL(report).href);
+    expect(await page.locator("#report").getAttribute("data-time")).toBe("0");
+    expect(await page.locator("#recording-start").innerText()).toContain(
+      "Recording starts at 0.41s"
+    );
+    await page.getByRole("button", { name: "Skip to recording" }).click();
+    expect(await page.locator("#report").getAttribute("data-time")).toBe("410");
+    expect(
+      await page.locator(".event-panel").evaluateAll((panels) => panels.map((p) => p.dataset.time))
+    ).toEqual(["410", "410", "410"]);
+    await expect
+      .poll(() => page.frameLocator("iframe").locator("h1").textContent())
+      .toContain("Synthetic workshop");
+  } finally {
+    await browser.close();
+  }
+});
+
+it("isolates symlink artifacts and corrupt replay blocks without changing the result", async () => {
+  const root = await fixture();
+  const path = join(root, "stage/views/web/000001.ndjson.gz");
+  await writeFile(path, "corrupt");
+  const corrupt = await loadReport(dirname(dirname(root)), basename(root));
+  expect(corrupt.replay.views).toEqual([]);
+  expect(corrupt.replay.warnings).toContain("web: Recording unavailable.");
+  expect(corrupt.result?.verdict).not.toBe("passed");
+  await rm(path);
+  await symlink(join(root, "stage/private-config.json"), path);
+  const linked = await loadReport(dirname(dirname(root)), basename(root));
+  expect(linked.replay.views).toEqual([]);
+  expect(linked.replay.warnings).toContain("web: Recording unavailable.");
+  expect(JSON.stringify(linked)).not.toContain("PRIVATE_CONFIG_SENTINEL");
+});
+
+it("renders an incomplete run without fabricating replay or a verdict", async () => {
+  const root = await fixture();
+  await rm(join(root, "stage"), { recursive: true });
+  await writeFile(join(root, "events.ndjson"), "");
+  const path = await generateReport(dirname(dirname(root)), basename(root));
+  const html = await readFile(path, "utf8");
+  expect(html).toContain('"verdict":"incomplete"');
+  expect(html).toContain("No replay was recorded");
+});
+
+it("validates MIME and size even for duplicate asset hashes", async () => {
+  const root = await fixture();
+  const path = join(root, "stage/assets/index.json");
+  const assets = JSON.parse(await readFile(path, "utf8"));
+  const original = assets["https://example.test/font.woff2"];
+  assets["https://example.test/alias"] = { ...original, mime: "text/html" };
+  await writeFile(path, JSON.stringify(assets));
+  await expect(loadReport(dirname(dirname(root)), basename(root))).rejects.toThrow(
+    "Unsupported replay asset type"
+  );
+  assets["https://example.test/alias"] = { ...original, bytes: original.bytes + 1 };
+  await writeFile(path, JSON.stringify(assets));
+  await expect(loadReport(dirname(dirname(root)), basename(root))).rejects.toThrow("integrity");
+});
+
+it("reads legacy, unsupported and invalid snapshot states without exporting unknown data", async () => {
+  const root = await fixture();
+  expect((await loadReport(dirname(dirname(root)), basename(root))).executionSnapshot).toEqual({
+    status: "not-recorded",
+    label: "Not recorded",
+  });
+  for (const schemaVersion of [99, 1]) {
+    await writeFile(
+      join(root, "run.json"),
+      JSON.stringify({
+        run: {
+          metadata: {
+            executionSnapshot: { schemaVersion, token: "secret-sentinel-do-not-export" },
+          },
+        },
+      })
+    );
+    const data = await loadReport(dirname(dirname(root)), basename(root));
+    expect(data.executionSnapshot.status).toBe(schemaVersion === 99 ? "unsupported" : "invalid");
+    expect(
+      await readFile(await generateReport(dirname(dirname(root)), basename(root)), "utf8")
+    ).not.toContain("secret-sentinel-do-not-export");
+  }
+});
+
+it("bundles the pure projection entry for browsers without the server reader", async () => {
+  const result = await build({
+    stdin: { contents: 'export * from "@corvo/qa-inspect";', resolveDir: process.cwd() },
+    bundle: true,
+    write: false,
+    platform: "browser",
+    format: "esm",
+    metafile: true,
+  });
+  expect(
+    Object.keys(result.metafile!.inputs).some((file) => /qa-inspect\/src\/server\//.test(file))
+  ).toBe(false);
+});
+
+it("exports only the committed prefix and shares the reader projection", async () => {
+  const qaRoot = await mkdtemp(join(tmpdir(), "qa-report-committed-"));
+  roots.push(qaRoot);
+  const root = join(qaRoot, "runs", "one");
+  await reportFixture(root);
+  const raw = await readFile(join(root, "events.ndjson"));
+  const events = raw
+    .toString("utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  const last = events.at(-1)!;
+  await writeFile(
+    join(root, "run.json"),
+    JSON.stringify({
+      run: { id: "one", flow: "fixture", startedAt: 0 },
+      eventIndex: { bytes: raw.length, count: events.length, lastSeq: last.seq, lastT: last.t },
+      result: { verdict: "failed", finishedAt: last.t },
+    })
+  );
+  await writeFile(join(root, "events.ndjson"), raw.toString("utf8") + '{"secret":"SECRET_SENTINEL');
+  const html = await readFile(await generateReport(dirname(dirname(root)), basename(root)), "utf8");
+  expect(html).not.toContain("SECRET_SENTINEL");
+  const payload = JSON.parse(
+    html.match(/<script id="report-data" type="application\/json">(.*?)<\/script>/s)![1]
+  );
+  const { FileRunReader } = await import("@corvo/qa-inspect/server");
+  expect(payload.data).toEqual((await new FileRunReader(qaRoot).readRun("one")).projection);
+  await rm(join(root, "stage"), { recursive: true });
+  expect((await loadReport(dirname(dirname(root)), basename(root))).replay.warnings).toContain(
+    "No replay was recorded for this run."
+  );
+});
+
+it("keeps Passed at zero and Inconclusive neutral with its reason in Details", async () => {
+  const root = await fixture();
+  const rows = (await readFile(join(root, "events.ndjson"), "utf8"))
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({
+      offline: true,
+      viewport: { width: 390, height: 844 },
+      colorScheme: "dark",
+    });
+    for (const verdict of ["passed", "inconclusive"]) {
+      Object.assign(rows.at(-1)!, { verdict, reason: "Fixture reason" });
+      await writeFile(
+        join(root, "events.ndjson"),
+        rows.map((row) => JSON.stringify(row)).join("\n") + "\n"
+      );
+      await page.goto(
+        pathToFileURL(await generateReport(dirname(dirname(root)), basename(root))).href
+      );
+      expect(await page.locator("#report").getAttribute("data-time")).toBe("0");
+      expect(await page.locator("#play").textContent()).toBe("Play");
+      expect(await page.locator("#verdict-icon .status-icon").getAttribute("class")).toContain(
+        verdict === "passed" ? "success" : "neutral"
+      );
+      expect(await page.locator("#run-details").getAttribute("open")).toBeNull();
+      expect(await page.locator("#reason").textContent()).toBe("Fixture reason");
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+        true
+      );
+    }
+    await writeFile(
+      join(root, "events.ndjson"),
+      rows
+        .filter((row) => !["step_finished", "run_finished"].includes(row.kind))
+        .map((row) => JSON.stringify(row))
+        .join("\n") + "\n"
+    );
+    await page.goto(
+      pathToFileURL(await generateReport(dirname(dirname(root)), basename(root))).href
+    );
+    expect(await page.locator("#verdict").textContent()).toBe("Incomplete");
+    await page.locator("details.step > summary").click({ position: { x: 3, y: 3 } });
+    for (const action of ["end", "failure"]) {
+      const target = page.locator(`[data-step-action="${action}"]`);
+      expect(await target.isDisabled()).toBe(true);
+      expect(await target.textContent()).toContain("Not recorded");
+      expect((await target.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
+it("attributes committed event failures to run data instead of the snapshot", async () => {
+  const root = await fixture();
+  await writeFile(
+    join(root, "run.json"),
+    JSON.stringify({
+      run: { id: "one", flow: "fixture", startedAt: 0 },
+      eventIndex: { bytes: 9999999, count: 1, lastSeq: 1, lastT: 0 },
+    })
+  );
+  await expect(loadReport(dirname(dirname(root)), "one")).rejects.toThrow(
+    "Could not read QA run data"
+  );
+});
+
+it("keeps the legacy unindexed report fallback explicit and rejects malformed legacy events", async () => {
+  const root = await fixture();
+  const loaded = await loadReport(dirname(dirname(root)), "one");
+  expect(loaded.events.length).toBeGreaterThan(0);
+  await writeFile(join(root, "events.ndjson"), '{"uncommitted":');
+  await expect(loadReport(dirname(dirname(root)), "one")).rejects.toThrow(
+    "Could not read QA run events"
+  );
+});
+
+it("summarizes all review batches offline and names the incomplete rubric item", async () => {
+  const root = await fixture();
+  const log = join(root, "events.ndjson");
+  const events = (await readFile(log, "utf8"))
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  const check = {
+    actor: "visitor",
+    step: "checkout",
+    item: "wait",
+    status: "unknown",
+    reason: "Result unavailable",
+    eventSeqs: [],
+    shots: [],
+  };
+  const entries = [
+    { status: "incomplete", reason: "Missing waiting evidence", checks: [check], findings: [] },
+    {
+      status: "completed",
+      reason: "Later steps checked",
+      checks: [],
+      findings: [
+        {
+          actor: "visitor",
+          step: "later",
+          category: "other",
+          severity: "low",
+          description: "Unclear feedback",
+          eventSeqs: [],
+          shots: ["shots/later.png"],
+        },
+      ],
+    },
+  ].map((result) => ({
+    kind: "reviewer_result",
+    by: "conductor",
+    t: 1400,
+    originalVerdict: "passed",
+    verdict: "inconclusive",
+    result,
+  }));
+  events.splice(events.length - 1, 0, ...entries);
+  await writeFile(
+    log,
+    events.map((event, index) => JSON.stringify({ ...event, seq: index + 1 })).join("\n") + "\n"
+  );
+  const report = await generateReport(dirname(dirname(root)), basename(root));
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.context().setOffline(true);
+    await page.goto(pathToFileURL(report).href);
+    const summary = await page.locator("#review-status").textContent();
+    expect(summary).toContain("Reviewer incomplete");
+    expect(summary).toContain("1 completed · 1 incomplete · 0 skipped");
+    expect(summary).toContain("unresolved: visitor/checkout: wait");
+    expect(await page.locator("#review-checks").textContent()).toContain(
+      "Batch 1/2 · incomplete · Missing waiting evidence"
+    );
+    expect(await page.locator("#review-checks").textContent()).toContain(
+      "Batch 2/2 · completed · Later steps checked"
+    );
+    expect(await page.locator("#review-findings").textContent()).toContain("Unclear feedback");
+  } finally {
+    await browser.close();
+  }
+});

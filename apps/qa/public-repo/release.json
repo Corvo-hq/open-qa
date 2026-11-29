@@ -1,0 +1,25 @@
+{
+  "scope": "@open-qa",
+  "version": "0.1.0-alpha.3",
+  "bin": "open-qa",
+  "repository": "Corvo-hq/open-qa",
+  "approved": true,
+  "packageNames": {
+    "qa-engine": "qa-engine",
+    "qa-inspect": "qa-inspect",
+    "qa-replay": "qa-replay",
+    "qa-agents": "qa-agents",
+    "qa-stage": "qa-stage",
+    "qa-studio": "qa-studio",
+    "qa": "qa"
+  },
+  "distTag": "next",
+  "firstOidcVersion": "0.1.0-alpha.3",
+  "firstOidcPending": true,
+  "platform": {
+    "os": ["linux"],
+    "cpu": ["x64"],
+    "node": ">=22.23.4 <23",
+    "libc": "glibc"
+  }
+}

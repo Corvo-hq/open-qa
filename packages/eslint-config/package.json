@@ -1,0 +1,25 @@
+{
+  "name": "@corvo/eslint-config",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./guards": "./guards/index.js"
+  },
+  "scripts": {
+    "lint": "eslint",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@eslint/js": "catalog:",
+    "typescript-eslint": "catalog:"
+  },
+  "peerDependencies": {
+    "eslint": "^9.39.4 || ^10.0.0"
+  },
+  "devDependencies": {
+    "eslint": "catalog:"
+  },
+  "license": "Apache-2.0"
+}

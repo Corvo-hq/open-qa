@@ -1,0 +1,14 @@
+{
+  "source": "apps/qa/examples/local-web",
+  "generator": "apps/qa-studio/scripts/capture-synthetic.mjs",
+  "node": "v22.23.4",
+  "chromium": "156.0.8078.4",
+  "synthetic": true,
+  "externalRequests": 0,
+  "files": {
+    "offline-report.png": "bad5e455b6fa2bda0588500983b776cbd11466c5d2d3b1c0e8ab8feff1af0493",
+    "studio-replay.png": "1cce8026064c17d2e7caaf826971559984324804a2a77b6805c633d5d4a6502c",
+    "studio-replay.webm": "ed6c73e173fb3fc2a60c751f46771aae226dfab9859f93215cd86c22aa802590",
+    "studio-runs.png": "5e6bbde5b963fbedcc27a7c87df5f21293a2fe344234a8b3c08043e4250239a7"
+  }
+}

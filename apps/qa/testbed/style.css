@@ -1,0 +1,46 @@
+body {
+  font:
+    18px system-ui,
+    sans-serif;
+  margin: 32px;
+  color: #172033;
+  background: #f5f7fb;
+}
+main {
+  max-width: 950px;
+}
+button,
+input,
+select {
+  font: inherit;
+  padding: 10px;
+  margin: 8px;
+}
+label {
+  display: block;
+}
+a {
+  color: #134daf;
+}
+output,
+[role="status"] {
+  display: block;
+  padding: 12px 0;
+}
+canvas {
+  border: 1px solid #172033;
+  background: white;
+}
+#moving {
+  position: absolute;
+  top: 300px;
+  left: 60px;
+}
+#moving.moved {
+  top: 500px;
+  left: 600px;
+}
+.batch {
+  height: 1500px;
+  border-top: 1px solid #b0b6c2;
+}

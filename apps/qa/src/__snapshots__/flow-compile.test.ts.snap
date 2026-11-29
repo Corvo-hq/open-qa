@@ -1,0 +1,296 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`compiles the changelog handbook example 1`] = `
+{
+  "barriers": [],
+  "expectAlways": [],
+  "expectations": [
+    {
+      "conditions": [
+        {
+          "matches": "/changelog",
+          "type": "web.url",
+          "view": "web",
+        },
+      ],
+      "step": "step-1",
+    },
+    {
+      "conditions": [
+        {
+          "type": "web.images_loaded",
+          "view": "web",
+        },
+      ],
+      "judge": "這一則有標題、日期和說明文字，圖片是產品畫面",
+      "step": "step-2",
+    },
+  ],
+  "hooks": {
+    "setup": [],
+    "teardown": [],
+  },
+  "key": "public-site.changelog",
+  "lanes": [
+    {
+      "actor": "visitor",
+      "expectAlways": [],
+      "kind": "user",
+      "spec": {
+        "count": 1,
+        "kind": "user",
+        "views": [
+          "web",
+        ],
+      },
+      "steps": [
+        {
+          "actor": "visitor",
+          "after": [],
+          "do": "從首頁找到 changelog 頁面",
+          "expect": [
+            {
+              "matches": "/changelog",
+              "type": "web.url",
+              "view": "web",
+            },
+          ],
+          "id": "step-1",
+          "level": "hybrid",
+          "save": {},
+          "sourceIndex": 0,
+          "stepHash": "baa39f6f5be981716c96bada028f64aa7b93667fa47435fc31bc3b530df4e00d",
+        },
+        {
+          "actor": "visitor",
+          "after": [
+            "step-1",
+          ],
+          "do": "打開最新的一則，把內容和圖片看完",
+          "expect": [
+            {
+              "type": "web.images_loaded",
+              "view": "web",
+            },
+          ],
+          "id": "step-2",
+          "judge": "這一則有標題、日期和說明文字，圖片是產品畫面",
+          "level": "hybrid",
+          "save": {},
+          "sourceIndex": 1,
+          "stepHash": "ee7776305230f6f20942de8c6213d525013cb8eb81a98e1ac98aea3f341199b2",
+        },
+      ],
+      "views": [
+        "web",
+      ],
+    },
+  ],
+  "name": "訪客從首頁看到最新的 changelog",
+  "prod": "safe",
+  "record": [],
+  "story": "身為還沒註冊的訪客，我想知道 Sample app 最近改了什麼，
+所以會從首頁找到 changelog，看最新一則的說明和示意圖。
+",
+  "tags": [],
+  "tier": "T1",
+  "version": 1,
+  "views": {
+    "web": {
+      "start": "/",
+      "surface": "web",
+    },
+  },
+}
+`;
+
+exports[`compiles the single-alert handbook example 1`] = `
+{
+  "barriers": [],
+  "budget": {
+    "actions": 80,
+    "minutes": 12,
+  },
+  "expectAlways": [],
+  "expectations": [
+    {
+      "conditions": [],
+      "step": "fire",
+    },
+    {
+      "conditions": [
+        {
+          "contains": "{{run.marker}}",
+          "from": "bot",
+          "type": "telegram.message",
+          "view": "tg",
+          "within": "8m",
+        },
+      ],
+      "step": "notified",
+    },
+    {
+      "conditions": [
+        {
+          "matches": "/investigations/",
+          "type": "web.url",
+          "view": "web",
+        },
+      ],
+      "step": "open",
+    },
+    {
+      "conditions": [],
+      "judge": "摘要提到資料庫連線逾時，並指出是哪個服務",
+      "step": "summary",
+    },
+  ],
+  "hooks": {
+    "setup": [
+      {
+        "hook": "workspace.ready",
+      },
+    ],
+    "teardown": [
+      {
+        "hook": "workspace.reset",
+      },
+    ],
+  },
+  "key": "alerting.single-alert",
+  "lanes": [
+    {
+      "actor": "alice",
+      "expectAlways": [],
+      "kind": "user",
+      "spec": {
+        "count": 1,
+        "kind": "user",
+        "lease": "app-user+telegram-user",
+        "role": "admin",
+        "views": [
+          "web",
+          "tg",
+        ],
+      },
+      "steps": [
+        {
+          "actor": "alice",
+          "after": [
+            "fire",
+          ],
+          "do": "等 Sample app 在 Telegram 送來這次錯誤的告警卡片",
+          "expect": [
+            {
+              "contains": "{{run.marker}}",
+              "from": "bot",
+              "type": "telegram.message",
+              "view": "tg",
+              "within": "8m",
+            },
+          ],
+          "id": "notified",
+          "level": "hybrid",
+          "save": {},
+          "sourceIndex": 1,
+          "stepHash": "e15a4b6d65fe8c358fd0036c951bd81a2c2a600dc8e470ac87ac36560e200c8f",
+        },
+        {
+          "actor": "alice",
+          "after": [
+            "notified",
+          ],
+          "do": "從告警卡片點進調查頁",
+          "expect": [
+            {
+              "matches": "/investigations/",
+              "type": "web.url",
+              "view": "web",
+            },
+          ],
+          "id": "open",
+          "level": "hybrid",
+          "save": {},
+          "sourceIndex": 2,
+          "stepHash": "7126c8f2af61aee70a69fb2b37e068c5a2c30d9a7ee4ad64c7ad0fd5ebcb6553",
+        },
+        {
+          "actor": "alice",
+          "after": [
+            "open",
+          ],
+          "do": "等調查有初步結論，讀完摘要",
+          "expect": [],
+          "id": "summary",
+          "judge": "摘要提到資料庫連線逾時，並指出是哪個服務",
+          "level": "hybrid",
+          "save": {},
+          "sourceIndex": 3,
+          "stepHash": "5391988dfa3197b426bff9e463fef2060b253665ab788b1a03d8fd3c805b29b9",
+        },
+      ],
+      "views": [
+        "web",
+        "tg",
+      ],
+    },
+    {
+      "actor": "ops",
+      "expectAlways": [],
+      "kind": "system",
+      "spec": {
+        "count": 1,
+        "kind": "system",
+        "views": [
+          "app",
+        ],
+      },
+      "steps": [
+        {
+          "actor": "ops",
+          "after": [],
+          "expect": [],
+          "id": "fire",
+          "level": "hybrid",
+          "run": "testapp.break({ kind: "db-timeout", marker: "{{run.marker}}" })",
+          "save": {},
+          "sourceIndex": 0,
+          "stepHash": "e6f35f45252d5d3111dd5c8cc4cbddc993744b73561713d811aa667c557d5dac",
+        },
+      ],
+      "views": [
+        "app",
+      ],
+    },
+  ],
+  "name": "告警送到值班的人",
+  "prod": "never",
+  "record": [],
+  "story": "我負責值班。客戶服務出錯時，我要在 Telegram 收到 Sample app 的告警卡片，
+點進去能在網頁上看到 Sample app 正在調查，摘要說得出可能的原因。
+",
+  "tags": [
+    "alerting",
+    "telegram",
+    "web",
+  ],
+  "tier": "T1",
+  "version": 1,
+  "views": {
+    "app": {
+      "owner": "ops",
+      "surface": "testapp",
+    },
+    "tg": {
+      "chat": "{{lease.telegram.group}}",
+      "surface": "telegram",
+    },
+    "web": {
+      "start": "/inbox",
+      "surface": "web",
+    },
+  },
+}
+`;
+
+exports[`reports the group-binding example's unsupported steps with their YAML locations 1`] = `"group-binding.flow.yaml:38:12 steps[4].actor: a step must select exactly one actor; multi-actor steps are not supported yet"`;

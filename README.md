@@ -1,0 +1,73 @@
+# open-qa
+
+Run browser and messaging QA flows with a local CLI, inspect artifacts in a
+read-only local Studio, or operate optional self-hosted API and workers.
+
+Supported platform: **Linux x64 (glibc) only**. Other operating systems, CPU
+architectures and libc variants are unsupported.
+
+The next release train is `@open-qa/*@0.1.0-alpha.3` with npm dist-tag `next`.
+
+## Five-minute local/fake quickstart
+
+Use Linux x64 glibc, Node from `.nvmrc`, pnpm 10.9.0, Python 3 and `flock`.
+Installation and Chromium download require network; the fake run needs no model
+account, cloud, database or paid API. The five-minute target assumes dependencies
+and a matching browser are already downloaded.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm --filter @corvo/qa exec playwright install chromium
+pnpm qa validate apps/qa/examples/local-web --root apps/qa/examples/local-web
+pnpm qa lint apps/qa/examples/local-web --root apps/qa/examples/local-web
+mkdir -p "$HOME/.cache"
+pnpm --filter @corvo/qa exec tsx examples/local-web/fake-run.ts "$HOME/.cache/open-qa-first-run"
+```
+
+Choose a fresh output path on every run. Both YAML and TypeScript flows visit an
+invented workshop with a scripted agent and real browser, assertions, recording
+and HTML reports. Open either generated `report.html` offline. Optional Studio:
+
+```sh
+pnpm --filter @corvo/qa-studio build
+pnpm qa studio --root "$HOME/.cache/open-qa-first-run" --no-open
+```
+
+Open the private loopback session URL printed by Studio. Keep run directories
+private and delete that exact example directory when finished; no automatic
+expiry or upload occurs. See the [example](apps/qa/examples/local-web/README.md)
+for retention, masking limits and optional BYO credentials.
+
+## Build, check and pack
+
+```sh
+node apps/qa/scripts/public-ci.mjs checks
+node apps/qa/scripts/public-ci.mjs tests
+node apps/qa/scripts/release-train.mjs dry-run "$HOME/.cache/open-qa-train-1"
+```
+
+Tests need Docker PostgreSQL and Chromium; no shared database is selected.
+The dry run builds all seven packages, packs them and tests two clean consumers,
+including installed CLI, program flows, reports and Studio. It never publishes.
+Source workspaces retain private development names; registry names, version and
+bins come from `apps/qa/public-repo/release.json`.
+The release workflow allows 90 minutes for publishing: up to 10 minutes of registry
+visibility waiting per package (70 minutes total), plus 20 minutes for setup,
+publication and receipt uploads. See the [release workflow guide](apps/qa/public-repo/README.md).
+
+For consumer-owned CI artifact gates and flow inspection, see the
+[publication check and flow reader APIs](apps/qa/docs/consumer-readers.md).
+
+## Reference
+
+- [Architecture and ports](ARCHITECTURE.md), [flow schema](apps/qa/docs/flow-schema.md),
+  [HTTP API](apps/qa/docs/server-api.md), [consumer hooks](apps/qa/docs/consumer-hooks.md).
+- [Compatibility](apps/qa/docs/open-qa-compatibility.md),
+  [distribution/platform support](apps/qa/docs/distributions.md),
+  [optional self-hosting](apps/qa/examples/self-hosted/README.md).
+- [Synthetic fixture provenance](apps/qa/docs/public-fixtures.md),
+  [third-party inventory](THIRD_PARTY.md), [security](SECURITY.md),
+  [contributing](CONTRIBUTING.md), [maintenance](MAINTENANCE.md).
+
+Licensed under Apache-2.0. Third-party components retain their own terms.
+Copyright 2026 Corvo AI (酷沃科技股份有限公司).

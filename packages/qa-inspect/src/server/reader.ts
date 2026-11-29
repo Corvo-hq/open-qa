@@ -1,0 +1,187 @@
+import { lstat, readdir } from "node:fs/promises";
+import { join } from "node:path";
+import { z } from "zod";
+import { readExecutionSnapshot, runEventSchema, type RunEvent } from "@corvo/qa-engine/protocol";
+import { projectRun } from "../projection";
+import { hasCode, ArtifactReader, MAX_ARTIFACT_BYTES } from "./files";
+
+const number = z.number().safe().nonnegative();
+const metadataSchema = z.object({
+  run: z.object({
+    id: z.string(),
+    flow: z.string(),
+    startedAt: number,
+    metadata: z.object({ executionSnapshot: z.unknown().optional() }).optional(),
+  }),
+  eventIndex: z.object({
+    bytes: number.int(),
+    count: number.int(),
+    lastSeq: number.int(),
+    lastT: number,
+  }),
+  result: z
+    .object({ verdict: z.string(), finishedAt: number, reason: z.string().optional() })
+    .optional(),
+});
+export class RunReadError extends Error {
+  constructor() {
+    super("Could not read QA run data");
+  }
+}
+function decode(bytes: Buffer): unknown {
+  return JSON.parse(bytes.toString("utf8")) as unknown;
+}
+function pageLimit(limit: number) {
+  if (!Number.isInteger(limit) || limit < 1 || limit > 1000)
+    throw new Error("Page limit must be between 1 and 1000");
+}
+export class FileRunReader {
+  private readonly files: ArtifactReader;
+  constructor(qaRoot: string) {
+    this.files = new ArtifactReader(qaRoot);
+  }
+  private directory(id: string) {
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(id)) throw new Error("Invalid run ID");
+    return `runs/${id}`;
+  }
+  async readMetadata(id: string) {
+    const directory = this.directory(id);
+    try {
+      const stored = metadataSchema.parse(
+        decode(await this.files.read(`${directory}/run.json`, 1024 * 1024))
+      );
+      if (stored.run.id !== id) throw new RunReadError();
+      const { metadata, ...run } = stored.run;
+      return {
+        run,
+        eventIndex: stored.eventIndex,
+        result: stored.result ?? null,
+        executionSnapshot: readExecutionSnapshot(metadata?.executionSnapshot),
+      };
+    } catch {
+      throw new RunReadError();
+    }
+  }
+  async readEvents(id: string, options: { afterSeq?: number; limit?: number } = {}) {
+    const limit = options.limit ?? 200;
+    pageLimit(limit);
+    const after = options.afterSeq ?? 0;
+    if (!Number.isSafeInteger(after) || after < 0) throw new Error("Invalid event cursor");
+    return this.readCommitted(id, (await this.readMetadata(id)).eventIndex, after, limit);
+  }
+  private async readCommitted(
+    id: string,
+    index: z.infer<typeof metadataSchema>["eventIndex"],
+    after: number,
+    limit: number
+  ) {
+    let handle;
+    try {
+      if (index.bytes > MAX_ARTIFACT_BYTES) throw new RunReadError();
+      handle = await this.files.open(`${this.directory(id)}/events.ndjson`);
+      const { bytes, count, lastSeq, lastT } = index;
+      if ((await handle.stat()).size < bytes) throw new RunReadError();
+      const events: RunEvent[] = [];
+      let position = 0,
+        pending = Buffer.alloc(0),
+        seen = 0,
+        seq = 0,
+        time = 0,
+        more = false;
+      while (position < bytes) {
+        const chunk = Buffer.alloc(Math.min(64 * 1024, bytes - position));
+        const { bytesRead } = await handle.read(chunk, 0, chunk.length, position);
+        if (!bytesRead) throw new RunReadError();
+        position += bytesRead;
+        pending = Buffer.concat([pending, chunk.subarray(0, bytesRead)]);
+        let newline: number;
+        while ((newline = pending.indexOf(10)) >= 0) {
+          if (newline > 1024 * 1024) throw new RunReadError();
+          const event = runEventSchema.parse(decode(pending.subarray(0, newline)));
+          pending = pending.subarray(newline + 1);
+          if (event.seq <= seq || event.t < time) throw new RunReadError();
+          seen++;
+          seq = event.seq;
+          time = event.t;
+          if (seq > after) {
+            if (events.length < limit) events.push(event);
+            else more = true;
+          }
+        }
+        if (pending.length > 1024 * 1024) throw new RunReadError();
+      }
+      if (pending.length || seen !== count || seq !== lastSeq || time !== lastT)
+        throw new RunReadError();
+      return { events, nextCursor: more ? events.at(-1)!.seq : null };
+    } catch {
+      throw new RunReadError();
+    } finally {
+      await handle?.close();
+    }
+  }
+  async readRun(id: string) {
+    const metadata = await this.readMetadata(id);
+    // One metadata snapshot defines the committed prefix, even during a live append.
+    const { events } = await this.readCommitted(
+      id,
+      metadata.eventIndex,
+      0,
+      Number.MAX_SAFE_INTEGER
+    );
+    return {
+      ...metadata,
+      projection: projectRun(events, {
+        verdict: metadata.result?.verdict,
+        reason: metadata.result?.reason,
+      }),
+    };
+  }
+  async listRuns(options: { limit?: number; cursor?: { startedAt: number; id: string } } = {}) {
+    const limit = options.limit ?? 20;
+    pageLimit(limit);
+    if (options.cursor) {
+      this.directory(options.cursor.id);
+      if (!Number.isFinite(options.cursor.startedAt) || options.cursor.startedAt < 0)
+        throw new Error("Invalid run cursor");
+    }
+    let entries;
+    try {
+      const directory = join(await this.files.canonicalRoot(), "runs");
+      if (!(await lstat(directory)).isDirectory()) throw new RunReadError();
+      entries = await readdir(directory, { withFileTypes: true });
+    } catch (error) {
+      if (hasCode(error, "ENOENT")) return { runs: [], nextCursor: null, skipped: 0 };
+      throw new RunReadError();
+    }
+    const rows: Awaited<ReturnType<FileRunReader["readMetadata"]>>[] = [];
+    let skipped = 0;
+    for (const entry of entries) {
+      if (!entry.isDirectory() || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(entry.name)) {
+        skipped++;
+        continue;
+      }
+      try {
+        rows.push(await this.readMetadata(entry.name));
+      } catch (error) {
+        if (!(error instanceof RunReadError)) throw error;
+        skipped++;
+      }
+    }
+    rows.sort((a, b) => b.run.startedAt - a.run.startedAt || a.run.id.localeCompare(b.run.id));
+    const cursor = options.cursor;
+    const selected = rows.filter(
+      ({ run }) =>
+        !cursor ||
+        run.startedAt < cursor.startedAt ||
+        (run.startedAt === cursor.startedAt && run.id.localeCompare(cursor.id) > 0)
+    );
+    const runs = selected.slice(0, limit);
+    const last = runs.at(-1)?.run;
+    return {
+      runs,
+      skipped,
+      nextCursor:
+        selected.length > limit && last ? { startedAt: last.startedAt, id: last.id } : null,
+    };
+  }
+}

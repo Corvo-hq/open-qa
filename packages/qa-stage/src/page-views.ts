@@ -1,0 +1,395 @@
+import { randomUUID } from "node:crypto";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
+import sharp from "sharp";
+import type { ViewObservation } from "./surface-adapter";
+import type {
+  JsonObject,
+  OpenViewRequest,
+  OpenViewResponse,
+  RenderViewRequest,
+} from "@corvo/qa-engine/protocol";
+import { StageError, type DriverContext, type StageDrivers } from "./drivers";
+import {
+  assertPageUrl,
+  installPagePolicy,
+  installRedirectPolicy,
+  storageStateSchema,
+  type PageConfig,
+} from "./page-policy";
+import type { ToolContext, ViewDriver, SurfaceAdapter } from "./surface-adapter";
+import { pixelScreenshot } from "./page-pixels";
+import { screenTools, screenshotFallback } from "./screen-tools";
+import { webTools, type PixelFallback } from "./web-tools";
+import { PageDiagnostics } from "./page-diagnostics";
+import { webExpect } from "./web-expect";
+import {
+  browserStateSecrets,
+  redactExpectEvidence,
+  type RedactionOptions,
+} from "./expect-evidence";
+
+import { RENDERED_PATH, renderContent } from "./rendered";
+
+export const MAX_PAGE_VIEWS_PER_ACTOR = 4;
+export const MAX_PAGE_VIEWS_PER_STAGE = 8;
+export const BROWSER_ENVIRONMENT_KEYS = [
+  "PATH",
+  "HOME",
+  "TMPDIR",
+  "DISPLAY",
+  "XAUTHORITY",
+  "LANG",
+  "LD_LIBRARY_PATH",
+  "XDG_CONFIG_HOME",
+  "XDG_CACHE_HOME",
+  "XDG_RUNTIME_DIR",
+  "WAYLAND_DISPLAY",
+] as const;
+export const PAGE_VIEWPORT = { width: 1568, height: 980 };
+export interface PageView {
+  info: OpenViewResponse;
+  browser: Browser;
+  context: BrowserContext;
+  page: Page;
+  emit: DriverContext["emit"];
+  diagnostics: PageDiagnostics;
+  template?: "chat" | "email" | "telegram";
+  email?: { address: string };
+  source?: { surface: "discord"; channel: string };
+}
+export interface PageViewLifecycle {
+  prepare(
+    entry: PageView,
+    storage?: { cookies: { value: string }[]; origins: { localStorage: { value: string }[] }[] }
+  ): Promise<void>;
+  closing(view: string): Promise<void>;
+}
+export class PageViews implements ViewDriver {
+  private readonly entries = new Map<string, PageView>();
+  private readonly opening = new Map<string, string>();
+  private readonly launches = new Set<Promise<unknown>>();
+  private readonly steps = new Map<string, string>();
+  private readonly stateValues = new Set<string>();
+  private stopped = false;
+  private renderedUrl?: string;
+  addRedactions(values: readonly string[]) {
+    for (const value of values) if (value) this.stateValues.add(value);
+  }
+  setRenderedOrigin(origin: string) {
+    this.renderedUrl = new URL(RENDERED_PATH, origin).href;
+  }
+  async render(request: RenderViewRequest, driver: DriverContext) {
+    const { view, content } = request;
+    const entry = this.entry(view);
+    if (entry.template !== content.template)
+      throw new StageError(
+        400,
+        "template_mismatch",
+        "Content must match the rendered view template"
+      );
+    return this.run(
+      view,
+      { actor: entry.info.actor, signal: driver.signal },
+      async (page, context) => {
+        await renderContent(page, content, context.signal);
+        return { view, rendered: true as const };
+      }
+    );
+  }
+  readonly surface: SurfaceAdapter;
+  readonly drivers: Pick<StageDrivers, "openView" | "renderView" | "closeView" | "setStep">;
+
+  constructor(
+    readonly config: PageConfig,
+    readonly dir: string,
+    private readonly actors: readonly string[],
+    fallback?: PixelFallback,
+    private readonly lifecycle?: PageViewLifecycle
+  ) {
+    this.surface = {
+      name: "web",
+      views: this.filteredViews(false),
+      tools: [...webTools(this, fallback ?? screenshotFallback), ...screenTools(this, dir)],
+      expect: webExpect(this),
+    };
+    this.drivers = {
+      setStep: async (request, context) => {
+        context.signal.throwIfAborted();
+        if (!this.actors.includes(request.actor))
+          throw new StageError(403, "actor_forbidden", "Unknown actor");
+        if (request.step === undefined) this.steps.delete(request.actor);
+        else this.steps.set(request.actor, request.step);
+        for (const entry of this.entries.values())
+          if (entry.info.actor === request.actor) entry.diagnostics.start(request.step);
+        return { ...request };
+      },
+      openView: (request, context) => this.open(request, context),
+      renderView: (request, context) => this.render(request, context),
+      closeView: async ({ view }, context) => {
+        const entry = this.entry(view);
+        entry.emit = context.emit;
+        try {
+          await this.lifecycle?.closing(view);
+        } finally {
+          await entry.browser.close();
+        }
+        this.retire(entry);
+        return { view, closed: true };
+      },
+    };
+  }
+  rememberState(state: Awaited<ReturnType<BrowserContext["storageState"]>>) {
+    for (const cookie of state.cookies)
+      for (const value of browserStateSecrets(cookie.value)) this.stateValues.add(value);
+    for (const origin of state.origins)
+      for (const item of origin.localStorage)
+        for (const value of browserStateSecrets(item.value)) this.stateValues.add(value);
+  }
+  redactEvidence(
+    value: JsonObject[string],
+    secrets: Iterable<string> = [],
+    options?: RedactionOptions
+  ): JsonObject[string] {
+    return redactExpectEvidence(value, [...this.stateValues, ...secrets], options);
+  }
+  private retire(entry: PageView) {
+    if (this.entries.get(entry.info.view) !== entry) return;
+    this.entries.delete(entry.info.view);
+    try {
+      entry.emit({ kind: "view_closed", by: "conductor", view: entry.info.view });
+    } catch {
+      // The server's event sink marks recording unhealthy. Never throw from
+      // Playwright's disconnected event or leave a dead view occupying a slot.
+    }
+  }
+  list(): OpenViewResponse[] {
+    return [...this.entries.values()].map(({ info, page }) => ({
+      ...info,
+      viewport: { ...info.viewport! },
+      url: page.url(),
+    }));
+  }
+  filteredViews(discord: boolean): ViewDriver {
+    return {
+      list: () => this.list().filter((view) => !!this.entry(view.view).source === discord),
+      observe: (view, context) => this.observe(view, context),
+      snapshot: (view, context) => this.snapshot(view, context),
+      screenshot: (view, context) => this.screenshot(view, context),
+      text: (view, context) => this.text(view, context),
+    };
+  }
+  entry(view: string, actor?: string): PageView {
+    const entry = this.entries.get(view);
+    if (!entry || (actor && entry.info.actor !== actor))
+      throw new StageError(403, "view_forbidden", "View is not available to this actor");
+    return entry;
+  }
+  open(request: OpenViewRequest, context: DriverContext): Promise<OpenViewResponse> {
+    const pending = this.openPage(request, context);
+    this.launches.add(pending);
+    void pending.finally(() => this.launches.delete(pending)).catch(() => {});
+    return pending;
+  }
+  private async openPage(
+    request: OpenViewRequest,
+    driver: DriverContext
+  ): Promise<OpenViewResponse> {
+    driver.signal.throwIfAborted();
+    if (this.stopped) throw new StageError(503, "stage_stopping", "Stage is stopping");
+    if (!this.actors.includes(request.actor))
+      throw new StageError(403, "actor_forbidden", "Unknown actor");
+    if (this.entries.has(request.view) || this.opening.has(request.view))
+      throw new StageError(409, "view_exists", "View already exists");
+    const actorCount =
+      [...this.entries.values()].filter((entry) => entry.info.actor === request.actor).length +
+      [...this.opening.values()].filter((actor) => actor === request.actor).length;
+    if (
+      actorCount >= MAX_PAGE_VIEWS_PER_ACTOR ||
+      this.entries.size + this.opening.size >= MAX_PAGE_VIEWS_PER_STAGE
+    )
+      throw new StageError(429, "view_limit", "Browser view limit reached");
+    const url = request.type === "page" ? request.url : this.renderedUrl;
+    if (!url) throw new StageError(503, "rendered_unavailable", "Rendered page is not configured");
+    if (request.type === "page") assertPageUrl(url, this.config);
+    const parsed =
+      request.type !== "page" || request.storageState === undefined
+        ? undefined
+        : storageStateSchema.safeParse(request.storageState);
+    if (parsed && !parsed.success)
+      throw new StageError(400, "invalid_storage_state", "Invalid browser storage state");
+    if (parsed?.data) this.rememberState(parsed.data);
+    this.opening.set(request.view, request.actor);
+    let browser: Browser | undefined;
+    try {
+      // One browser process per view gives headed views independent windows and
+      // prevents background-tab throttling. Only browser runtime env is inherited.
+      browser = await chromium.launch({
+        headless: !this.config.headed,
+        timeout: this.config.timeoutMs,
+        env: Object.fromEntries(
+          Object.entries(process.env).filter(
+            ([name, value]) =>
+              value !== undefined && (BROWSER_ENVIRONMENT_KEYS as readonly string[]).includes(name)
+          )
+        ) as Record<string, string>,
+      });
+      driver.signal.throwIfAborted();
+      const context = await browser.newContext({
+        viewport: request.viewport ?? PAGE_VIEWPORT,
+        storageState: parsed?.data,
+        serviceWorkers: "block",
+        acceptDownloads: false,
+      });
+      context.setDefaultTimeout(this.config.timeoutMs);
+      context.setDefaultNavigationTimeout(this.config.timeoutMs);
+      const page = await context.newPage();
+      const diagnostics = new PageDiagnostics(page, this.steps.get(request.actor));
+      if (request.type === "rendered") {
+        await context.route("**/*", (route) => {
+          const req = route.request();
+          return req.url() === url &&
+            req.method() === "GET" &&
+            req.isNavigationRequest() &&
+            req.frame() === page.mainFrame()
+            ? route.continue()
+            : route.abort("blockedbyclient");
+        });
+        await context.routeWebSocket("**/*", (socket) => socket.close());
+      } else {
+        await installPagePolicy(context, this.config, page);
+        await installRedirectPolicy(page, this.config);
+      }
+      // Unmanaged popups cannot become hidden extra views; agents use web_open_window.
+      context.on("page", (popup) => {
+        void popup.close().catch(() => {});
+      });
+      const entry: PageView = {
+        browser,
+        context,
+        page,
+        emit: driver.emit,
+        diagnostics,
+        ...(request.type === "rendered"
+          ? { template: request.template, source: request.source, email: request.email }
+          : {}),
+        info: {
+          actor: request.actor,
+          view: request.view,
+          type: request.type,
+          url,
+          viewport: request.viewport ?? PAGE_VIEWPORT,
+        },
+      };
+      await this.lifecycle?.prepare(entry, parsed?.data);
+      await page.goto(url, { waitUntil: "domcontentloaded", signal: driver.signal });
+      driver.signal.throwIfAborted();
+      if (this.stopped) throw new Error("Stage is stopping");
+      const info: OpenViewResponse = {
+        actor: request.actor,
+        view: request.view,
+        type: request.type,
+        url: page.url(),
+        viewport: request.viewport ?? PAGE_VIEWPORT,
+      };
+      const eventUrl = new URL(info.url!);
+      eventUrl.search = "";
+      eventUrl.hash = "";
+      driver.emit({
+        kind: "view_opened",
+        by: "conductor",
+        actor: info.actor,
+        view: info.view,
+        type: request.type,
+        url: eventUrl.href,
+      });
+      entry.info = info;
+      this.opening.delete(request.view);
+      this.entries.set(request.view, entry);
+      browser.on("disconnected", () => this.retire(entry));
+      if (!browser.isConnected()) this.retire(entry);
+      return { ...info };
+    } catch {
+      await browser?.close();
+      // Playwright errors can embed storageState and call arguments.
+      throw new StageError(500, "view_open_failed", "Could not open browser view");
+    } finally {
+      this.opening.delete(request.view);
+    }
+  }
+  async close() {
+    this.stopped = true;
+    await Promise.allSettled([...this.launches]);
+    await Promise.all(
+      [...this.entries.values()].map(async ({ info, browser }) => {
+        try {
+          await this.lifecycle?.closing(info.view);
+        } finally {
+          await browser.close();
+        }
+      })
+    );
+    this.entries.clear();
+  }
+  async run<T>(
+    view: string,
+    context: ToolContext,
+    operation: (page: Page, context: ToolContext) => Promise<T>
+  ): Promise<T> {
+    if (context.signal?.aborted)
+      throw new StageError(408, "canceled", "Browser operation canceled");
+    const entry = this.entry(view, context.actor);
+    const controller = new AbortController();
+    let closing: Promise<void> | undefined;
+    let interrupted: "canceled" | "timeout" | undefined;
+    const abort = (reason: "canceled" | "timeout") => {
+      interrupted ??= reason;
+      controller.abort();
+      closing ??= entry.browser.close();
+    };
+    const cancel = () => abort("canceled");
+    const timer = setTimeout(() => abort("timeout"), this.config.timeoutMs * 3);
+    context.signal?.addEventListener("abort", cancel, { once: true });
+    try {
+      return await operation(entry.page, { ...context, signal: controller.signal });
+    } catch (error) {
+      if (interrupted) throw new StageError(408, interrupted, "Browser operation interrupted");
+      if (!entry.browser.isConnected() || entry.page.isClosed())
+        throw new StageError(410, "browser_closed", "Browser view closed");
+      throw error;
+    } finally {
+      clearTimeout(timer);
+      context.signal?.removeEventListener("abort", cancel);
+      // Await termination before releasing the gateway's view queue.
+      await closing;
+    }
+  }
+  async snapshot(view: string, context: ToolContext) {
+    return this.entry(view, context.actor).page.ariaSnapshot({
+      mode: "ai",
+      signal: context.signal,
+    });
+  }
+  async screenshot(view: string, context: ToolContext) {
+    return pixelScreenshot(this.entry(view, context.actor).page, context);
+  }
+
+  async text(view: string, context: ToolContext) {
+    return this.entry(view, context.actor)
+      .page.locator("body")
+      .innerText({ signal: context.signal });
+  }
+  async observe(view: string, context: ToolContext): Promise<ViewObservation> {
+    const page = this.entry(view, context.actor).page;
+    const fingerprint = await this.snapshot(view, context);
+    const buffer = await page.screenshot({ type: "png", signal: context.signal });
+    const shot = `shots/${randomUUID()}.png`;
+    await mkdir(join(this.dir, "shots"), { recursive: true });
+    await writeFile(join(this.dir, shot), buffer);
+    const thumbnail = new Uint8Array(
+      await sharp(buffer).resize(32, 20, { fit: "fill" }).greyscale().raw().toBuffer()
+    );
+    return { shot, fingerprint, thumbnail, pixels: buffer };
+  }
+}

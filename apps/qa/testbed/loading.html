@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Delayed and infinite loading</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script src="/app.js" defer></script>
+  </head>
+  <body data-scenario="loading">
+    <main>
+      <a href="/">Testbed home</a>
+      <h1>Delayed and infinite loading</h1>
+      <button id="load">Load delayed content</button>
+      <p id="delayed" role="status">Not loaded</p>
+      <div id="batches"><section class="batch">Batch 1 ready</section></div>
+      <button id="more">Load more</button>
+    </main>
+  </body>
+</html>

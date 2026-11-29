@@ -1,0 +1,71 @@
+name: Public CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: public-ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  dco:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check every PR commit sign-off
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ && "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
+          merge_base=$(git merge-base "$BASE_SHA" "$HEAD_SHA")
+          commits=$(git rev-list --no-merges "$merge_base..$HEAD_SHA")
+          failed=0
+          while IFS= read -r commit; do
+            test -n "$commit" || continue
+            author=$(git show -s --format='%an <%ae>' "$commit")
+            committer=$(git show -s --format='%cn <%ce>' "$commit")
+            trailers=$(git show -s --format=%B "$commit" | git interpret-trailers --parse)
+            if ! grep -Fxiq -e "Signed-off-by: $author" -e "Signed-off-by: $committer" <<< "$trailers"; then
+              echo "Missing DCO sign-off matching author or committer: $commit"
+              failed=1
+            fi
+          done <<< "$commits"
+          exit "$failed"
+  offline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          cache: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --dir apps/qa exec playwright install --with-deps chromium
+      - run: node apps/qa/scripts/public-ci.mjs checks
+      - run: node apps/qa/scripts/public-ci.mjs tests
+      - run: node apps/qa/scripts/synthetic-fixtures.mjs --check
+      - name: Build, pack and clean-install the final release train without publishing
+        run: node apps/qa/scripts/release-train.mjs dry-run "$RUNNER_TEMP/train"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-dry-run
+          path: ${{ runner.temp }}/train/artifacts/
+          if-no-files-found: error
+          retention-days: 7

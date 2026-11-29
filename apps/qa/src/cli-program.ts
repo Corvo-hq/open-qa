@@ -1,0 +1,308 @@
+import { Command } from "commander";
+import pkg from "../package.json" with { type: "json" };
+import type { runCommand } from "./run-command.ts";
+import type { remoteRunCommand, authCommand } from "./remote-command.ts";
+
+export function createCli(
+  overrides: {
+    draft?: typeof import("./draft-command.ts").draftCommand;
+    run?: typeof runCommand;
+    remoteRun?: typeof remoteRunCommand;
+    auth?: typeof authCommand;
+  } = {}
+) {
+  const cli = new Command()
+    .name(Object.keys(pkg.bin)[0] ?? "open-qa")
+    .description("open-qa CLI")
+    .version(pkg.version)
+    .exitOverride();
+  for (const name of ["validate", "lint"] as const) {
+    const command = cli
+      .command(`${name} [path]`)
+      .description(
+        name === "validate"
+          ? "Parse and compile .qa flows without executing them"
+          : "Check flow writing rules"
+      )
+      .option("--root <directory>", ".qa configuration directory");
+    if (name === "lint") command.option("--strict", "Fail when lint warnings are found");
+    command.action(async (path: string = ".qa", options: { root?: string; strict?: boolean }) => {
+      try {
+        const { tsImport } = await import("tsx/esm/api");
+        const { checkFlows } = (await tsImport(
+          "./flow-check.ts",
+          import.meta.url
+        )) as typeof import("./flow-check.ts");
+        const result = await checkFlows(path, { ...options, lint: name === "lint" });
+        for (const diagnostic of result.diagnostics) console.error(diagnostic);
+        console.log(result.summary);
+        process.exitCode = result.failed ? 1 : 0;
+      } catch (error) {
+        console.error(
+          error instanceof Error && "code" in error && error.code === "ENOENT" && "path" in error
+            ? `not found: ${error.path}`
+            : error instanceof Error
+              ? error.message
+              : "Flow validation failed"
+        );
+        process.exitCode = 1;
+      }
+    });
+  }
+  cli
+    .command("draft")
+    .description("Generate a reviewed-later flow draft from issue acceptance criteria")
+    .requiredOption("--issue <number>", "GitHub issue number")
+    .requiredOption("--model <model>", "Team Pi model identifier")
+    .option("--root <directory>", "QA directory containing qa.md", ".qa")
+    .option("--suite <directory>", "Existing suite path relative to root", ".")
+    .option("--repo <owner/name>", "GitHub repository (gh defaults to current repository)")
+    .option("--no-screenshots", "Omit local stage page screenshots")
+    .option(
+      "--timeout <milliseconds>",
+      "Input/model deadline for all attempts; publication gets a separate 30 seconds",
+      "600000"
+    )
+    .action(async (options) => {
+      const { tsImport } = await import("tsx/esm/api");
+      const command =
+        overrides.draft ??
+        (
+          (await tsImport(
+            "./draft-command.ts",
+            import.meta.url
+          )) as typeof import("./draft-command.ts")
+        ).draftCommand;
+      process.exitCode = await command(options);
+    });
+  cli
+    .command("run <path>")
+    .option("--accept-estimate", "Accept historical cost estimates above confirmation thresholds")
+    .description("Run a flow or suite directory")
+    .option("--root <directory>", ".qa configuration directory")
+    .option("--target <name>", "Target from config.yaml", "local")
+    .option("--runtime <runtime>", "Agent runtime (claude-code|codex)", "claude-code")
+    .option("--model-access <mode>", "Local login/env (default login) or remote personal/team")
+    .option("--agent-at <placement>", "Agent placement (host|stage); CLI defaults to host")
+    .option("--remote", "Queue a published flow ID on qa-server")
+    .option("--server <url>", "QA server URL")
+    .option("--project <id>", "QA project ID")
+    .option("--idempotency-key <key>", "Reuse this key when retrying a remote submission")
+    .option("--executor <placement>", "Stage placement (local-host|e2b)", "local-host")
+    .option("--headed", "Show the browser")
+    .option(
+      "--replay <mode>",
+      "Disable reading cached steps (off); successful agent steps still update the cache"
+    )
+    .option("--level <level>", "Override every step to pixel")
+    .option("--persona <name>", "Override every user actor persona")
+    .option("--tag <tag>", "Select flows containing this tag")
+    .option("--retries <count>", "Retry a failed flow (0 or 1)", "1")
+    .option("--repeat <count>", "Repeat one flow in fresh stages and leases (1-100)")
+    .action(async (path, options) => {
+      if (options.remote) {
+        if (options.repeat !== undefined)
+          throw new Error("--repeat requires local execution; --remote only queues a batch");
+        if (options.executor !== "local-host")
+          throw new Error("--executor cannot be combined with --remote");
+        const remoteRun = overrides.remoteRun ?? (await commands()).remoteRunCommand;
+        process.exitCode = await remoteRun(path, { ...options, retries: Number(options.retries) });
+        return;
+      }
+      const { runCommand } = await commands();
+      process.exitCode = await (overrides.run ?? runCommand)(path, {
+        ...options,
+        retries: Number(options.retries),
+        ...(options.repeat !== undefined ? { repeat: Number(options.repeat) } : {}),
+      });
+    });
+  cli
+    .command("setup")
+    .description("Install Chromium and create a private local QA environment")
+    .option("--root <directory>", ".qa configuration directory")
+    .option("--env-file <file>", "Import an existing QA credential inventory into a new .env.local")
+    .action(async (options) => {
+      process.exitCode = await (await commands()).setupCommand(options);
+    });
+  cli
+    .command("doctor")
+    .description("Check runtime, subscription, browser, target and configured accounts")
+    .option("--save", "Save a safe diagnostic summary for Studio")
+    .option("--root <directory>", ".qa configuration directory")
+    .option("--target <name>", "Target from config.yaml", "local")
+    .action(async (options) => {
+      process.exitCode = await (await commands()).doctorCommand(options);
+    });
+  cli
+    .command("open <run>")
+    .description("Open a run report or its directory while the report is pending")
+    .option("--root <directory>", ".qa configuration directory")
+    .action(async (id, options) => {
+      process.exitCode = await (await commands()).openCommand(id, options);
+    });
+  cli
+    .command("watch <run>")
+    .description("Stream run events and print the private E2B screen URL while active")
+    .option("--root <directory>", ".qa configuration directory")
+    .option("--remote", "Watch a qa-server run")
+    .option("--server <url>", "QA server URL")
+    .option("--project <id>", "QA project ID")
+    .option("--after <sequence>", "Resume after this event sequence", "0")
+    .action(async (id, options) => {
+      process.exitCode = await (await commands()).watchCommand(id, options);
+    });
+  cli
+    .command("demo-data <directory>")
+    .description("Create synthetic Studio demo runs without models or cloud calls")
+    .action(async (directory: string) => {
+      await (await commands()).demoCommand(directory);
+    });
+  cli
+    .command("studio")
+    .description("Open the local read-only QA Studio")
+    .option("--root <directory>", ".qa configuration directory")
+    .option("--port <port>", "Loopback port (automatically selected by default)")
+    .option("--ready-timeout <milliseconds>", "Ready handshake timeout", "30000")
+    .option("--no-open", "Print the URL without opening a browser (default)")
+    .action(async (options) => {
+      const { studioCommand } = await import("./studio-command.ts");
+      process.exitCode = await studioCommand(options);
+    });
+  const auth = cli.command("auth").description("Manage personal remote model credentials");
+  for (const action of ["connect", "status", "revoke"] as const) {
+    auth
+      .command(action === "status" ? "status" : `${action} <kind>`)
+      .option("--server <url>", "QA server URL")
+      .option("--project <id>", "QA project ID")
+      .option("--runtime <runtime>", "Credential runtime (claude-code|pi)")
+      .option("--expires-at <timestamp>", "Credential expiry in ISO format")
+      .action(async (...args: unknown[]) => {
+        const kind = action === "status" ? undefined : (args[0] as string);
+        const options = args[action === "status" ? 0 : 1] as {
+          server?: string;
+          project?: string;
+          runtime?: string;
+          expiresAt?: string;
+        };
+        const runAuth = overrides.auth ?? (await commands()).authCommand;
+        process.exitCode = await runAuth(action, kind, options);
+      });
+  }
+  const quarantine = cli.command("quarantine").description("Manage PostgreSQL flow quarantine");
+  for (const action of ["list", "release"] as const) {
+    quarantine
+      .command(action === "release" ? "release <flow>" : "list")
+      .option("--root <directory>", ".qa configuration directory")
+      .option("--project <id>", "QA project ID (or QA_PROJECT_ID)")
+      .action(async (...args: unknown[]) => {
+        const { tsImport } = await import("tsx/esm/api");
+        const { quarantineCommand } = (await tsImport(
+          "./quarantine-command.ts",
+          import.meta.url
+        )) as typeof import("./quarantine-command.ts");
+        process.exitCode = await quarantineCommand(
+          action,
+          action === "release" ? String(args[0]) : undefined,
+          args[action === "release" ? 1 : 0] as { root?: string; project?: string }
+        );
+      });
+  }
+  for (const action of ["accept", "retire"] as const) {
+    const command = cli
+      .command(action === "accept" ? "accept [flow]" : "retire <flow>")
+      .description(
+        action === "accept"
+          ? "Make a reviewed flow active after watching its first run"
+          : "Retire an active or quarantined flow so it never runs again"
+      )
+      .option("--root <directory>", ".qa configuration directory")
+      .option("--project <id>", "QA project ID (or QA_PROJECT_ID)")
+      .option("--by <name>", "Name recorded with the decision (default: OS user)");
+    if (action === "accept")
+      command
+        .option(
+          "--baseline <directory>",
+          "Adopt existing flows without a lifecycle state as active, once"
+        )
+        .option("--yes", "Skip confirmation for --baseline; accepting one flow always asks");
+    else command.option("--yes", "Skip confirmation");
+    command.action(async (flow: string | undefined, options: Record<string, unknown>) => {
+      const { tsImport } = await import("tsx/esm/api");
+      const { lifecycleCommand } = (await tsImport(
+        "./lifecycle-command.ts",
+        import.meta.url
+      )) as typeof import("./lifecycle-command.ts");
+      process.exitCode = await lifecycleCommand(action, flow, options);
+    });
+  }
+  const cache = cli.command("cache").description("Review healed replay cache versions");
+  for (const action of ["pending", "approve", "reject", "serve"] as const) {
+    const command = cache
+      .command(action === "approve" || action === "reject" ? `${action} <id>` : action)
+      .option("--root <directory>", ".qa cache directory");
+    if (action === "serve") command.option("--port <port>", "Loopback API port");
+    command.action(async (...args: unknown[]) => {
+      const { tsImport } = await import("tsx/esm/api");
+      const { cacheCommand } = (await tsImport(
+        "./cache-command.ts",
+        import.meta.url
+      )) as typeof import("./cache-command.ts");
+      const options = args[action === "approve" || action === "reject" ? 1 : 0] as {
+        root?: string;
+        port?: string;
+      };
+      process.exitCode = await cacheCommand(action, {
+        ...options,
+        ...((action === "approve" || action === "reject") && { id: String(args[0]) }),
+      });
+    });
+  }
+  cli
+    .command("classify <run> <category>")
+    .description("Record a human failure classification with an audit reason")
+    .requiredOption("--reason <reason>", "Reason for correcting the classification")
+    .option("--root <directory>", ".qa directory")
+    .option("--remote", "Correct a remote run")
+    .option("--server <url>", "QA server URL")
+    .option("--project <id>", "QA project ID")
+    .action(async (run, category, options) => {
+      const { tsImport } = await import("tsx/esm/api");
+      const { classifyCommand } = (await tsImport(
+        "./classification-command.ts",
+        import.meta.url
+      )) as typeof import("./classification-command.ts");
+      process.exitCode = await classifyCommand(run, category, options);
+    });
+  cli
+    .command("classification-eval <labels>")
+    .description("Evaluate original predictions against independently labeled runs")
+    .option("--root <directory>", ".qa directory")
+    .action(async (labels, options) => {
+      const { tsImport } = await import("tsx/esm/api");
+      const { classificationEvalCommand } = (await tsImport(
+        "./classification-command.ts",
+        import.meta.url
+      )) as typeof import("./classification-command.ts");
+      process.exitCode = await classificationEvalCommand(labels, options);
+    });
+  cli
+    .command("sandboxes")
+    .description("Manage QA-owned E2B sandboxes")
+    .command("prune")
+    .description("Terminate QA sandboxes for confirmed finished runs in this project")
+    .option("--root <directory>", ".qa configuration directory")
+    .option("--dry-run", "List cleanup counts without terminating sandboxes")
+    .action(async (options) => {
+      const { tsImport } = await import("tsx/esm/api");
+      const { sandboxesPruneCommand } = (await tsImport(
+        "./sandboxes-command.ts",
+        import.meta.url
+      )) as typeof import("./sandboxes-command.ts");
+      process.exitCode = await sandboxesPruneCommand(options);
+    });
+  return cli;
+}
+async function commands() {
+  const { tsImport } = await import("tsx/esm/api");
+  return (await tsImport("./commands.ts", import.meta.url)) as typeof import("./commands.ts");
+}

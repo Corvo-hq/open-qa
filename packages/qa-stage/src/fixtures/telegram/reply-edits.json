@@ -1,0 +1,106 @@
+[
+  {
+    "kind": "sent",
+    "message": {
+      "from": {
+        "id": 1,
+        "is_bot": true,
+        "first_name": "Synthetic bot",
+        "username": "synthetic_bot"
+      },
+      "chat": {
+        "id": -10,
+        "type": "supergroup",
+        "title": "Synthetic workshop"
+      },
+      "date": 1,
+      "message_id": 5,
+      "message_thread_id": 4,
+      "text": "How do I fold a paper boat?",
+      "reply_to_message": {
+        "from": {
+          "id": 1,
+          "is_bot": true,
+          "first_name": "Synthetic bot",
+          "username": "synthetic_bot"
+        },
+        "chat": {
+          "id": -10,
+          "type": "supergroup",
+          "title": "Synthetic workshop"
+        },
+        "date": 1,
+        "message_id": 4,
+        "rich_message": {
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": [
+                {
+                  "type": "bold",
+                  "text": "Workshop linked"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "kind": "received",
+    "message": {
+      "from": {
+        "id": 1,
+        "is_bot": true,
+        "first_name": "Synthetic bot",
+        "username": "synthetic_bot"
+      },
+      "chat": {
+        "id": -10,
+        "type": "supergroup",
+        "title": "Synthetic workshop"
+      },
+      "date": 1,
+      "message_id": 6,
+      "rich_message": {
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": {
+              "type": "italic",
+              "text": "Preparing…"
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "kind": "edited",
+    "message": {
+      "from": {
+        "id": 1,
+        "is_bot": true,
+        "first_name": "Synthetic bot",
+        "username": "synthetic_bot"
+      },
+      "chat": {
+        "id": -10,
+        "type": "supergroup",
+        "title": "Synthetic workshop"
+      },
+      "date": 1,
+      "message_id": 6,
+      "rich_message": {
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "Fold the paper in half, then fold the corners inward."
+          }
+        ]
+      },
+      "edit_date": 2
+    }
+  }
+]

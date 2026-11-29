@@ -1,0 +1,12 @@
+{
+  "src/ast.mjs": {
+    "corvo-guards/no-ticket-refs": {
+      "count": 1
+    }
+  },
+  "src/corvo-copy.mjs": {
+    "corvo-guards/no-ticket-refs": {
+      "count": 1
+    }
+  }
+}

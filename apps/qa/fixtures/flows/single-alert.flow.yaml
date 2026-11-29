@@ -1,0 +1,47 @@
+key: alerting.single-alert # 全域唯一，改名等於新 flow
+name: 告警送到值班的人
+story: | # 必填：用使用者的話寫，agent 會讀
+  我負責值班。客戶服務出錯時，我要在 Telegram 收到 Sample app 的告警卡片，
+  點進去能在網頁上看到 Sample app 正在調查，摘要說得出可能的原因。
+tier: T1
+tags: [alerting, telegram, web]
+prod: never # never（預設）| safe
+budget: { actions: 80, minutes: 12 }
+
+actors:
+  alice: { role: admin, lease: app-user+telegram-user, views: [web, tg] }
+  ops: { kind: system }
+
+views:
+  web: { surface: web, start: /inbox }
+  tg: { surface: telegram, chat: "{{lease.telegram.group}}" }
+  app: { surface: testapp, owner: ops }
+
+setup:
+  - hook: workspace.ready # 建 workspace、綁 Telegram 群組、alice 登入
+
+steps:
+  - id: fire
+    actor: ops
+    run: 'testapp.break({ kind: "db-timeout", marker: "{{run.marker}}" })'
+
+  - id: notified
+    actor: alice
+    after: fire # 不同 actor 的 step 預設平行，要等 ops 觸發完才開始等告警
+    do: 等 Sample app 在 Telegram 送來這次錯誤的告警卡片
+    expect:
+      - telegram.message: { from: bot, contains: "{{run.marker}}", within: 8m }
+
+  - id: open
+    actor: alice
+    do: 從告警卡片點進調查頁
+    expect:
+      - web.url: { view: web, matches: "/investigations/" }
+
+  - id: summary
+    actor: alice
+    do: 等調查有初步結論，讀完摘要
+    judge: 摘要提到資料庫連線逾時，並指出是哪個服務
+
+teardown:
+  - hook: workspace.reset

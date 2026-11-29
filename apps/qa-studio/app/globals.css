@@ -1,0 +1,25 @@
+@import "tailwindcss";
+@import "../src/ui/styles/tokens.css";
+@import "../src/ui/styles/base.css";
+@source "../src/ui";
+
+html {
+  color-scheme: dark;
+}
+html[data-theme="light"] {
+  color-scheme: light;
+}
+body {
+  background: var(--canvas);
+  color: var(--fg);
+}
+.studio-content {
+  min-width: 0;
+}
+@media (max-width: 767px) {
+  .studio-content {
+    --phone-bar-h: 52px;
+    --tab-bar-h: calc(53px + max(12px, env(safe-area-inset-bottom)));
+    padding-bottom: var(--tab-bar-h);
+  }
+}

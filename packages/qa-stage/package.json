@@ -1,0 +1,48 @@
+{
+  "name": "@corvo/qa-stage",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./cli": "./src/main.ts",
+    "./bundle": "./scripts/bundle.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "lint": "eslint",
+    "check-types": "tsc --noEmit",
+    "format": "prettier --write . --ignore-path ../../.prettierignore",
+    "format:check": "prettier --check . --ignore-path ../../.prettierignore",
+    "start": "tsx src/main.ts",
+    "bundle": "tsx scripts/bundle.ts"
+  },
+  "dependencies": {
+    "@corvo/qa-agents": "workspace:*",
+    "@corvo/qa-engine": "workspace:*",
+    "@hono/node-server": "catalog:",
+    "@libsql/client": "catalog:",
+    "@modelcontextprotocol/sdk": "catalog:",
+    "@rrweb/record": "2.1.7",
+    "hono": "catalog:",
+    "playwright": "catalog:",
+    "sharp": "0.35.5",
+    "sqlite-parser": "1.0.1",
+    "tsx": "catalog:",
+    "zod": "catalog:",
+    "parse5": "^7.3.0"
+  },
+  "devDependencies": {
+    "@corvo/eslint-config": "workspace:*",
+    "@corvo/tsconfig": "workspace:*",
+    "@rrweb/replay": "catalog:",
+    "@types/node": "catalog:",
+    "eslint": "catalog:",
+    "prettier": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:",
+    "esbuild": "catalog:",
+    "@earendil-works/pi-coding-agent": "catalog:"
+  },
+  "license": "Apache-2.0"
+}

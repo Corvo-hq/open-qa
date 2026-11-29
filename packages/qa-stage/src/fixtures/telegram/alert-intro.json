@@ -1,0 +1,57 @@
+{
+  "from": {
+    "id": 1,
+    "is_bot": true,
+    "first_name": "Synthetic bot",
+    "username": "synthetic_bot"
+  },
+  "chat": {
+    "id": -10,
+    "type": "supergroup",
+    "title": "Synthetic workshop"
+  },
+  "date": 1,
+  "message_id": 1,
+  "text": "𝑊 Workshop ready\n\nWorkshop: paper boats\nSession: practice-01\nItems: 3\n",
+  "entities": [
+    {
+      "type": "bold",
+      "offset": 3,
+      "length": 14
+    },
+    {
+      "type": "blockquote",
+      "offset": 19,
+      "length": 52
+    },
+    {
+      "type": "bold",
+      "offset": 19,
+      "length": 8
+    },
+    {
+      "type": "bold",
+      "offset": 41,
+      "length": 7
+    },
+    {
+      "type": "bold",
+      "offset": 62,
+      "length": 5
+    }
+  ],
+  "reply_markup": {
+    "inline_keyboard": [
+      [
+        {
+          "text": "View instructions",
+          "url": "https://example.test/instructions"
+        },
+        {
+          "text": "Open workshop",
+          "url": "https://example.test/workshop"
+        }
+      ]
+    ]
+  }
+}
