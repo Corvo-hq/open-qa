@@ -9,7 +9,7 @@ single config and rerun instead of editing reviewed output by hand.
 - [ ] Confirm copyright owner: Corvo AI (酷沃科技股份有限公司); authorize all original code redistribution.
 - [ ] Contribution policy selected: DCO.
 - [ ] Test private security channel: [GitHub Private Vulnerability Reporting](https://github.com/Corvo-hq/open-qa/security/advisories/new) (preferred), or email support@corvoai.io.
-- [ ] Maintainers assigned: Corvo-hq organization members: Yuankai619, jimmyhealer, marvelcn015, owen0806; releases require another maintainer approval.
+- [ ] Maintainers assigned: Corvo-hq organization members: Yuankai619, jimmyhealer, marvelcn015, owen0806. npm-release requires approval by one Corvo-hq maintainer. The triggering maintainer may self-approve for now. Enable prevent self-review when a maintainer outside Corvo-hq joins.
 - [ ] Confirm support/migration policy and configure the required reviewer environment.
 - [ ] Review every source/build/sourcemap/archive finding without copying secret values.
 - [ ] Sign visual/source/rights review of every media and binary entry.
