@@ -97,10 +97,12 @@ and preserved with atomic writes. Each successful publish is recorded immediatel
 then checked for registry integrity and provenance.
 
 Registry reads retry temporary 404s after publication, network/server errors and
-missing attestations up to five attempts with 1/2/4/8-second delays. Each read has
-a 15-second process timeout and disables npm's nested retry. Authentication errors
-and integrity mismatches fail immediately. Exhaustion fails the job without undoing
-a published version. `npm publish` itself is never automatically retried.
+missing attestations for up to 10 minutes, including query time. Delays start at
+1 second, double up to 30 seconds and stay within the remaining deadline. Each
+read has a process timeout of at most 15 seconds, capped by the remaining time,
+and disables npm's nested retry. Authentication errors and integrity mismatches
+fail immediately. Exhaustion reports the elapsed seconds and fails the job without
+undoing a published version. `npm publish` itself is never automatically retried.
 `publication-receipts-<run_attempt>` retains each attempt for 90 days; archive it
 with the index and changelog. The workflow does not create GitHub Releases or
 require `contents: write`.
