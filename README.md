@@ -51,6 +51,9 @@ The dry run builds all seven packages, packs them and tests two clean consumers,
 including installed CLI, program flows, reports and Studio. It never publishes.
 Source workspaces retain private development names; registry names, version and
 bins come from `apps/qa/public-repo/release.json`.
+The release workflow allows 90 minutes for publishing: up to 10 minutes of registry
+visibility waiting per package (70 minutes total), plus 20 minutes for setup,
+publication and receipt uploads. See the [release workflow guide](apps/qa/public-repo/README.md).
 
 For consumer-owned CI artifact gates and flow inspection, see the
 [publication check and flow reader APIs](apps/qa/docs/consumer-readers.md).

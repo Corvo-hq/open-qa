@@ -59,7 +59,9 @@ test("release configuration requires a versioned changelog and safe prerelease d
 test("all package and dependency versions belong to one complete train", () => {
   const pkg = {
     name: "@example/qa",
-    os: config.platform.os, cpu: config.platform.cpu, engines: { node: config.platform.node },
+    os: config.platform.os,
+    cpu: config.platform.cpu,
+    engines: { node: config.platform.node },
     version: config.version,
     dependencies: { "@example/qa-engine": config.version },
   };
@@ -150,6 +152,12 @@ test("public PR CI has no credentials or release permission and checks every wor
   assert(!runner.includes("--passWithNoTests"));
   const { workspaces } = await import("./distribution-lib.mjs");
   assert.deepEqual(workspaces.map((dir) => path.basename(dir)).sort(), [...packages].sort());
+});
+
+test("publish job covers the sequential registry waits and workflow overhead", async () => {
+  const release = await workflow("release");
+  // Each package can spend ten minutes waiting for registry visibility.
+  assert(release.jobs.publish["timeout-minutes"] >= packages.length * 10 + 20);
 });
 
 test("workflow guards deny release permissions for every PR and nonapproved context", async () => {

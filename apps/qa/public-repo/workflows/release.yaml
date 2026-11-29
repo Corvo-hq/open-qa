@@ -52,7 +52,9 @@ jobs:
       startsWith(github.ref, 'refs/tags/v') && github.ref_protected &&
       vars.NPM_PUBLISH_ENABLED == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    # Seven sequential registry waits (up to 10 minutes each), plus 20 minutes
+    # for setup, publication and receipt uploads.
+    timeout-minutes: 90
     environment: npm-release
     permissions:
       contents: read
