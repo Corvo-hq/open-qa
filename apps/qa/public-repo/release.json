@@ -1,9 +1,9 @@
 {
   "scope": "@open-qa",
-  "version": "0.1.0-alpha.0",
+  "version": "0.1.0-alpha.1",
   "bin": "open-qa",
   "repository": "Corvo-hq/open-qa",
-  "approved": false,
+  "approved": true,
   "packageNames": {
     "qa-engine": "qa-engine",
     "qa-inspect": "qa-inspect",
@@ -17,12 +17,8 @@
   "firstOidcVersion": "0.1.0-alpha.1",
   "firstOidcPending": true,
   "platform": {
-    "os": [
-      "linux"
-    ],
-    "cpu": [
-      "x64"
-    ],
+    "os": ["linux"],
+    "cpu": ["x64"],
     "node": ">=22.23.4 <23",
     "libc": "glibc"
   }
