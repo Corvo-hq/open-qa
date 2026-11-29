@@ -12,7 +12,9 @@
     "./worker": "./src/worker/index.ts",
     "./draft": "./src/draft-api.ts",
     "./leases": "./src/adapters/fixed-lease-pool.ts",
-    "./operations": "./src/operations-api.ts"
+    "./operations": "./src/operations-api.ts",
+    "./publication-check": "./src/publication-check.ts",
+    "./flows": "./src/flows-api.ts"
   },
   "bin": {
     "open-qa": "./src/cli.ts"

@@ -1,4 +1,7 @@
-const packageBase = (base, config) => { const [name, ...rest] = base.split("/"); return [config.packageNames?.[name] ?? name, ...rest].join("/"); };
+const packageBase = (base, config) => {
+  const [name, ...rest] = base.split("/");
+  return [config.packageNames?.[name] ?? name, ...rest].join("/");
+};
 import { fileURLToPath, pathToFileURL, URL } from "node:url";
 import process from "node:process";
 import console from "node:console";
@@ -128,7 +131,7 @@ const imports = declarations
   .join("\n");
 await writeFile(
   path.join(destination, "consumer.ts"),
-  `${imports}\nimport { parseFlow, compile } from "${release.scope}/${packageBase("qa-engine", release)}";\nconst key: string = compile(parseFlow({})).key;\nvoid key;\n`
+  `${imports}\nimport { parseFlow, compile } from "${release.scope}/${packageBase("qa-engine", release)}";\nconst key: string = compile(parseFlow({})).key;\nvoid key;\nimport { assertPublishableRuns } from "${release.scope}/${packageBase("qa", release)}/publication-check";\nimport { loadFlows, loadFlowDocument, type LoadedFlow } from "${release.scope}/${packageBase("qa", release)}/flows";\nconst gate: (root: string, secrets: Iterable<string>) => Promise<void> = assertPublishableRuns;\nconst flows: Promise<import("${release.scope}/${packageBase("qa-engine", release)}").FlowSpec[]> = loadFlows(".qa");\nconst document: Promise<LoadedFlow> = loadFlowDocument(".qa/sample.flow.yaml", ".qa");\nvoid gate; void flows; void document;\n`
 );
 await writeFile(
   path.join(destination, "tsconfig.json"),
@@ -159,7 +162,12 @@ const result = await execute(process.execPath, ["smoke.mjs"], {
 });
 console.log(result.stdout);
 for (const workspace of workspaces) {
-  const root = path.join(destination, "node_modules", release.scope, packageBase(path.basename(workspace), release));
+  const root = path.join(
+    destination,
+    "node_modules",
+    release.scope,
+    packageBase(path.basename(workspace), release)
+  );
   await files(root);
 }
 console.log("Clean tarball installation, declaration consumer and runtime acceptance passed.");
@@ -178,7 +186,12 @@ await execute("pnpm", ["add", "--ignore-scripts", tarballs.at(-1)], {
   cwd: isolated,
   maxBuffer: 8 * 1024 * 1024,
 });
-const studio = path.join(isolated, "node_modules", release.scope, packageBase("qa-studio", release));
+const studio = path.join(
+  isolated,
+  "node_modules",
+  release.scope,
+  packageBase("qa-studio", release)
+);
 const fixture = (await readdir(destination)).find((name) => name.startsWith("smoke-"));
 assert(fixture, "Missing synthetic consumer fixture");
 await cp(path.join(destination, fixture, "demo"), path.join(isolated, "demo"), {
