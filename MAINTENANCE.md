@@ -1,11 +1,9 @@
 # Support, credentials and costs
 
-Maintainers: Corvo-hq organization members: Yuankai619, jimmyhealer, marvelcn015, owen0806.
+Maintainers: Corvo-hq organization members: Yuankai619, jimmyhealer, marvelcn015, owen0806. npm-release requires approval by one Corvo-hq maintainer. The triggering maintainer may self-approve for now. Enable prevent self-review when a maintainer outside Corvo-hq joins.
 Supported platform: **Linux x64 (glibc) only**, with the pinned Node 22 version.
 Node 24, macOS, Windows, ARM and Alpine musl are unsupported. Studio artifacts
 are host-specific; never publish multiple architectures under one name/version.
-Releases require approval by another listed maintainer, enforced by the
-`npm-release` environment with self-review disabled.
 
 All seven packages use one version and exact internal dependencies. Review the
 compatibility contract before upgrading persisted runs or database schemas;

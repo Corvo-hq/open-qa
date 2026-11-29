@@ -121,10 +121,13 @@ are placeholders, `approved` is false, and publication is disabled by default.
 - [ ] Protect `main` and require Public CI. Protect `v*` tags with a ruleset that
       restricts creation to release owners and prevents updates/deletions. Tag
       only a reviewed commit on main; a protected tag alone does not prove ancestry.
-- [ ] Create `npm-release` with required reviewers, prevent self-review, disable
-      admin bypass, and allow **tags `v*` only** (not branches). Create `paid-smoke`
-      with the same review rules but allow **branch `main` only**. Forks must not
-      inherit credentials or get publisher bindings.
+- [ ] Create `npm-release` requiring approval by one Corvo-hq maintainer; the
+      triggering maintainer may self-approve for now. Enable prevent self-review
+      when a maintainer outside Corvo-hq joins. Disable admin bypass and allow
+      **tags `v*` only** (not branches).
+- [ ] Create `paid-smoke` with required reviewers, prevent self-review, disable
+      admin bypass, and allow **branch `main` only**. Forks must not inherit
+      credentials or get publisher bindings.
 - [ ] Set repository variable `RELEASE_REPOSITORY` to that exact `owner/repository`.
       Leave `NPM_PUBLISH_ENABLED` unset until all package bindings and the dry-run
       are approved. Keep npm tokens out of repository/environment secrets.

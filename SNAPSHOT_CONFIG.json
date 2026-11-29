@@ -4,7 +4,7 @@
   "copyrightOwner": "Corvo AI (酷沃科技股份有限公司)",
   "contributionPolicy": "DCO",
   "securityContact": "[GitHub Private Vulnerability Reporting](https://github.com/Corvo-hq/open-qa/security/advisories/new) (preferred), or email support@corvoai.io",
-  "maintainers": "Corvo-hq organization members: Yuankai619, jimmyhealer, marvelcn015, owen0806",
+  "maintainers": "Corvo-hq organization members: Yuankai619, jimmyhealer, marvelcn015, owen0806. npm-release requires approval by one Corvo-hq maintainer. The triggering maintainer may self-approve for now. Enable prevent self-review when a maintainer outside Corvo-hq joins",
   "redistributionApproved": true,
   "packageNamesApproved": true,
   "copyrightYear": "2026",
