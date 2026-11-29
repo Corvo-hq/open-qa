@@ -320,7 +320,12 @@ it("bounds abort even when the supervisor is stopped after readiness", async () 
       },
       { timeout: 3000 }
     );
+    // Deliver the group kill in two phases so the leader exits first, as it can
+    // under scheduler pressure. The descendant must still block turn completion.
+    kill(call!.pid, "SIGKILL");
+    await vi.waitFor(() => expect(alive(call!.pid)).toBe(false));
     await delay(50);
+    expect(alive(call!.descendant!)).toBe(true);
     expect(finished).toBe(false);
     killSpy.mockRestore();
     kill(-call!.pid, "SIGKILL");

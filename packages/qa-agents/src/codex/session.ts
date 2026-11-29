@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { AgentEvent, AgentSession, AgentImage } from "@corvo/qa-engine";
@@ -242,8 +242,14 @@ export class CodexSession implements AgentSession {
     const deadline = Date.now() + this.killGraceMs * 2 + 2000;
     for (;;) {
       try {
-        const record = JSON.parse(await readFile(marker, "utf8")) as { pid: number };
-        if (!(await this.isRunning(record.pid))) {
+        const record = JSON.parse(await readFile(marker, "utf8")) as {
+          pid: number;
+          childPid?: number;
+        };
+        if (
+          !(await this.isRunning(record.pid)) &&
+          (!record.childPid || !(await this.isGroupRunning(record.childPid)))
+        ) {
           await rm(marker, { force: true });
           return;
         }
@@ -284,15 +290,45 @@ export class CodexSession implements AgentSession {
       }
     }
     const deadline = Date.now() + this.killGraceMs + 1000;
-    for (const pid of [record.childPid, record.pid]) {
+    for (const [pid, group] of [
+      [record.childPid, true],
+      [record.pid, false],
+    ] as const) {
       if (!pid || !Number.isInteger(pid) || pid <= 1) continue;
-      while (await this.isRunning(pid)) {
+      while (await (group ? this.isGroupRunning(pid) : this.isRunning(pid))) {
         if (Date.now() >= deadline)
           throw new Error("Codex process did not terminate after SIGKILL");
         await delay(10);
       }
     }
     await rm(marker, { force: true });
+  }
+
+  private async isGroupRunning(pgid: number): Promise<boolean> {
+    if (!Number.isInteger(pgid) || pgid <= 1) throw new Error("Invalid Codex process group");
+    if (process.platform !== "linux") {
+      try {
+        process.kill(-pgid, 0);
+        return true;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ESRCH") return false;
+        throw error;
+      }
+    }
+    // SIGKILL delivery is asynchronous: a group leader can exit before its
+    // descendants. Orphan zombies may remain under PID 1, so kill(-pgid, 0)
+    // alone cannot distinguish live members from processes awaiting reaping.
+    for (const name of await readdir("/proc")) {
+      if (!/^\d+$/.test(name)) continue;
+      try {
+        const stat = await readFile(`/proc/${name}/stat`, "utf8");
+        const [state, , group] = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+        if (Number(group) === pgid && state !== "Z" && state !== "X") return true;
+      } catch (error) {
+        if (!["ESRCH", "ENOENT"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
+      }
+    }
+    return false;
   }
 
   private async isRunning(pid: number): Promise<boolean> {
