@@ -3,7 +3,18 @@ import { modelAccessLabel } from "@corvo/qa-inspect";
 import { RunUsage } from "./run-usage";
 import { RunHeals } from "./run-heals";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { Check, CircleCheck, CircleHelp, CircleX, Share2, Link2, Download } from "lucide-react";
+import {
+  Check,
+  CircleCheck,
+  CircleHelp,
+  CircleX,
+  Share2,
+  Link2,
+  Download,
+  CalendarClock,
+  Timer,
+  Layers,
+} from "lucide-react";
 import { Button } from "@/ui/components/button";
 import { Popover } from "radix-ui";
 import { Input } from "@/ui/components/input";
@@ -390,64 +401,88 @@ export function RunDetailView({
   const previousStep = data.steps[currentIndex - 1],
     nextStep = data.steps[currentIndex + 1];
   return (
-    <div className="min-w-0 space-y-6 pb-6">
-      <PageHeader title={data.title} back={{ href: studioUrl(projectId, "runs"), label: "Runs" }} />
-      <section aria-label="Run result" className="space-y-3">
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-          <StatusPill
-            tone={data.status.tone}
-            icon={
-              data.status.status === "passed"
-                ? CircleCheck
-                : data.status.status === "failed"
-                  ? CircleX
-                  : CircleHelp
-            }
-            label={data.status.word}
-          />
-          <span className="text-small text-fg-2">
-            {formatZoned(data.startedAt, { timeZone: data.timeZone })}
-          </span>
-          <span className="text-small text-fg-2">
-            Run duration {data.runDuration == null ? "Not recorded" : timeLabel(data.runDuration)}
-          </span>
-          <span className="text-small text-fg-2">
-            {data.target ?? "Test environment not recorded"}
-          </span>
-        </div>
-        {data.reason && <p className="text-body wrap-anywhere">{data.reason}</p>}
-        {data.status.status === "failed" && (
-          <div className="bg-surface-1 flex flex-wrap items-center justify-between gap-3 rounded-lg p-4">
-            <div className="min-w-0">
-              <p className="text-small text-fg-2">Failed step</p>
-              <p className="text-body wrap-anywhere">{failure?.name ?? "Not recorded"}</p>
-              {!failure && (
-                <p className="text-small text-fg-2">
-                  Failure time not recorded. Starting at 00:00.
-                </p>
-              )}
-              {failure && failure.failure === null && (
-                <p className="text-small text-fg-2">Failure time not recorded. Using step start.</p>
-              )}
-              <p className="text-caption text-fg-3">
-                Failure view: {failure?.failureView ?? "Not recorded"}
-              </p>
-            </div>
-            <Button
-              variant="secondary"
-              className="min-h-11"
-              disabled={!failure}
-              onClick={() =>
-                failure &&
-                seek(failure.failure ?? failure.seek, failure.id, failure.failureView ?? activeView)
+    <div className="min-w-0 space-y-6 pb-6 max-md:[&>header]:grid max-md:[&>header]:grid-cols-[minmax(0,1fr)_auto] max-md:[&>header]:items-start">
+      <PageHeader
+        back={{ href: studioUrl(projectId, "runs"), label: "Runs" }}
+        title={
+          <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span>{data.title}</span>
+            <StatusPill
+              tone={data.status.tone}
+              icon={
+                data.status.status === "passed"
+                  ? CircleCheck
+                  : data.status.status === "failed"
+                    ? CircleX
+                    : CircleHelp
               }
-            >
-              Jump to failure
-            </Button>
+              label={data.status.word}
+            />
+          </span>
+        }
+        status={
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            <span className="inline-flex items-center gap-1.5">
+              <CalendarClock className="size-4" aria-hidden="true" />
+              <time dateTime={new Date(data.startedAt).toISOString()}>
+                {formatZoned(data.startedAt, { timeZone: data.timeZone })}
+              </time>
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <Timer className="size-4" aria-hidden="true" />
+              <span className="sr-only">Run duration </span>
+              {data.runDuration == null ? "Duration not recorded" : timeLabel(data.runDuration)}
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <Layers className="size-4" aria-hidden="true" />
+              <span className="sr-only">Test environment </span>
+              {data.target ?? "Environment not recorded"}
+            </span>
           </div>
-        )}
-      </section>
-      <div className="flex flex-wrap items-center gap-3">{sharing}</div>
+        }
+        actions={sharing}
+      />
+      {(data.reason || data.status.status === "failed") && (
+        <section aria-label="Run result" className="space-y-3">
+          {data.reason && <p className="text-body wrap-anywhere">{data.reason}</p>}
+          {data.status.status === "failed" && (
+            <div className="bg-surface-1 flex flex-wrap items-center justify-between gap-3 rounded-lg p-4">
+              <div className="min-w-0">
+                <p className="text-small text-fg-2">Failed step</p>
+                <p className="text-body wrap-anywhere">{failure?.name ?? "Not recorded"}</p>
+                {!failure && (
+                  <p className="text-small text-fg-2">
+                    Failure time not recorded. Starting at 00:00.
+                  </p>
+                )}
+                {failure && failure.failure === null && (
+                  <p className="text-small text-fg-2">
+                    Failure time not recorded. Using step start.
+                  </p>
+                )}
+                <p className="text-caption text-fg-3">
+                  Failure view: {failure?.failureView ?? "Not recorded"}
+                </p>
+              </div>
+              <Button
+                variant="secondary"
+                className="min-h-11"
+                disabled={!failure}
+                onClick={() =>
+                  failure &&
+                  seek(
+                    failure.failure ?? failure.seek,
+                    failure.id,
+                    failure.failureView ?? activeView
+                  )
+                }
+              >
+                Jump to failure
+              </Button>
+            </div>
+          )}
+        </section>
+      )}
       <div className="grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(14rem,22rem)]">
         <section
           ref={player}
