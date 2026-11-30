@@ -29,6 +29,10 @@ await writeFile(
   join(root, "checkout.flow.yaml"),
   "key: checkout\nname: Checkout\nstory: Confirm a workshop reservation\nactors: { guest: {views: [page]} }\nviews: {page: {surface: web}}\nsteps: [{do: Reserve a place}]\n"
 );
+await writeFile(
+  join(root, "reservation.flow.yaml"),
+  "key: Checkout confirmation\nname: Reservation confirmation\nstory: Confirm that a workshop seat was reserved\nactors: {visitor: {views: [web]}}\nviews: {web: {surface: web}}\nsteps: [{id: checkout, do: Reserve a workshop seat}, {id: inspect, do: Inspect the confirmation}]\n"
+);
 await runFixture(root, "example");
 await multiViewFixture(root);
 const child = spawn(
@@ -141,6 +145,17 @@ try {
         .getByText("Recording ready", { exact: true })
         .first()
         .waitFor({ state: "attached" });
+      const checkout = page
+        .locator("#steps-title")
+        .locator("..")
+        .getByRole("button", { name: /Reserve a workshop seat/ });
+      await checkout.click();
+      assert.equal(await slider.inputValue(), "1000");
+      assert.match(await checkout.innerText(), /“Order confirmed” is visible/);
+      await page.getByText("Confirm that a workshop seat was reserved").waitFor();
+      await capture("case");
+      await slider.press("ArrowRight");
+      assert.match(await page.getByLabel("Replay caption").innerText(), /Click “Reserve”/);
       const recordingFrame = page.frames().find((frame) => frame.url() === "about:srcdoc");
       await slider.press("End");
       await recordingFrame.waitForFunction(() => innerWidth === 390 && innerHeight === 844);

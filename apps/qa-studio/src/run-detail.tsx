@@ -398,6 +398,27 @@ export function RunDetailView({
   const currentIndex = data.steps.findIndex((s) => s.id === step);
   const previousStep = data.steps[currentIndex - 1],
     nextStep = data.steps[currentIndex + 1];
+  const current = data.steps[currentIndex];
+  const action = current?.actions?.findLast(
+    (cue) => cue.t <= t && (!cue.view || cue.view === activeView)
+  );
+  const stepList = useRef<HTMLOListElement>(null);
+  useEffect(() => {
+    const list = stepList.current;
+    const item = list?.children[currentIndex];
+    if (!playing || !list || !item) return;
+    const bounds = list.getBoundingClientRect(),
+      row = item.getBoundingClientRect();
+    if (row.top < bounds.top || row.height > bounds.height) list.scrollTop += row.top - bounds.top;
+    else if (row.bottom > bounds.bottom) list.scrollTop += row.bottom - bounds.bottom;
+  }, [currentIndex, playing]);
+  function seekStep(target: RunDetail["steps"][number]) {
+    const view =
+      actor === target.actor
+        ? activeView
+        : (recordings.find((r) => r.actor === target.actor)?.view ?? activeView);
+    seek(target.seek, target.id, view);
+  }
   return (
     <div className="min-w-0 space-y-6 pb-6 max-md:[&>header]:grid max-md:[&>header]:grid-cols-[minmax(0,1fr)_auto] max-md:[&>header]:items-start">
       <PageHeader
@@ -667,12 +688,14 @@ export function RunDetailView({
                 )}
               </PlayerSurface>
             </TabsContent>
-            <p className="text-small text-fg-2" aria-label="Replay caption">
-              {data.steps
-                .filter((s) => s.seek <= t && (s.end === null || s.end >= t))
-                .map((s) => `${s.actor}: ${s.name}`)
-                .join(", ") || "No step at this time"}
-            </p>
+            <div className="min-w-0 text-small" aria-label="Replay caption">
+              <p className="truncate font-medium" title={current?.name}>
+                {current ? currentIndex + 1 + ". " + current.name : "No step at this time"}
+              </p>
+              <p className="text-fg-2 truncate" title={action?.label}>
+                {action?.label ?? (current ? "No action recorded" : "Waiting for a step")}
+              </p>
+            </div>
           </section>
         </Tabs>
         <aside className="min-w-0 space-y-5">
@@ -718,7 +741,7 @@ export function RunDetailView({
                 variant="ghost"
                 className="min-h-11"
                 disabled={!previousStep}
-                onClick={() => previousStep && seek(previousStep.seek, previousStep.id)}
+                onClick={() => previousStep && seekStep(previousStep)}
               >
                 Previous step
               </Button>
@@ -726,7 +749,7 @@ export function RunDetailView({
                 variant="ghost"
                 className="min-h-11"
                 disabled={!nextStep}
-                onClick={() => nextStep && seek(nextStep.seek, nextStep.id)}
+                onClick={() => nextStep && seekStep(nextStep)}
               >
                 Next step
               </Button>
@@ -735,47 +758,42 @@ export function RunDetailView({
               Steps
             </h2>
             {!data.steps.length && <p className="text-small text-fg-2">No steps recorded.</p>}
-            <ol className="divide-hairline divide-y">
+            <ol
+              ref={stepList}
+              className="max-h-[60svh] space-y-1 overflow-y-auto overscroll-contain p-1"
+            >
               {data.steps.map((s, i) => (
-                <li key={`${s.id}:${i}`} className="flex min-w-0 items-center gap-2 py-2">
+                <li key={s.id}>
                   <button
-                    className="hover:bg-surface-1 flex min-h-11 min-w-0 flex-1 flex-col items-start rounded-md px-2 py-2 text-left"
-                    onClick={() => seek(s.seek, s.id)}
+                    className="hover:bg-surface-1 aria-current:bg-surface-1 aria-current:border-fg-2 flex min-h-11 w-full min-w-0 flex-col gap-1 rounded-md border border-transparent p-3 text-left"
+                    onClick={() => seekStep(s)}
                     aria-current={step === s.id ? "step" : undefined}
                   >
-                    <span className="text-body wrap-anywhere">{s.name}</span>
-                    <span className="text-small text-fg-2 wrap-anywhere">
-                      {s.actor} {timeLabel(s.seek)} {s.status}
+                    <span className="text-body flex w-full items-baseline gap-2 font-medium">
+                      <span className="text-fg-2 tabular-nums">{i + 1}.</span>
+                      <span className="min-w-0 flex-1 wrap-anywhere" title={s.name}>
+                        {s.name}
+                      </span>
+                      <span className="text-small tabular-nums">{timeLabel(s.seek)}</span>
+                    </span>
+                    <span className="text-small wrap-anywhere">
+                      {s.instruction ?? "Instruction unavailable"}
+                    </span>
+                    {s.checks?.length ? (
+                      s.checks.map((check) => (
+                        <span key={check} className="text-small text-fg-2 wrap-anywhere">
+                          Verify: {check}
+                        </span>
+                      ))
+                    ) : (
+                      <span className="text-small text-fg-2">No assertion recorded</span>
+                    )}
+                    <span className="text-caption text-fg-2 flex flex-wrap gap-x-3 wrap-anywhere">
+                      <span>{s.actor}</span>
+                      <span>{s.status}</span>
+                      {s.reason && <span>{s.reason}</span>}
                     </span>
                   </button>
-                  <ActionSheet label="Step actions" title={s.name}>
-                    <SheetDescription>{s.reason ?? "Recorded step times."}</SheetDescription>
-                    <Button
-                      variant="secondary"
-                      className="min-h-11"
-                      onClick={() => seek(s.seek, s.id)}
-                    >
-                      Start at {timeLabel(s.seek, true)}
-                    </Button>
-                    <Button
-                      variant="secondary"
-                      className="min-h-11"
-                      disabled={s.end === null}
-                      onClick={() => s.end !== null && seek(s.end, s.id)}
-                    >
-                      End {s.end === null ? "Not recorded" : timeLabel(s.end, true)}
-                    </Button>
-                    <Button
-                      variant="secondary"
-                      className="min-h-11"
-                      disabled={s.failure === null}
-                      onClick={() =>
-                        s.failure !== null && seek(s.failure, s.id, s.failureView ?? activeView)
-                      }
-                    >
-                      Failure {s.failure === null ? "Not recorded" : timeLabel(s.failure, true)}
-                    </Button>
-                  </ActionSheet>
                 </li>
               ))}
             </ol>

@@ -27,6 +27,12 @@ it("validates selected artifacts and preserves results when replay is corrupt", 
     actors: ["visitor"],
     prerequisites: ["visitor needs guest"],
   });
+  expect(detail.kind === "success" && detail.data.steps[0]).toMatchObject({
+    instruction: "Reserve a seat",
+    checks: ["“Order confirmed” is visible"],
+    actions: expect.arrayContaining([{ t: 3750, view: "web", label: "Click “Reserve”" }]),
+  });
+  expect(JSON.stringify(detail)).not.toContain("ACTION_SENTINEL");
   expect(detail.kind === "success" && detail.data.steps[0].failureView).toBe("web");
   expect(detail.kind === "success" && detail.data.steps[1].failureView).toBeNull();
   expect(detail.kind === "success" && detail.data.initialTime).toBe(31125);

@@ -22,6 +22,9 @@ export type RunDetail = {
     id: string;
     name: string;
     actor: string;
+    instruction?: string | null;
+    checks?: string[];
+    actions?: { t: number; label: string; view?: string }[];
     seek: number;
     end: number | null;
     failure: number | null;

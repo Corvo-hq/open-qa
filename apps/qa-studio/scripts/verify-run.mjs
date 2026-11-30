@@ -291,30 +291,17 @@ try {
       .evaluateAll((nodes) => nodes.every((e) => e.getBoundingClientRect().height >= 44))
   );
   check("no nested interactions", (await steps.locator("button button, button a").count()) === 0);
-  await steps.getByRole("button", { name: "checkout visitor", exact: false }).focus();
+  await steps.getByRole("button", { name: /checkout.*visitor/i }).focus();
   await page.keyboard.press("Enter");
   check("step Enter seeks start", new URL(page.url()).searchParams.get("t") === "1000");
-  await steps.getByRole("button", { name: "Step actions" }).first().click();
-  await page.getByRole("button", { name: "Failure 00:31.125" }).click();
+  check(
+    "row describes the assertion",
+    (await steps.innerText()).includes("“Order confirmed” is visible")
+  );
+  await steps.getByRole("button", { name: /inspect.*visitor/i }).click();
+  check("step row seeks directly", new URL(page.url()).searchParams.get("t") === "32000");
+  await page.getByRole("button", { name: "Jump to failure" }).click();
   check("failure recorded time", new URL(page.url()).searchParams.get("t") === "31125");
-  await close();
-  check(
-    "sheet restores focus",
-    await steps
-      .getByRole("button", { name: "Step actions" })
-      .first()
-      .evaluate((e) => e === document.activeElement)
-  );
-  await steps.getByRole("button", { name: "Step actions" }).last().click();
-  check(
-    "missing End disabled",
-    await page.getByRole("button", { name: "End Not recorded" }).isDisabled()
-  );
-  check(
-    "missing Failure disabled",
-    await page.getByRole("button", { name: "Failure Not recorded" }).isDisabled()
-  );
-  await close();
   const slider = page.getByLabel("Playback position", { exact: true });
   await slider.focus();
   await page.keyboard.press("Home");
@@ -420,11 +407,11 @@ try {
   await page.locator("summary").filter({ hasText: "Run diagnostics" }).click();
   await page.getByRole("tab", { name: "Events", exact: true }).focus();
   await page.keyboard.press("ArrowRight");
-  await page.getByRole("tab", { name: "Runtime", exact: true, selected: true }).waitFor();
+  await page.getByRole("tab", { name: "Execution details", exact: true, selected: true }).waitFor();
   check(
     "Details tabs support keyboard",
     (await page
-      .getByRole("tab", { name: "Runtime", exact: true })
+      .getByRole("tab", { name: "Execution details", exact: true })
       .getAttribute("aria-selected")) === "true"
   );
   await page.getByText("checkout", { exact: true }).last().waitFor();

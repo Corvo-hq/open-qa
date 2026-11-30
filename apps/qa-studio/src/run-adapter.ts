@@ -1,3 +1,4 @@
+import { projectSteps, runText as text } from "./run-steps";
 import { runFlow } from "./run-flow";
 import { inactivityRanges } from "./run-time";
 import { viewTimeline } from "@corvo/qa-replay";
@@ -18,18 +19,6 @@ import type { RunDetail } from "./run-types";
 import type { RunProjection } from "@corvo/qa-inspect";
 import { readProject } from "./files.mjs";
 import { validId, validViewId } from "./urls";
-const text = (value: string) =>
-  value
-    .slice(0, 4000)
-    .replace(/https?:\/\/[^\s<>"']+/g, (value) => {
-      try {
-        const url = new URL(value);
-        return `${url.origin}${url.pathname}`;
-      } catch {
-        return "[URL unavailable]";
-      }
-    })
-    .replace(/\b(password|token|authorization|cookie|secret)\s*[:=]\s*\S+/gi, "$1=[redacted]");
 const projectEvent = (e: RunProjection["events"][number]) => ({
   seq: e.seq,
   t: e.t,
@@ -137,19 +126,10 @@ export class RunAdapter {
           duration: p.duration,
           initialTime: p.initialTime,
           inactivity: inactivityRanges(p.events),
-          steps: p.steps.map((s) => {
-            return {
-              id: s.id,
-              name: text(s.id),
-              actor: text(s.actor),
-              seek: s.seek,
-              end: s.end,
-              failure: s.failure,
-              failureView: s.failureView ? text(s.failureView) : null,
-              status: s.status,
-              reason: s.reason ? text(s.reason) : null,
-            };
-          }),
+          steps: projectSteps(
+            p,
+            flow?.plan.lanes.flatMap((lane) => lane.steps)
+          ),
           runtime: p.runtime ? text(p.runtime) : null,
           modelAccess: p.modelAccess,
           heals: p.heals.map(({ beforeShot, shot, ...heal }) => ({
