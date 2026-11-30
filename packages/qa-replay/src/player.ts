@@ -145,7 +145,17 @@ export class ViewPlayer {
       for (const mouse of wrapper.querySelectorAll<HTMLElement>(".replayer-mouse"))
         mouse.style.visibility = "hidden";
       this.cursor = document.createElement("div");
-      this.cursor.className = "replayer-mouse open-qa-cursor";
+      this.cursor.className = "open-qa-cursor";
+      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.setAttribute("viewBox", "0 0 32 32");
+      const arrow = document.createElementNS(svg.namespaceURI, "path");
+      arrow.setAttribute("d", "M2 2L25 18L15 19L19 28L14 30L10 21L4 27Z");
+      arrow.setAttribute("fill", "currentColor");
+      arrow.setAttribute("stroke", "#202124");
+      arrow.setAttribute("stroke-width", "2");
+      arrow.setAttribute("stroke-linejoin", "round");
+      svg.append(arrow);
+      this.cursor.append(svg);
       this.cursor.setAttribute("aria-hidden", "true");
       wrapper.append(this.cursor);
       this.drawCursor(t);
@@ -188,7 +198,6 @@ export class ViewPlayer {
     if (point) {
       this.cursor.style.left = `${point.x}px`;
       this.cursor.style.top = `${point.y}px`;
-      this.cursor.classList.toggle("active", point.click);
       this.cursor.dataset.click = String(point.click);
     }
   }

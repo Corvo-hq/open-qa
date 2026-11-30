@@ -294,6 +294,14 @@ try {
   check("backward seek restores scroll", (await scroll()) === 0);
   await seek(3000);
   await ready(4);
+  check(
+    "semantic pointer has a 32px arrow",
+    await frames()[1]
+      .locator(".open-qa-cursor svg")
+      .evaluate(
+        (el) => el.getBoundingClientRect().width > 0 && el.getAttribute("viewBox") === "0 0 32 32"
+      )
+  );
   const cursor = await frames()[1]
     .locator(".open-qa-cursor")
     .evaluate((e) => ({ x: parseFloat(e.style.left), y: parseFloat(e.style.top) }));
