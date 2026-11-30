@@ -575,7 +575,9 @@ export function RunDetailView({
                       row.length > 1 ? "min-w-0 space-y-3 md:col-span-2" : "min-w-0 space-y-3"
                     }
                   >
-                    <h2 className="text-small text-fg-2">{row[0].actor ?? "Unassigned view"}</h2>
+                    <h2 className="text-small bg-canvas text-fg-2 px-2">
+                      {row[0].actor ?? "Unassigned view"}
+                    </h2>
                     <div
                       className={
                         row.length > 1 ? "grid min-w-0 gap-4 md:grid-cols-2" : "grid min-w-0 gap-4"
