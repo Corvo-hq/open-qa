@@ -11,7 +11,7 @@ export async function runFixture(root, id = "checkout", failureView = "web") {
   await mkdir(join(stage, "assets"), { recursive: true });
   const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
   const css = Buffer.from(
-    "body{margin:0;padding:40px;background:#f4f5f7;color:#20242a;font-family:system-ui}h1{font-size:32px}#state{padding:24px;border:1px solid #aaa;background:white;border-radius:12px}#state[data-state=open]{animation:enter 180ms both}@keyframes enter{from{opacity:0}to{opacity:1}}"
+    "body{margin:0;padding:40px;background:#f4f5f7;color:#20242a;font-family:system-ui}h1{font-size:32px}#state{padding:24px;border:1px solid #aaa;background:white;border-radius:12px}#state[data-state=open]{animation:enter 180ms both}h1{animation:headline 1s both}@keyframes headline{from{opacity:0.001}}@keyframes enter{from{opacity:0}to{opacity:1}}"
   );
   const digest = hash(css);
   await writeFile(join(stage, "assets", digest), css);

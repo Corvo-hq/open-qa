@@ -90,10 +90,6 @@ export class ViewPlayer {
       showWarning: false,
       showDebug: false,
       UNSAFE_replayCanvas: false,
-      // A paused seek must show an open dialog even if its entry animation starts transparent.
-      insertStyleRules: [
-        'html.rrweb-paused :is([data-state="open"], dialog[open]) { animation-duration: 1ms !important; animation-delay: -1ms !important; }',
-      ],
       mouseTail: false,
       skipInactive: false,
       loadTimeout: 0,
@@ -124,6 +120,26 @@ export class ViewPlayer {
     if (surface)
       this.frameSize.observe(surface, { attributes: true, attributeFilter: ["width", "height"] });
     this.fit();
+    if (!playing && surface) {
+      // Snapshots carry DOM state but no CSS animation clocks. Reveal finite entrances on a seek.
+      // Keep looping indicators and exit animations at rrweb's paused position.
+      this.animation = requestAnimationFrame(() => {
+        const html = (surface as HTMLIFrameElement).contentDocument?.documentElement;
+        for (const animation of html?.getAnimations({ subtree: true }) ?? []) {
+          const effect = animation.effect as KeyframeEffect | null;
+          if (!effect || !Number.isFinite(effect.getComputedTiming().endTime)) continue;
+          const frames = effect.getKeyframes();
+          const first = frames[0]?.opacity;
+          const last = frames.at(-1)?.opacity;
+          if (
+            first !== undefined &&
+            Number(first) <= 0.01 &&
+            (last === undefined || Number(last) > 0.01)
+          )
+            animation.finish();
+        }
+      });
+    }
     const wrapper = this.root.querySelector<HTMLElement>(".replayer-wrapper");
     if (wrapper) {
       for (const mouse of wrapper.querySelectorAll<HTMLElement>(".replayer-mouse"))

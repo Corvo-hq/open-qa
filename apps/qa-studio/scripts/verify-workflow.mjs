@@ -164,7 +164,12 @@ try {
         const panel = document
           .querySelector("[data-rrweb-surface]")
           ?.shadowRoot?.querySelector("#state");
-        return panel && getComputedStyle(panel).opacity === "1";
+        const heading = panel?.getRootNode().querySelector("h1");
+        return (
+          panel &&
+          heading &&
+          [panel, heading].every((node) => Number(getComputedStyle(node).opacity) > 0.99)
+        );
       });
       const player = page.getByLabel("Run player", { exact: true });
       await player.focus();
