@@ -7,10 +7,12 @@ export function LiveRun({
   projectId,
   id,
   refresh,
+  onLive,
 }: {
   projectId: string;
   id: string;
   refresh: () => void;
+  onLive: (id: string | null) => void;
 }) {
   const [state, setState] = useState("Connecting"),
     [owner, setOwner] = useState(""),
@@ -31,12 +33,15 @@ export function LiveRun({
             signal
           );
           if (response.status === 401) {
+            onLive(null);
             setState("Session expired. Reopen Studio from the CLI.");
             setOwner("");
             return;
           }
+          if (!response.ok && response.status !== 404) throw new Error();
           phase = response.ok ? data.state : "";
           setOwner(phase);
+          onLive(["starting", "running", "stopping"].includes(phase) ? id : null);
         }
         const stream = await fetch(`/api/projects/${projectId}/runs/${id}/stream`, {
           signal,
@@ -44,6 +49,7 @@ export function LiveRun({
           headers: { "Last-Event-ID": String(cursor) },
         });
         if (stream.status === 401) {
+          onLive(null);
           setState("Session expired. Reopen Studio from the CLI.");
           setOwner("");
           return;
@@ -92,21 +98,34 @@ export function LiveRun({
           }
         }
         if (changed || finished) refresh();
+        if (more) {
+          timer = setTimeout(poll, 100);
+          return;
+        }
         if (finished) {
+          onLive(null);
           setState("Finished");
           setOwner("");
           return;
         }
-        if (["finished", "failed", "interrupted"].includes(phase)) {
+        if (!phase || phase === "interrupted") {
+          setState(
+            "Not running in this Studio session. The run was interrupted or started elsewhere."
+          );
+          return;
+        }
+        if (["finished", "failed"].includes(phase)) {
           setState("Disconnected");
           refresh();
           return;
         }
         setState("Live");
         failures = 0;
-        timer = setTimeout(poll, more ? 100 : 1500);
+        timer = setTimeout(poll, 1500);
       } catch {
         if (controller.signal.aborted) return;
+        onLive(null);
+        setOwner("");
         failures++;
         setState(failures > 3 ? "Disconnected" : "Reconnecting");
         timer = setTimeout(poll, Math.min(8000, 500 * 2 ** Math.min(4, failures)));
@@ -117,7 +136,7 @@ export function LiveRun({
       controller.abort();
       clearTimeout(timer);
     };
-  }, [id, projectId, refresh]);
+  }, [id, projectId, refresh, onLive]);
   async function stop() {
     try {
       const { response, data } = await sendExecution(projectId, { action: "stop", runId: id });

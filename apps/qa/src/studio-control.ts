@@ -51,7 +51,7 @@ async function acquire(root: string, id: string) {
         if ((await handle.stat()).isFile()) await handle.read(bytes, 0, 64, 0);
         const active = runId.safeParse(bytes.toString().replace(/\0+$/, ""));
         throw new StudioError(
-          "Another run holds the project lock.",
+          `Another run holds the project lock at ${lock}. Check its worker and resource leases before manually clearing a stale lock.`,
           409,
           active.success ? active.data : undefined
         );

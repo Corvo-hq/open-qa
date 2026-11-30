@@ -149,6 +149,26 @@ try {
       await page.getByRole("tabpanel", { name: "Cost" }).waitFor();
       await capture("cost");
     }
+  const orphanId = "run_00000000-0000-4000-8000-000000000001";
+  const orphan = await runFixture(root, orphanId);
+  const metadataPath = join(orphan.directory, "run.json");
+  const metadata = JSON.parse(await readFile(metadataPath, "utf8"));
+  delete metadata.result;
+  const logPath = join(orphan.directory, "events.ndjson");
+  const firstEvent = (await readFile(logPath, "utf8")).split("\n", 1)[0] + "\n";
+  await writeFile(logPath, firstEvent);
+  metadata.eventIndex = { bytes: Buffer.byteLength(firstEvent), count: 1, lastSeq: 1, lastT: 0 };
+  await writeFile(metadataPath, JSON.stringify(metadata));
+  let orphanPolls = 0;
+  page.on("request", (req) => {
+    if (new URL(req.url()).pathname.endsWith("/" + orphanId + "/stream")) orphanPolls++;
+  });
+  await page.goto(base + "/runs/" + orphanId);
+  await page.getByText(/Not running in this Studio session/).waitFor();
+  assert.equal(await page.getByRole("button", { name: "Go live" }).count(), 0);
+  const stoppedAt = orphanPolls;
+  await page.waitForTimeout(1800);
+  assert.equal(orphanPolls, stoppedAt);
   await page.goto(base + "/flows/" + flowId);
   await page.getByText("Run flow", { exact: true }).click();
   await page.getByLabel("Test environment", { exact: true }).selectOption("local");

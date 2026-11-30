@@ -1,7 +1,7 @@
 "use client";
 import { LiveRun } from "../../../src/live-run";
 
-import { useCallback, useContext, useEffect, useTransition } from "react";
+import { useCallback, useContext, useEffect, useState, useTransition } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 
 import { PageHeader } from "@/ui/kit/page-header";
@@ -26,6 +26,7 @@ export function RunScreen({
     params = useSearchParams(),
     setTitle = useContext(DetailTitleContext);
   const [pending, start] = useTransition();
+  const [liveRun, setLiveRun] = useState<string | null>(null);
   const title = result.kind === "success" ? result.data.title : "Run";
   useEffect(() => setTitle(title), [title, setTitle]);
   const raw = params.get("t"),
@@ -41,7 +42,7 @@ export function RunScreen({
   return (
     <>
       {enabled && (result.kind === "error" || result.data.runDuration === null) && (
-        <LiveRun projectId={projectId} id={runId} refresh={retry} />
+        <LiveRun projectId={projectId} id={runId} refresh={retry} onLive={setLiveRun} />
       )}
       <ReadBoundary
         result={result}
@@ -58,7 +59,7 @@ export function RunScreen({
       >
         {(data) => (
           <RunDetailView
-            live={enabled && data.runDuration === null}
+            live={enabled && liveRun === runId && data.runDuration === null}
             data={data}
             projectId={projectId}
             query={query}

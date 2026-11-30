@@ -68,6 +68,7 @@ it("binds confirmation to revisions and estimate, serializes two launchers and d
     expect(retry.data.runId).toBe(one.data.runId);
     const conflict = await post(second.path, b);
     expect(conflict.status).toBe(409);
+    expect(conflict.data.error).toContain(join(root, ".studio-run.lock"));
     expect(conflict.data.runId).toBe(one.data.runId);
     expect((await post(second.path, { action: "stop", runId: one.data.runId })).status).toBe(404);
     expect((await post(first.path, { action: "stop", runId: one.data.runId })).data.state).toBe(
