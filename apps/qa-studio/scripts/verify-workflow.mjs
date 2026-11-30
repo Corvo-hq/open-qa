@@ -299,6 +299,7 @@ try {
         await player.getByRole("button", { name: "Pause", exact: true }).waitFor();
         await player.press("Space");
       }
+      await page.locator("summary").filter({ hasText: "Run diagnostics" }).click();
       await page.getByRole("tab", { name: "Cost", exact: true }).click();
       await page.getByRole("tabpanel", { name: "Cost" }).waitFor();
       await capture("cost");

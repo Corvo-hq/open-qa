@@ -1,19 +1,17 @@
 import { isProtectedTarget } from "@corvo/qa-engine";
 import { createHash } from "node:crypto";
 import { opendir } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname } from "node:path";
 import {
   compile,
   isDraftPath,
   lifecycleOf,
-  flowSchema,
-  mergeFlowDefaults,
   qaConfigSchema,
-  suiteSchema,
   type FlowSpec,
   type QaConfig,
 } from "@corvo/qa-engine";
-import { FileRunReader, parseTypeScriptSource, parseYamlSource } from "@corvo/qa-inspect/server";
+import { FileRunReader, parseYamlSource } from "@corvo/qa-inspect/server";
+import { flowFiles, loadFlowFile } from "./flow-files";
 import { projectStatus } from "@corvo/qa-inspect";
 import { assertDirectory, readSafeFile } from "./files.mjs";
 import type { ReadContext, ReadResult } from "./port";
@@ -231,53 +229,18 @@ export class CatalogAdapter {
       const revisions = new Map<string, { key: string; revision: string }>();
       let partial = false;
       if (config) {
-        const files: string[] = [];
-        let scanned = 0;
-        const walk = async (directory = "", depth = 0): Promise<void> => {
-          if (depth > 12) throw new Error("Catalog depth limit reached");
-          for await (const entry of await opendir(await assertDirectory(this.qaRoot, directory))) {
-            if (++scanned > 2000) throw new Error("Catalog scan limit reached");
-            if (
-              entry.name.startsWith(".") ||
-              (directory === "" &&
-                ["runs", "node_modules", "recordings", "artifacts"].includes(entry.name))
-            )
-              continue;
-            const relative = join(directory, entry.name);
-            if (entry.isDirectory()) await walk(relative, depth + 1);
-            else if (/\.flow\.(yaml|ts)$/.test(entry.name)) files.push(relative);
-          }
-        };
-        await walk();
+        const files = await flowFiles(this.qaRoot);
         const keys = new Set<string>();
         for (const file of files.sort()) {
           let key = file;
           let suite = dirname(file);
           try {
-            const content = await readSafeFile(this.qaRoot, file, 262144);
-            const value = (/\.ts$/.test(file) ? parseTypeScriptSource : parseYamlSource)(
+            const { content, value, suiteValue, suiteSource, flow } = await loadFlowFile(
+              this.qaRoot,
               file,
-              content
-            ).value;
-            let suiteValue: unknown = {};
-            let suiteSource: string | undefined;
-            for (let directory = dirname(file); ; directory = dirname(directory)) {
-              const candidate = join(directory, "_suite.yaml");
-              try {
-                suiteValue = suiteSchema.parse(
-                  parseYamlSource(candidate, await readSafeFile(this.qaRoot, candidate)).value
-                );
-                suiteSource = candidate;
-                suite = directory;
-                break;
-              } catch (error) {
-                if (!missing(error)) throw error;
-              }
-              if (directory === ".") break;
-            }
-            const flow = flowSchema.parse(
-              mergeFlowDefaults(config.defaults ?? {}, suiteValue, value)
+              config
             );
+            if (suiteSource) suite = dirname(suiteSource);
             compile(flow);
             if (keys.has(flow.key)) throw new Error("Duplicate flow key");
             keys.add(flow.key);

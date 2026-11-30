@@ -1,3 +1,4 @@
+import { runFlow } from "./run-flow";
 import { inactivityRanges } from "./run-time";
 import { viewTimeline } from "@corvo/qa-replay";
 import { createHash } from "node:crypto";
@@ -74,6 +75,7 @@ export class RunAdapter {
           ? executionSnapshot.snapshot.timeZone.value
           : config.timeZone;
       formatZoned(0, { timeZone });
+      const flow = await runFlow(this.root, run.flow, executionSnapshot).catch(() => null);
       let recordings: RunDetail["recordings"] = [];
       let recording: RunDetail["recording"];
       try {
@@ -116,6 +118,15 @@ export class RunAdapter {
         data: {
           id,
           title: text(run.flow),
+          testCase: flow
+            ? {
+                name: text(flow.summary.name),
+                story: text(flow.summary.story),
+                revision: flow.summary.revision,
+                prerequisites: flow.summary.prerequisites.map(text),
+                actors: flow.summary.actors.map(text),
+              }
+            : null,
           startedAt: run.startedAt,
           timeZone,
           status: p.status,

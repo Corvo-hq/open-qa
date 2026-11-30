@@ -675,159 +675,197 @@ export function RunDetailView({
             </p>
           </section>
         </Tabs>
-        <section aria-labelledby="steps-title" className="min-w-0">
-          <div className="flex flex-wrap gap-1">
-            <Button
-              variant="ghost"
-              className="min-h-11"
-              disabled={!previousStep}
-              onClick={() => previousStep && seek(previousStep.seek, previousStep.id)}
-            >
-              Previous step
-            </Button>
-            <Button
-              variant="ghost"
-              className="min-h-11"
-              disabled={!nextStep}
-              onClick={() => nextStep && seek(nextStep.seek, nextStep.id)}
-            >
-              Next step
-            </Button>
-          </div>
-          <h2 id="steps-title" className="text-title-s mb-3 font-semibold">
-            Steps
-          </h2>
-          {!data.steps.length && <p className="text-small text-fg-2">No steps recorded.</p>}
-          <ol className="divide-hairline divide-y">
-            {data.steps.map((s, i) => (
-              <li key={`${s.id}:${i}`} className="flex min-w-0 items-center gap-2 py-2">
-                <button
-                  className="hover:bg-surface-1 flex min-h-11 min-w-0 flex-1 flex-col items-start rounded-md px-2 py-2 text-left"
-                  onClick={() => seek(s.seek, s.id)}
-                  aria-current={step === s.id ? "step" : undefined}
-                >
-                  <span className="text-body wrap-anywhere">{s.name}</span>
-                  <span className="text-small text-fg-2 wrap-anywhere">
-                    {s.actor} {timeLabel(s.seek)} {s.status}
-                  </span>
-                </button>
-                <ActionSheet label="Step actions" title={s.name}>
-                  <SheetDescription>{s.reason ?? "Recorded step times."}</SheetDescription>
-                  <Button
-                    variant="secondary"
-                    className="min-h-11"
-                    onClick={() => seek(s.seek, s.id)}
-                  >
-                    Start at {timeLabel(s.seek, true)}
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    className="min-h-11"
-                    disabled={s.end === null}
-                    onClick={() => s.end !== null && seek(s.end, s.id)}
-                  >
-                    End {s.end === null ? "Not recorded" : timeLabel(s.end, true)}
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    className="min-h-11"
-                    disabled={s.failure === null}
-                    onClick={() =>
-                      s.failure !== null && seek(s.failure, s.id, s.failureView ?? activeView)
-                    }
-                  >
-                    Failure {s.failure === null ? "Not recorded" : timeLabel(s.failure, true)}
-                  </Button>
-                </ActionSheet>
-              </li>
-            ))}
-          </ol>
-        </section>
-      </div>
-      <section aria-labelledby="details-title">
-        <h2 id="details-title" className="text-title-s mb-3 font-semibold">
-          Details
-        </h2>
-        <Tabs defaultValue="events">
-          <TabsList aria-label="Run details" className="h-auto max-w-full flex-wrap">
-            <TabsTrigger className="min-h-11" value="events">
-              Events
-            </TabsTrigger>
-            <TabsTrigger className="min-h-11" value="runtime">
-              Execution details
-            </TabsTrigger>
-            <TabsTrigger className="min-h-11" value="cost">
-              Cost
-            </TabsTrigger>
-            {data.heals.length > 0 && (
-              <TabsTrigger className="min-h-11" value="heals">
-                Self-heal ({data.heals.length})
-              </TabsTrigger>
+        <aside className="min-w-0 space-y-5">
+          <section
+            aria-labelledby="case-title"
+            className="border-hairline space-y-2 rounded-lg border p-4"
+          >
+            <h2 id="case-title" className="text-title-s font-semibold">
+              Test case
+            </h2>
+            <p className="text-caption text-fg-2 flex flex-wrap gap-x-3 wrap-anywhere">
+              <code>{data.title}</code>
+              <span>{data.testCase?.revision ?? "Definition unavailable"}</span>
+            </p>
+            {data.testCase && (
+              <>
+                <h3 className="text-body font-medium">{data.testCase.name}</h3>
+                <p className="text-small wrap-anywhere">{data.testCase.story}</p>
+              </>
             )}
-          </TabsList>
-          <TabsContent value="cost">
-            <RunUsage
-              usage={data.usage}
-              access={data.modelAccess}
-              breakdown={data.usageBreakdown}
-            />
-          </TabsContent>
-          <TabsContent value="heals">
-            <RunHeals heals={data.heals} base={base} />
-          </TabsContent>
-          <TabsContent value="events" className="mt-4">
-            <ol className="max-h-96 space-y-1 overflow-auto">
-              {events.map((e) => (
-                <li key={e.seq}>
-                  <button
-                    className="hover:bg-surface-1 text-small flex min-h-11 w-full flex-col items-start rounded-md px-2 py-2 text-left"
-                    onClick={() => seek(e.t, e.step)}
-                  >
-                    <span className="text-fg-2">
-                      {timeLabel(e.t, true)} {e.kind}
-                    </span>
-                    {e.text && <span className="wrap-anywhere">{e.text}</span>}
-                  </button>
-                </li>
-              ))}
-            </ol>
-            {eventError && (
-              <p role="alert" className="text-small text-danger">
-                {eventError}
-              </p>
-            )}
-            {nextEvent !== null && (
-              <Button
-                variant="secondary"
-                className="min-h-11 mt-3"
-                disabled={loadingEvents}
-                onClick={() => void loadEvents()}
-              >
-                {loadingEvents ? "Loading events…" : "Next events"}
-              </Button>
-            )}
-          </TabsContent>
-          <TabsContent value="runtime" className="mt-4">
-            <dl className="text-small space-y-3">
+            <dl className="text-small grid gap-2">
               <div>
-                <dt className="text-fg-2">Run ID</dt>
-                <dd className="wrap-anywhere">{data.id}</dd>
-              </div>
-              <div>
-                <dt className="text-fg-2">Main runtime</dt>
-                <dd>
-                  {data.runtime ?? "Not recorded"}
-                  <span className="ml-4">{modelAccessLabel(data.modelAccess)}</span>
+                <dt className="text-fg-2">Prerequisites</dt>
+                <dd className="wrap-anywhere">
+                  {data.testCase
+                    ? data.testCase.prerequisites.join(", ") || "None declared"
+                    : "Not recorded"}
                 </dd>
               </div>
               <div>
-                <dt className="text-fg-2">Time zone</dt>
-                <dd>{data.timeZone}</dd>
+                <dt className="text-fg-2">Actors</dt>
+                <dd className="wrap-anywhere">
+                  {(data.testCase?.actors ?? [...new Set(data.steps.map((s) => s.actor))]).join(
+                    ", "
+                  ) || "Not recorded"}
+                </dd>
               </div>
             </dl>
-          </TabsContent>
-        </Tabs>
-      </section>
+          </section>
+          <section aria-labelledby="steps-title" className="min-w-0">
+            <div className="flex flex-wrap gap-1">
+              <Button
+                variant="ghost"
+                className="min-h-11"
+                disabled={!previousStep}
+                onClick={() => previousStep && seek(previousStep.seek, previousStep.id)}
+              >
+                Previous step
+              </Button>
+              <Button
+                variant="ghost"
+                className="min-h-11"
+                disabled={!nextStep}
+                onClick={() => nextStep && seek(nextStep.seek, nextStep.id)}
+              >
+                Next step
+              </Button>
+            </div>
+            <h2 id="steps-title" className="text-title-s mb-3 font-semibold">
+              Steps
+            </h2>
+            {!data.steps.length && <p className="text-small text-fg-2">No steps recorded.</p>}
+            <ol className="divide-hairline divide-y">
+              {data.steps.map((s, i) => (
+                <li key={`${s.id}:${i}`} className="flex min-w-0 items-center gap-2 py-2">
+                  <button
+                    className="hover:bg-surface-1 flex min-h-11 min-w-0 flex-1 flex-col items-start rounded-md px-2 py-2 text-left"
+                    onClick={() => seek(s.seek, s.id)}
+                    aria-current={step === s.id ? "step" : undefined}
+                  >
+                    <span className="text-body wrap-anywhere">{s.name}</span>
+                    <span className="text-small text-fg-2 wrap-anywhere">
+                      {s.actor} {timeLabel(s.seek)} {s.status}
+                    </span>
+                  </button>
+                  <ActionSheet label="Step actions" title={s.name}>
+                    <SheetDescription>{s.reason ?? "Recorded step times."}</SheetDescription>
+                    <Button
+                      variant="secondary"
+                      className="min-h-11"
+                      onClick={() => seek(s.seek, s.id)}
+                    >
+                      Start at {timeLabel(s.seek, true)}
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      className="min-h-11"
+                      disabled={s.end === null}
+                      onClick={() => s.end !== null && seek(s.end, s.id)}
+                    >
+                      End {s.end === null ? "Not recorded" : timeLabel(s.end, true)}
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      className="min-h-11"
+                      disabled={s.failure === null}
+                      onClick={() =>
+                        s.failure !== null && seek(s.failure, s.id, s.failureView ?? activeView)
+                      }
+                    >
+                      Failure {s.failure === null ? "Not recorded" : timeLabel(s.failure, true)}
+                    </Button>
+                  </ActionSheet>
+                </li>
+              ))}
+            </ol>
+          </section>
+        </aside>
+      </div>
+      <details className="border-hairline border-t pt-3">
+        <summary className="text-body cursor-pointer py-2 font-medium">Run diagnostics</summary>
+        <section aria-label="Run diagnostics">
+          <Tabs defaultValue="events">
+            <TabsList aria-label="Run details" className="h-auto max-w-full flex-wrap">
+              <TabsTrigger className="min-h-11" value="events">
+                Events
+              </TabsTrigger>
+              <TabsTrigger className="min-h-11" value="runtime">
+                Execution details
+              </TabsTrigger>
+              <TabsTrigger className="min-h-11" value="cost">
+                Cost
+              </TabsTrigger>
+              {data.heals.length > 0 && (
+                <TabsTrigger className="min-h-11" value="heals">
+                  Self-heal ({data.heals.length})
+                </TabsTrigger>
+              )}
+            </TabsList>
+            <TabsContent value="cost">
+              <RunUsage
+                usage={data.usage}
+                access={data.modelAccess}
+                breakdown={data.usageBreakdown}
+              />
+            </TabsContent>
+            <TabsContent value="heals">
+              <RunHeals heals={data.heals} base={base} />
+            </TabsContent>
+            <TabsContent value="events" className="mt-4">
+              <ol className="max-h-96 space-y-1 overflow-auto">
+                {events.map((e) => (
+                  <li key={e.seq}>
+                    <button
+                      className="hover:bg-surface-1 text-small flex min-h-11 w-full flex-col items-start rounded-md px-2 py-2 text-left"
+                      onClick={() => seek(e.t, e.step)}
+                    >
+                      <span className="text-fg-2">
+                        {timeLabel(e.t, true)} {e.kind}
+                      </span>
+                      {e.text && <span className="wrap-anywhere">{e.text}</span>}
+                    </button>
+                  </li>
+                ))}
+              </ol>
+              {eventError && (
+                <p role="alert" className="text-small text-danger">
+                  {eventError}
+                </p>
+              )}
+              {nextEvent !== null && (
+                <Button
+                  variant="secondary"
+                  className="min-h-11 mt-3"
+                  disabled={loadingEvents}
+                  onClick={() => void loadEvents()}
+                >
+                  {loadingEvents ? "Loading events…" : "Next events"}
+                </Button>
+              )}
+            </TabsContent>
+            <TabsContent value="runtime" className="mt-4">
+              <dl className="text-small space-y-3">
+                <div>
+                  <dt className="text-fg-2">Run ID</dt>
+                  <dd className="wrap-anywhere">{data.id}</dd>
+                </div>
+                <div>
+                  <dt className="text-fg-2">Main runtime</dt>
+                  <dd>
+                    {data.runtime ?? "Not recorded"}
+                    <span className="ml-4">{modelAccessLabel(data.modelAccess)}</span>
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-fg-2">Time zone</dt>
+                  <dd>{data.timeZone}</dd>
+                </div>
+              </dl>
+            </TabsContent>
+          </Tabs>
+        </section>
+      </details>
       <p role="status" className="text-small text-fg-2">
         {notice}
       </p>

@@ -2,6 +2,13 @@ import type { RunProjection } from "@corvo/qa-inspect";
 export type RunDetail = {
   id: string;
   title: string;
+  testCase?: {
+    name: string;
+    story: string;
+    revision: string;
+    prerequisites: string[];
+    actors: string[];
+  } | null;
   startedAt: number;
   timeZone: string;
   status: RunProjection["status"];

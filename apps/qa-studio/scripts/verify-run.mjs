@@ -417,6 +417,7 @@ try {
   );
   await page.getByRole("button", { name: "Reset to fit", exact: true }).click();
   await ready();
+  await page.locator("summary").filter({ hasText: "Run diagnostics" }).click();
   await page.getByRole("tab", { name: "Events", exact: true }).focus();
   await page.keyboard.press("ArrowRight");
   await page.getByRole("tab", { name: "Runtime", exact: true, selected: true }).waitFor();
