@@ -110,10 +110,10 @@ try {
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto(bootstrap);
   await page.waitForURL("**/projects/replay/runs");
-  check("neutral Studio document title", (await page.title()) === "open-qa Studio");
+  check("neutral Studio document title", (await page.title()) === "open-qa");
   const visit = async (id = "multi", query = "") => {
     await page.goto(`${origin}/projects/replay/runs/${id}${query}`);
-    await page.getByRole("button", { name: "Go to failure", exact: true }).waitFor();
+    await page.getByRole("button", { name: "Jump to failure", exact: true }).waitFor();
   };
   const frames = () => page.frames().filter((f) => f !== page.mainFrame());
   const ready = async (count) => {
@@ -183,7 +183,7 @@ try {
       new URL(page.url()).searchParams.get("t") === "18125"
   );
   check("switch releases inactive frame", frames().length === 1);
-  await page.getByRole("button", { name: "Go to failure", exact: true }).click();
+  await page.getByRole("button", { name: "Jump to failure", exact: true }).click();
   await ready(1);
   check(
     "failure restores step and view",
@@ -199,7 +199,6 @@ try {
     await page.getByRole("button", { name: "Pause", exact: true }).isVisible()
   );
   await page.getByRole("button", { name: "Pause", exact: true }).click();
-  await page.getByRole("button", { name: "More", exact: true }).click();
   await page.getByRole("button", { name: /^Copy local link/ }).click();
   check(
     "copy includes active view and current clock",
@@ -252,17 +251,19 @@ try {
       "Chromium renderer heap only; decoded chunk cache is bounded separately, not a browser memory guarantee.",
   };
   await page.setViewportSize({ width: 1280, height: 1000 });
-  const beforeDesktopIndexes = indexRequests.length;
   await visit("multi", "?t=18000");
+  await ready(1);
+  const beforeDesktopIndexes = indexRequests.length;
+  await page.getByRole("button", { name: "Compare views" }).click();
   await ready(4);
   check(
-    "desktop initial load mounts each view once",
+    "desktop comparison mounts each view once",
     indexRequests.length - beforeDesktopIndexes === 4
   );
   check(
     "desktop actor rows and observer last",
     (await page.locator('section[aria-label="alice"]').count()) === 1 &&
-      (await page.locator('section[aria-label="Observers"]').count()) === 1
+      (await page.locator('section[aria-label="Unassigned view"]').count()) === 1
   );
   const bobBox = await page.locator('iframe[title="bob.web recording"]').boundingBox(),
     observerBox = await page.locator('iframe[title="observer recording"]').boundingBox();
@@ -308,7 +309,7 @@ try {
   await ready(4);
   await page.getByRole("button", { name: "Focus view", exact: true }).click();
   await ready(1);
-  await page.getByRole("button", { name: "Show all views", exact: true }).click();
+  await page.getByRole("button", { name: "Compare views", exact: true }).click();
   await ready(4);
   await seek(0);
   await ready(4);
@@ -326,8 +327,8 @@ try {
   await ready(4);
   const endedClock = await frames()[3].locator("#clock").textContent();
   check(
-    "closed view stays on its final frame",
-    await frames()[3].getByText("View ended", { exact: true }).isVisible()
+    "closed view explains its availability interval",
+    await page.getByText("Recording unavailable for this interval", { exact: true }).isVisible()
   );
   await seek(28000);
   await ready(4);
@@ -409,6 +410,7 @@ try {
   }
   await page.setViewportSize({ width: 1280, height: 1000 });
   await visit("broken");
+  await page.getByRole("button", { name: "Compare views" }).click();
   await page
     .getByRole("status")
     .filter({ hasText: /^Recording unavailable$/ })
@@ -438,7 +440,7 @@ try {
   );
   check(
     "corrupt view keeps failed verdict",
-    await page.getByRole("button", { name: "Go to failure", exact: true }).isVisible()
+    await page.getByRole("button", { name: "Jump to failure", exact: true }).isVisible()
   );
   await page.getByRole("button", { name: "Pause", exact: true }).click();
   await capture("broken-1280-dark");
