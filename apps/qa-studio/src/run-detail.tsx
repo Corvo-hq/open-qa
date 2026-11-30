@@ -25,6 +25,14 @@ import { parseTime, timeLabel } from "./run-time";
 import { studioUrl, validId, type LinkQuery } from "./urls";
 import type { RunDetail } from "./run-types";
 
+function stepAt(steps: RunDetail["steps"], time: number) {
+  let latest: RunDetail["steps"][number] | undefined;
+  for (const step of steps) {
+    if (step.seek <= time && (!latest || step.seek > latest.seek)) latest = step;
+  }
+  return latest?.id;
+}
+
 function TimeField({ duration, onSeek }: { duration: number; onSeek: (t: number) => void }) {
   const [value, setValue] = useState(""),
     [error, setError] = useState(false);
@@ -108,8 +116,11 @@ export function RunDetailView({
     [playing, setPlaying] = useState(false),
     [speed, setSpeed] = useState(1),
     [version, setVersion] = useState(0),
-    [step, setStep] = useState(query.step ?? data.steps.find((s) => s.status === "failed")?.id),
-    [activeView, setActiveView] = useState(
+    [chosenStep, setStep] = useState(
+      query.step ??
+        (query.t === undefined ? data.steps.find((s) => s.status === "failed")?.id : undefined)
+    ),
+    [chosenView, setActiveView] = useState(
       [query.view, data.steps.find((s) => s.status === "failed")?.failureView].find(
         (id) => id && data.recordings.some((r) => r.view === id)
       ) ??
@@ -171,6 +182,8 @@ export function RunDetailView({
     return () => media.removeEventListener("change", update);
   }, []);
   const recordings = data.recordings;
+  const activeView = chosenView ?? recordings[0]?.view ?? null;
+  const step = chosenStep ?? stepAt(data.steps, t);
   const selectedRecording = recordings.find((r) => r.view === activeView);
   const interval = selectedRecording?.interval;
   const recording = selectedRecording ?? {
@@ -196,12 +209,12 @@ export function RunDetailView({
       ),
     [duration]
   );
-  const linkQuery = (time: number, stepId = step): LinkQuery => ({
+  const linkQuery = (time: number, stepId = chosenStep ?? stepAt(data.steps, time)): LinkQuery => ({
     t: time,
     ...(stepId && validId(stepId) ? { step: stepId } : {}),
     ...(activeView ? { view: activeView } : {}),
   });
-  const seek = (time: number, stepId = step, viewId = activeView) => {
+  const seek = (time: number, stepId = stepAt(data.steps, time), viewId = activeView) => {
     setActiveView(viewId);
     const value = Math.min(duration, Math.max(0, Math.floor(time)));
     clock.current = { ...clock.current, t: value, at: performance.now(), playing: false };
@@ -210,11 +223,16 @@ export function RunDetailView({
     setPreview(null);
     setStep(stepId);
     setVersion((v) => v + 1);
-    onQuery({ ...linkQuery(value, stepId), ...(viewId ? { view: viewId } : {}) });
+    onQuery({
+      t: value,
+      ...(stepId && validId(stepId) ? { step: stepId } : {}),
+      ...(viewId ? { view: viewId } : {}),
+    });
   };
   const toggle = () => {
     const value = now(),
       next = !clock.current.playing;
+    if (next) setStep(undefined);
     clock.current = { ...clock.current, t: value, at: performance.now(), playing: next };
     setT(value);
     setPlaying(next);

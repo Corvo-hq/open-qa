@@ -137,7 +137,13 @@ try {
         .getByText("Recording ready", { exact: true })
         .first()
         .waitFor({ state: "attached" });
+      await slider.press("End");
+      assert.match(await page.locator('button[aria-current="step"]').innerText(), /inspect/i);
+      await slider.press("Home");
+      assert.equal(await page.locator('button[aria-current="step"]').count(), 0);
       await slider.press("ArrowRight");
+      assert.match(await page.locator('button[aria-current="step"]').innerText(), /checkout/i);
+      await page.getByRole("button", { name: "Jump to failure" }).click();
       await capture("player");
       await page.getByRole("tab", { name: "Cost", exact: true }).click();
       await page.getByRole("tabpanel", { name: "Cost" }).waitFor();
@@ -168,6 +174,8 @@ try {
     origin + "/api/projects/workshop/runs/" + activeId + "/stream"
   );
   assert.match(await final.text(), /"finished":true/);
+  await context.clearCookies();
+  assert.equal((await request({ action: "status", runId: activeId })).status, 401);
   console.log(
     "Verified Studio session, production guard, confirmation, SSE resume and 20 synthetic screenshots."
   );
