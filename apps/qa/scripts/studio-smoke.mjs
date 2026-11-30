@@ -29,6 +29,19 @@ export async function verifyStudio(launcher, project, chromium) {
       page.on("pageerror", (error) => errors.push(error.message));
       await page.goto(url);
       await page.waitForURL("**/runs");
+      const executionStatus = await page.evaluate(async () => {
+        const endpoint = "/api" + globalThis.location.pathname.replace(/\/runs$/, "/execution");
+        const response = await globalThis.fetch(endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "status",
+            runId: "run_00000000-0000-4000-8000-000000000001",
+          }),
+        });
+        return response.status;
+      });
+      assert.equal(executionStatus, 405, "A read-only Studio must reject execution requests");
       await page.getByText("Failed checkout · single view", { exact: false }).first().waitFor();
       assert.deepEqual(errors, []);
       await page.goto(new URL("/runs/demo-single", url).href);
