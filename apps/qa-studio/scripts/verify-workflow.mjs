@@ -227,6 +227,36 @@ try {
       await capture("player-playing");
       await player.getByRole("button", { name: "Pause", exact: true }).click();
       assert.deepEqual(await contentPositions(), pausedPositions, "content moved on pause");
+      await slider.press("End");
+      await recordingFrame.waitForFunction(() => innerWidth === 390 && innerHeight === 844);
+      await player.getByRole("button", { name: "Full screen", exact: true }).click();
+      await page.waitForFunction(() => document.fullscreenElement);
+      const fullscreenBounds = await player.evaluate((root) => {
+        const bar = root.querySelector('[aria-label="Playback controls"]').getBoundingClientRect();
+        const caption = root.querySelector('[aria-label="Replay caption"]').getBoundingClientRect();
+        const stage = root.querySelector("[data-replay-stage]").getBoundingClientRect();
+        return {
+          stageHeight: stage.height,
+          stageBottom: stage.bottom,
+          barTop: bar.top,
+          barBottom: bar.bottom,
+          captionBottom: caption.bottom,
+          height: root.clientHeight,
+          scrollHeight: root.scrollHeight,
+        };
+      });
+      assert.ok(
+        fullscreenBounds.stageHeight > fullscreenBounds.height / 2 &&
+          fullscreenBounds.stageBottom <= fullscreenBounds.barTop + 1 &&
+          fullscreenBounds.barTop >= 0 &&
+          fullscreenBounds.barBottom <= fullscreenBounds.height &&
+          fullscreenBounds.captionBottom <= fullscreenBounds.height + 1 &&
+          fullscreenBounds.scrollHeight === fullscreenBounds.height,
+        "fullscreen recording, controls and caption must fit: " + JSON.stringify(fullscreenBounds)
+      );
+      await capture("player-fullscreen");
+      await player.getByRole("button", { name: "Exit full screen", exact: true }).click();
+      await page.waitForFunction(() => !document.fullscreenElement);
       if (width === 1440 && theme === "light") {
         await slider.press("Home");
         await player.getByRole("button", { name: "Play", exact: true }).click();

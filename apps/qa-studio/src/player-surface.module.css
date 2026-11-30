@@ -168,8 +168,23 @@
   }
 }
 :fullscreen .surface {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
   border-radius: 0;
 }
-:fullscreen .surface [data-replay-stage] {
-  max-height: calc(100svh - 4rem);
+:fullscreen .recordings {
+  flex: 1;
+  min-height: 0;
+  container-type: size;
+  overflow: auto;
+  display: grid;
+  align-content: safe center;
+}
+:fullscreen .recordings [data-replay-stage] {
+  max-height: 100cqh;
+}
+:fullscreen .controls {
+  flex: none;
 }

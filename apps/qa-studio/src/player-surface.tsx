@@ -95,7 +95,7 @@ export function PlayerSurface({
       data-playing={playing}
       data-idle={playing && idle && preview === null}
     >
-      {children}
+      <div className={styles.recordings}>{children}</div>
       <section aria-label="Playback controls" className={styles.controls}>
         <div
           ref={rail}

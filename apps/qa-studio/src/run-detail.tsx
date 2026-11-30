@@ -437,7 +437,7 @@ export function RunDetailView({
               else skip(event.key === "ArrowRight" ? 1 : -1);
             }
           }}
-          className="bg-canvas min-w-0 space-y-2 fullscreen:overflow-auto"
+          className="bg-canvas min-w-0 space-y-2 [&:fullscreen]:flex [&:fullscreen]:flex-col"
         >
           {recordings.length > 0 && (
             <div className="flex flex-wrap items-center gap-3">
