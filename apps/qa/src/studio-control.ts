@@ -34,7 +34,19 @@ type Ticket = {
   expires: number;
   start?: { key: string; result: Promise<Result> };
 };
-async function acquire(root: string, id: string) {
+async function lockOwner(lock: string) {
+  const handle = await open(lock, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
+  try {
+    const bytes = Buffer.alloc(64);
+    if (!(await handle.stat()).isFile()) return;
+    const { bytesRead } = await handle.read(bytes, 0, bytes.length, 0);
+    const active = runId.safeParse(bytes.toString("utf8", 0, bytesRead));
+    return active.success ? active.data : undefined;
+  } finally {
+    await handle.close();
+  }
+}
+export async function acquireStudioLock(root: string, id: string) {
   const lock = join(root, ".studio-run.lock"),
     staging = lock + "." + randomUUID();
   await writeFile(staging, id, { mode: 0o600, flag: "wx" });
@@ -43,27 +55,22 @@ async function acquire(root: string, id: string) {
       await link(staging, lock);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      const handle = await open(
-        lock,
-        constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW
+      throw new StudioError(
+        `Another run holds the project lock at ${lock}. Check its worker and resource leases before manually clearing a stale lock.`,
+        409,
+        await lockOwner(lock)
       );
-      try {
-        const bytes = Buffer.alloc(64);
-        if ((await handle.stat()).isFile()) await handle.read(bytes, 0, 64, 0);
-        const active = runId.safeParse(bytes.toString().replace(/\0+$/, ""));
-        throw new StudioError(
-          `Another run holds the project lock at ${lock}. Check its worker and resource leases before manually clearing a stale lock.`,
-          409,
-          active.success ? active.data : undefined
-        );
-      } finally {
-        await handle.close();
-      }
     }
   } finally {
     await unlink(staging);
   }
-  return () => unlink(lock);
+  return async () => {
+    try {
+      if ((await lockOwner(lock)) === id) await unlink(lock);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+  };
 }
 export async function listenStudio(directory: string) {
   const root = await realpath(directory),
@@ -81,7 +88,7 @@ export async function listenStudio(directory: string) {
     if (current.prompt && !accepted)
       throw new StudioError("Confirm this cost estimate to continue.", 400);
     const id = "run_" + randomUUID();
-    const release = await acquire(root, id);
+    const release = await acquireStudioLock(root, id);
     try {
       if (closing) throw new StudioError("Launcher is closing.");
       const worker = fork(fileURLToPath(new URL("./studio-worker.ts", import.meta.url)), [], {

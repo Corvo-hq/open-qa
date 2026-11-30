@@ -1,10 +1,10 @@
 import { randomUUID, createHash } from "node:crypto";
-import { mkdtemp, writeFile, rm, symlink } from "node:fs/promises";
+import { mkdtemp, writeFile, readFile, unlink, rm, symlink } from "node:fs/promises";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
-import { listenStudio } from "./studio-control";
+import { listenStudio, acquireStudioLock } from "./studio-control";
 import { FileRunStore } from "./adapters/file-run-store";
 
 function post(path: string, input: object) {
@@ -89,3 +89,21 @@ it("binds confirmation to revisions and estimate, serializes two launchers and d
     await rm(root, { recursive: true, force: true });
   }
 }, 30000);
+
+it("keeps the replacement owner's lock when an earlier worker exits", async () => {
+  const root = await mkdtemp(join(tmpdir(), "studio-lock-test-"));
+  const lock = join(root, ".studio-run.lock");
+  try {
+    const releaseFirst = await acquireStudioLock(root, "run_" + randomUUID());
+    await unlink(lock);
+    const next = "run_" + randomUUID();
+    const releaseNext = await acquireStudioLock(root, next);
+    await releaseFirst();
+    expect(await readFile(lock, "utf8")).toBe(next);
+    await releaseNext();
+    await expect(readFile(lock)).rejects.toMatchObject({ code: "ENOENT" });
+    await releaseNext();
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
