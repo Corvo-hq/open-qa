@@ -215,6 +215,18 @@ try {
       await player.locator("output").filter({ hasText: "inspect" }).waitFor();
       await player.scrollIntoViewIfNeeded();
       await capture("player");
+      const contentPositions = () =>
+        page.evaluate(() =>
+          ['[aria-label="Replay caption"]', "#steps-title"].map(
+            (selector) => document.querySelector(selector).getBoundingClientRect().top + scrollY
+          )
+        );
+      const pausedPositions = await contentPositions();
+      await player.getByRole("button", { name: "Play", exact: true }).click();
+      assert.deepEqual(await contentPositions(), pausedPositions, "content moved on play");
+      await capture("player-playing");
+      await player.getByRole("button", { name: "Pause", exact: true }).click();
+      assert.deepEqual(await contentPositions(), pausedPositions, "content moved on pause");
       if (width === 1440 && theme === "light") {
         await slider.press("Home");
         await player.getByRole("button", { name: "Play", exact: true }).click();
@@ -331,7 +343,7 @@ try {
   await context.clearCookies();
   assert.equal((await request({ action: "status", runId: activeId })).status, 401);
   console.log(
-    "Verified Studio session, production guard, confirmation, SSE resume and 20 synthetic screenshots."
+    "Verified Studio session, production guard, confirmation, SSE resume and synthetic screenshots."
   );
 } finally {
   target.close();
