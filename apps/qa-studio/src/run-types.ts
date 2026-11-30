@@ -7,6 +7,8 @@ export type RunDetail = {
   status: RunProjection["status"];
   reason: string | null;
   duration: number | null;
+  target: string | null;
+  runDuration: number | null;
   initialTime: number;
   steps: {
     id: string;

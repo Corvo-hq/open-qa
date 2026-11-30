@@ -62,6 +62,8 @@ export class RunAdapter {
     try {
       const {
         run,
+        target,
+        result,
         projection: p,
         executionSnapshot,
       } = await new FileRunReader(this.root).readRun(id);
@@ -113,6 +115,9 @@ export class RunAdapter {
           timeZone,
           status: p.status,
           reason: p.reason ? text(p.reason) : null,
+          target,
+          runDuration:
+            result && result.finishedAt >= run.startedAt ? result.finishedAt - run.startedAt : null,
           duration: p.duration,
           initialTime: p.initialTime,
           steps: p.steps.map((s) => {

@@ -1,14 +1,14 @@
 "use client";
 import { useCallback, useContext, useEffect, useTransition } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Button } from "@/ui/components/button";
+
 import { PageHeader } from "@/ui/kit/page-header";
 import { RunDetailView } from "../../../src/run-detail";
 import { ReadBoundary } from "../../../src/read-boundary";
 import { studioUrl, validId, validViewId, type LinkQuery } from "../../../src/urls";
 import type { ReadResult } from "../../../src/port";
 import type { RunDetail } from "../../../src/run-types";
-import { DetailTitleContext, DetailActionsContext } from "./detail-context";
+import { DetailTitleContext } from "./detail-context";
 export function RunScreen({
   projectId,
   runId,
@@ -20,8 +20,7 @@ export function RunScreen({
 }) {
   const router = useRouter(),
     params = useSearchParams(),
-    setTitle = useContext(DetailTitleContext),
-    setActions = useContext(DetailActionsContext);
+    setTitle = useContext(DetailTitleContext);
   const [pending, start] = useTransition();
   const title = result.kind === "success" ? result.data.title : "Run";
   useEffect(() => setTitle(title), [title, setTitle]);
@@ -34,14 +33,7 @@ export function RunScreen({
     ...(view && validViewId(view) ? { view } : {}),
   };
   const retry = useCallback(() => start(() => router.refresh()), [router]);
-  useEffect(() => {
-    setActions(
-      <Button variant="ghost" className="min-h-11" onClick={retry} disabled={pending}>
-        {pending ? "Refreshing…" : "Refresh"}
-      </Button>
-    );
-    return () => setActions(null);
-  }, [pending, retry, setActions]);
+
   return (
     <ReadBoundary
       result={result}
@@ -57,11 +49,6 @@ export function RunScreen({
           query={query}
           onQuery={(q) =>
             window.history.replaceState(null, "", studioUrl(projectId, "runs", runId, q))
-          }
-          action={
-            <Button variant="ghost" className="min-h-11" onClick={retry} disabled={pending}>
-              {pending ? "Refreshing…" : "Refresh"}
-            </Button>
           }
         />
       )}

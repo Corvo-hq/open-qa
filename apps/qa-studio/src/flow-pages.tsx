@@ -377,7 +377,7 @@ export function FlowDetail({
                 <p className="text-small text-fg-2">
                   Tags from {definition.tagSources[0]}
                   {definition.tagSources.length > 1 &&
-                    " · Replaces " + definition.tagSources.slice(1).join(", ")}
+                    ". Replaces " + definition.tagSources.slice(1).join(", ")}
                 </p>
               )}
               <div className="mb-8 flex flex-wrap gap-2">

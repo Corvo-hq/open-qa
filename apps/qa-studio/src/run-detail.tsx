@@ -93,13 +93,11 @@ export function RunDetailView({
   projectId,
   query,
   onQuery,
-  action,
 }: {
   data: RunDetail;
   projectId: string;
   query: LinkQuery;
   onQuery: (q: LinkQuery) => void;
-  action: ReactNode;
 }) {
   const duration = data.duration ?? 0;
   const selected = data.steps.find((s) => s.id === query.step);
@@ -108,14 +106,16 @@ export function RunDetailView({
     [playing, setPlaying] = useState(false),
     [speed, setSpeed] = useState(1),
     [version, setVersion] = useState(0),
-    [step, setStep] = useState(query.step),
+    [step, setStep] = useState(query.step ?? data.steps.find((s) => s.status === "failed")?.id),
     [activeView, setActiveView] = useState(
-      query.view ??
-        data.steps.find((s) => s.status === "failed")?.failureView ??
-        data.recording.view
+      [query.view, data.steps.find((s) => s.status === "failed")?.failureView].find(
+        (id) => id && data.recordings.some((r) => r.view === id)
+      ) ??
+        data.recordings[0]?.view ??
+        null
     ),
     [viewMenu, setViewMenu] = useState(false),
-    [focusView, setFocusView] = useState(false),
+    [focusView, setFocusView] = useState(true),
     [phone, setPhone] = useState<boolean | null>(null),
     [preview, setPreview] = useState<number | null>(null);
   const [copyError, setCopyError] = useState(""),
@@ -311,6 +311,20 @@ export function RunDetailView({
     </>
   );
   const failure = data.steps.find((s) => s.status === "failed");
+  const player = useRef<HTMLElement>(null);
+  const fullscreenButton = useRef<HTMLButtonElement>(null);
+  const [fullscreen, setFullscreen] = useState(false);
+  useEffect(() => {
+    const changed = () => {
+      setFullscreen(document.fullscreenElement === player.current);
+      if (!document.fullscreenElement) fullscreenButton.current?.focus();
+    };
+    document.addEventListener("fullscreenchange", changed);
+    return () => document.removeEventListener("fullscreenchange", changed);
+  }, []);
+  const currentIndex = data.steps.findIndex((s) => s.id === step);
+  const previousStep = data.steps[currentIndex - 1],
+    nextStep = data.steps[currentIndex + 1];
   const speedControl = (
     <label className="text-small flex min-h-11 items-center justify-between gap-4">
       Speed
@@ -336,9 +350,7 @@ export function RunDetailView({
   );
   return (
     <div className="min-w-0 space-y-6 pb-6">
-      <div className="max-md:sr-only">
-        <PageHeader title={data.title} actions={<div className="max-md:hidden">{action}</div>} />
-      </div>
+      <PageHeader title={data.title} back={{ href: studioUrl(projectId, "runs"), label: "Runs" }} />
       <section aria-label="Run result" className="space-y-3">
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
           <StatusPill
@@ -356,7 +368,10 @@ export function RunDetailView({
             {formatZoned(data.startedAt, { timeZone: data.timeZone })}
           </span>
           <span className="text-small text-fg-2">
-            Duration {data.duration === null ? "Not recorded" : timeLabel(duration)}
+            Run duration {data.runDuration == null ? "Not recorded" : timeLabel(data.runDuration)}
+          </span>
+          <span className="text-small text-fg-2">
+            {data.target ?? "Test environment not recorded"}
           </span>
         </div>
         {data.reason && <p className="text-body wrap-anywhere">{data.reason}</p>}
@@ -386,280 +401,372 @@ export function RunDetailView({
                 seek(failure.failure ?? failure.seek, failure.id, failure.failureView ?? activeView)
               }
             >
-              Go to failure
+              Jump to failure
             </Button>
           </div>
         )}
       </section>
-      <div className="hidden flex-wrap items-center gap-3 md:flex">{sharing}</div>
-      {recordings.length > 0 && (
-        <div className="flex flex-wrap items-center gap-3">
-          <Sheet open={viewMenu} onOpenChange={setViewMenu}>
-            <SheetTrigger asChild>
-              <Button
-                variant="secondary"
-                className="min-h-11 max-w-full"
-                aria-label={`Recording view ${recordings.find((r) => r.view === activeView)?.actor ?? "Observers"}: ${recording.label}${activeView === failure?.failureView ? " Failure view" : ""}`}
-              >
-                <span className="truncate">
-                  {recordings.find((r) => r.view === activeView)?.actor ?? "Observers"}:{" "}
-                  {recording.label}
-                </span>{" "}
-                {activeView === failure?.failureView && (
-                  <span className="text-caption text-fg-2">Failure view</span>
-                )}
-              </Button>
-            </SheetTrigger>
-            <SheetContent side="bottom">
-              <SheetHeader>
-                <SheetTitle>Recording view</SheetTitle>
-                <SheetDescription>Switch views at the current time.</SheetDescription>
-              </SheetHeader>
-              <SheetBody>
-                {actorRows(recordings).map((row, i) => (
-                  <section key={i} className="space-y-2">
-                    <h3 className="text-small text-fg-2">{row[0].actor ?? "Observers"}</h3>
-                    {row.map((r) => (
-                      <Button
-                        key={r.view}
-                        variant="ghost"
-                        className="min-h-11 w-full justify-start"
-                        aria-pressed={r.view === activeView}
-                        onClick={() => {
-                          const value = now();
-                          setT(value);
-                          setActiveView(r.view);
-                          setViewMenu(false);
-                          onQuery({ ...linkQuery(value), ...(r.view ? { view: r.view } : {}) });
-                        }}
-                      >
-                        {r.view === activeView && <Check aria-hidden="true" className="size-4" />}
-                        <span className="min-w-0 truncate">{r.label}</span>
-                        <span className="text-caption text-fg-2">{r.type}</span>
-                        {r.view === failure?.failureView && (
-                          <span className="text-caption text-fg-2">Failure view</span>
-                        )}
-                      </Button>
+      <div className="flex flex-wrap items-center gap-3">{sharing}</div>
+      <div className="grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(14rem,22rem)]">
+        <section
+          ref={player}
+          tabIndex={0}
+          aria-label="Run player"
+          onKeyDown={(event) => {
+            if (event.target === event.currentTarget && event.key === " " && duration > 0) {
+              event.preventDefault();
+              toggle();
+            }
+          }}
+          className="border-hairline bg-surface-1 min-w-0 space-y-2 rounded-lg border p-3 fullscreen:overflow-auto"
+        >
+          {recordings.length > 0 && (
+            <div className="flex flex-wrap items-center gap-3">
+              <Sheet open={viewMenu} onOpenChange={setViewMenu}>
+                <SheetTrigger asChild>
+                  <Button
+                    variant="secondary"
+                    className="min-h-11 max-w-full"
+                    aria-label={`Recording view ${recordings.find((r) => r.view === activeView)?.actor ?? "Unassigned view"}: ${recording.label}${activeView === failure?.failureView ? " Failure view" : ""}`}
+                  >
+                    <span className="truncate">
+                      {recordings.find((r) => r.view === activeView)?.actor ?? "Unassigned view"}:{" "}
+                      {recording.label}
+                    </span>{" "}
+                    {activeView === failure?.failureView && (
+                      <span className="text-caption text-fg-2">Failure view</span>
+                    )}
+                  </Button>
+                </SheetTrigger>
+                <SheetContent side="bottom">
+                  <SheetHeader>
+                    <SheetTitle>Recording view</SheetTitle>
+                    <SheetDescription>Switch views at the current time.</SheetDescription>
+                  </SheetHeader>
+                  <SheetBody>
+                    {actorRows(recordings).map((row, i) => (
+                      <section key={i} className="space-y-2">
+                        <h3 className="text-small text-fg-2">
+                          {row[0].actor ?? "Unassigned view"}
+                        </h3>
+                        {row.map((r) => (
+                          <Button
+                            key={r.view}
+                            variant="ghost"
+                            className="min-h-11 w-full justify-start"
+                            aria-pressed={r.view === activeView}
+                            onClick={() => {
+                              const value = now();
+                              setT(value);
+                              setActiveView(r.view);
+                              setViewMenu(false);
+                              onQuery({ ...linkQuery(value), ...(r.view ? { view: r.view } : {}) });
+                            }}
+                          >
+                            {r.view === activeView && (
+                              <Check aria-hidden="true" className="size-4" />
+                            )}
+                            <span className="min-w-0 truncate">{r.label}</span>
+                            <span className="text-caption text-fg-2">{r.type}</span>
+                            {r.view === failure?.failureView && (
+                              <span className="text-caption text-fg-2">Failure view</span>
+                            )}
+                          </Button>
+                        ))}
+                      </section>
                     ))}
-                  </section>
-                ))}
-              </SheetBody>
-            </SheetContent>
-          </Sheet>
-          {phone === false && recordings.length > 1 && (
-            <Button
-              variant="secondary"
-              className="min-h-11"
-              aria-pressed={focusView}
-              onClick={() => setFocusView(!focusView)}
-            >
-              {focusView ? "Show all views" : "Focus view"}
-            </Button>
-          )}
-        </div>
-      )}
-      {phone === null ? (
-        <p role="status" className="text-small text-fg-2">
-          Loading recording…
-        </p>
-      ) : phone || focusView || recordings.length < 2 ? (
-        <ReplayViewPanel
-          key={recording.view ?? "unavailable"}
-          base={base}
-          recording={recording.view ? recording : activeView ? recording : data.recording}
-          t={t}
-          playing={playing}
-          speed={speed}
-          seekVersion={version}
-          onFailure={keepPlaying}
-        />
-      ) : (
-        <div className="grid min-w-0 gap-4 md:grid-cols-2">
-          {actorRows(recordings).map((row, i) => (
-            <section
-              key={i}
-              aria-label={row[0].actor ?? "Observers"}
-              className={row.length > 1 ? "min-w-0 space-y-3 md:col-span-2" : "min-w-0 space-y-3"}
-            >
-              <h2 className="text-small text-fg-2">{row[0].actor ?? "Observers"}</h2>
-              <div
-                className={
-                  row.length > 1 ? "grid min-w-0 gap-4 md:grid-cols-2" : "grid min-w-0 gap-4"
-                }
+                  </SheetBody>
+                </SheetContent>
+              </Sheet>
+              <Button
+                ref={fullscreenButton}
+                variant="ghost"
+                className="min-h-11"
+                onClick={async () => {
+                  try {
+                    if (document.fullscreenElement) await document.exitFullscreen();
+                    else await player.current?.requestFullscreen();
+                  } catch {
+                    setNotice("Full screen unavailable in this browser.");
+                  }
+                }}
               >
-                {row.map((r) => (
-                  <ReplayViewPanel
-                    key={r.view}
-                    base={base}
-                    recording={r}
-                    t={t}
-                    playing={playing}
-                    speed={speed}
-                    seekVersion={version}
-                    onFailure={keepPlaying}
-                  />
-                ))}
-              </div>
-            </section>
-          ))}
-        </div>
-      )}
-      <p className="text-small text-fg-2" aria-label="Replay caption">
-        {data.steps
-          .filter((s) => s.seek <= t && (s.end === null || s.end >= t))
-          .map((s) => `${s.actor}: ${s.name}`)
-          .join(", ") || "No step at this time"}
-      </p>
-      {(duration > 0 || recordings.length > 0) && (
-        <section aria-label="Playback controls" className="space-y-3">
-          <label className="sr-only" htmlFor="playback-position">
-            Playback position
-          </label>
-          <input
-            disabled={duration <= 0}
-            id="playback-position"
-            type="range"
-            min={0}
-            max={duration}
-            step={1}
-            value={preview ?? t}
-            aria-valuetext={`${timeLabel(preview ?? t, true)} of ${timeLabel(duration, true)}`}
-            className="accent-fg min-h-11 w-full touch-pan-y"
-            onChange={(e) => setPreview(Number(e.target.value))}
-            onPointerUp={(e) => seek(Number(e.currentTarget.value))}
-            onPointerCancel={() => setPreview(null)}
-            onKeyDown={(e) => {
-              const d = e.shiftKey ? 5000 : 1000;
-              if (
-                ["ArrowRight", "ArrowUp", "ArrowLeft", "ArrowDown", "Home", "End", " "].includes(
-                  e.key
-                )
-              ) {
-                e.preventDefault();
-                if (e.key === " ") toggle();
-                else
-                  seek(
-                    e.key === "Home"
-                      ? 0
-                      : e.key === "End"
-                        ? duration
-                        : now() + (["ArrowRight", "ArrowUp"].includes(e.key) ? d : -d)
-                  );
-              }
-            }}
-          />
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              variant="secondary"
-              className="min-h-11"
-              onClick={toggle}
-              disabled={duration <= 0}
-            >
-              {playing ? "Pause" : "Play"}
-            </Button>
-            <Button
-              variant="ghost"
-              className="min-h-11"
-              onClick={() => seek(now() - 5000)}
-              disabled={duration <= 0}
-            >
-              Back 5s
-            </Button>
-            <Button
-              variant="ghost"
-              className="min-h-11"
-              onClick={() => seek(now() + 5000)}
-              disabled={duration <= 0}
-            >
-              Forward 5s
-            </Button>
-            <span className="text-small text-fg-2 ml-auto tabular-nums">
-              {timeLabel(preview ?? t)} of {timeLabel(duration)}
-            </span>
-            <ActionSheet label="More" title="Playback options">
-              <SheetDescription>Share and navigate this recording.</SheetDescription>
-              {sharing}
-              {duration > 0 && (
-                <>
-                  {speedControl}
-                  <TimeField duration={duration} onSeek={seek} />
-                </>
-              )}
-            </ActionSheet>
-          </div>
-          <div className="text-caption text-fg-3 flex flex-wrap gap-x-4 gap-y-1">
-            <span>{data.recording.label}</span>
-            {step && <span className="wrap-anywhere">{step}</span>}
-          </div>
-        </section>
-      )}
-      <section aria-labelledby="steps-title">
-        <h2 id="steps-title" className="text-title-s mb-3 font-semibold">
-          Steps
-        </h2>
-        {!data.steps.length && <p className="text-small text-fg-2">No steps recorded.</p>}
-        <ol className="divide-hairline divide-y">
-          {data.steps.map((s, i) => (
-            <li key={`${s.id}:${i}`} className="flex min-w-0 items-center gap-2 py-2">
-              <button
-                className="hover:bg-surface-1 flex min-h-11 min-w-0 flex-1 flex-col items-start rounded-md px-2 py-2 text-left"
-                onClick={() => seek(s.seek, s.id)}
-                aria-current={step === s.id ? "step" : undefined}
-              >
-                <span className="text-body wrap-anywhere">{s.name}</span>
-                <span className="text-small text-fg-2 wrap-anywhere">
-                  {s.actor} {timeLabel(s.seek)} {s.status}
-                </span>
-              </button>
-              <ActionSheet label="Step actions" title={s.name}>
-                <SheetDescription>{s.reason ?? "Recorded step times."}</SheetDescription>
-                <Button variant="secondary" className="min-h-11" onClick={() => seek(s.seek, s.id)}>
-                  Start at {timeLabel(s.seek, true)}
-                </Button>
+                {fullscreen ? "Exit full screen" : "Full screen"}
+              </Button>
+              {phone === false && recordings.length > 1 && (
                 <Button
                   variant="secondary"
                   className="min-h-11"
-                  disabled={s.end === null}
-                  onClick={() => s.end !== null && seek(s.end, s.id)}
+                  aria-pressed={focusView}
+                  onClick={() => setFocusView(!focusView)}
                 >
-                  End {s.end === null ? "Not recorded" : timeLabel(s.end, true)}
+                  {focusView ? "Compare views" : "Focus view"}
                 </Button>
-                <Button
-                  variant="secondary"
-                  className="min-h-11"
-                  disabled={s.failure === null}
-                  onClick={() =>
-                    s.failure !== null && seek(s.failure, s.id, s.failureView ?? activeView)
+              )}
+            </div>
+          )}
+          {phone === null ? (
+            <p role="status" className="text-small text-fg-2">
+              Loading recording…
+            </p>
+          ) : phone || focusView || recordings.length < 2 ? (
+            <ReplayViewPanel
+              key={recording.view ?? "unavailable"}
+              base={base}
+              recording={recording.view ? recording : activeView ? recording : data.recording}
+              t={t}
+              playing={playing}
+              speed={speed}
+              seekVersion={version}
+              onFailure={keepPlaying}
+            />
+          ) : (
+            <div className="grid min-w-0 gap-4 md:grid-cols-2">
+              {actorRows(recordings).map((row, i) => (
+                <section
+                  key={i}
+                  aria-label={row[0].actor ?? "Unassigned view"}
+                  className={
+                    row.length > 1 ? "min-w-0 space-y-3 md:col-span-2" : "min-w-0 space-y-3"
                   }
                 >
-                  Failure {s.failure === null ? "Not recorded" : timeLabel(s.failure, true)}
+                  <h2 className="text-small text-fg-2">{row[0].actor ?? "Unassigned view"}</h2>
+                  <div
+                    className={
+                      row.length > 1 ? "grid min-w-0 gap-4 md:grid-cols-2" : "grid min-w-0 gap-4"
+                    }
+                  >
+                    {row.map((r) => (
+                      <ReplayViewPanel
+                        key={r.view}
+                        base={base}
+                        recording={r}
+                        t={t}
+                        playing={playing}
+                        speed={speed}
+                        seekVersion={version}
+                        onFailure={keepPlaying}
+                      />
+                    ))}
+                  </div>
+                </section>
+              ))}
+            </div>
+          )}
+          <p className="text-small text-fg-2" aria-label="Replay caption">
+            {data.steps
+              .filter((s) => s.seek <= t && (s.end === null || s.end >= t))
+              .map((s) => `${s.actor}: ${s.name}`)
+              .join(", ") || "No step at this time"}
+          </p>
+          {(duration > 0 || recordings.length > 0) && (
+            <section aria-label="Playback controls" className="space-y-3">
+              <label className="sr-only" htmlFor="playback-position">
+                Playback position
+              </label>
+              <div aria-hidden="true" className="relative h-2">
+                {duration > 0 &&
+                  data.steps.map((entry, i) => (
+                    <span
+                      key={i}
+                      title={entry.name}
+                      className="bg-fg-3 absolute h-2 w-px"
+                      style={{ left: Math.min(100, (entry.seek / duration) * 100) + "%" }}
+                    />
+                  ))}
+                {duration > 0 && failure?.failure != null && (
+                  <span
+                    className="text-danger absolute -top-1 text-xs"
+                    style={{ left: Math.min(98, (failure.failure / duration) * 100) + "%" }}
+                  >
+                    ◆
+                  </span>
+                )}
+              </div>
+              <input
+                disabled={duration <= 0}
+                id="playback-position"
+                type="range"
+                min={0}
+                max={duration}
+                step={1}
+                value={preview ?? t}
+                aria-valuetext={`${timeLabel(preview ?? t, true)} of ${timeLabel(duration, true)}`}
+                className="accent-fg min-h-11 w-full touch-pan-y"
+                onChange={(e) => setPreview(Number(e.target.value))}
+                onPointerUp={(e) => seek(Number(e.currentTarget.value))}
+                onPointerCancel={() => setPreview(null)}
+                onKeyDown={(e) => {
+                  const d = e.shiftKey ? 5000 : 1000;
+                  if (
+                    [
+                      "ArrowRight",
+                      "ArrowUp",
+                      "ArrowLeft",
+                      "ArrowDown",
+                      "Home",
+                      "End",
+                      " ",
+                    ].includes(e.key)
+                  ) {
+                    e.preventDefault();
+                    if (e.key === " ") toggle();
+                    else
+                      seek(
+                        e.key === "Home"
+                          ? 0
+                          : e.key === "End"
+                            ? duration
+                            : now() + (["ArrowRight", "ArrowUp"].includes(e.key) ? d : -d)
+                      );
+                  }
+                }}
+              />
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  variant="secondary"
+                  className="min-h-11"
+                  onClick={toggle}
+                  disabled={duration <= 0}
+                >
+                  {playing ? "Pause" : "Play"}
                 </Button>
-              </ActionSheet>
-            </li>
-          ))}
-        </ol>
-      </section>
-      <section aria-labelledby="usage-title" className="space-y-3">
-        <h2 id="usage-title" className="text-title-s font-semibold">
-          Cost
-        </h2>
-        <RunUsage usage={data.usage} access={data.modelAccess} breakdown={data.usageBreakdown} />
-      </section>
-      <RunHeals heals={data.heals} base={base} />
-
+                <Button
+                  variant="ghost"
+                  className="min-h-11"
+                  onClick={() => seek(now() - 5000)}
+                  disabled={duration <= 0}
+                >
+                  Back 5s
+                </Button>
+                <Button
+                  variant="ghost"
+                  className="min-h-11"
+                  onClick={() => seek(now() + 5000)}
+                  disabled={duration <= 0}
+                >
+                  Forward 5s
+                </Button>
+                <span className="text-small text-fg-2 ml-auto tabular-nums">
+                  {timeLabel(preview ?? t)} of {timeLabel(duration)}
+                </span>
+                {speedControl}
+                <ActionSheet label="More" title="Playback options">
+                  <SheetDescription>Share and navigate this recording.</SheetDescription>
+                  {duration > 0 && (
+                    <>
+                      <TimeField duration={duration} onSeek={seek} />
+                    </>
+                  )}
+                </ActionSheet>
+              </div>
+              <div className="text-caption text-fg-3 flex flex-wrap gap-x-4 gap-y-1">
+                <span>{data.recording.label}</span>
+                {step && <span className="wrap-anywhere">{step}</span>}
+              </div>
+            </section>
+          )}
+        </section>
+        <section aria-labelledby="steps-title" className="min-w-0">
+          <div className="flex flex-wrap gap-1">
+            <Button
+              variant="ghost"
+              className="min-h-11"
+              disabled={!previousStep}
+              onClick={() => previousStep && seek(previousStep.seek, previousStep.id)}
+            >
+              Previous step
+            </Button>
+            <Button
+              variant="ghost"
+              className="min-h-11"
+              disabled={!nextStep}
+              onClick={() => nextStep && seek(nextStep.seek, nextStep.id)}
+            >
+              Next step
+            </Button>
+          </div>
+          <h2 id="steps-title" className="text-title-s mb-3 font-semibold">
+            Steps
+          </h2>
+          {!data.steps.length && <p className="text-small text-fg-2">No steps recorded.</p>}
+          <ol className="divide-hairline divide-y">
+            {data.steps.map((s, i) => (
+              <li key={`${s.id}:${i}`} className="flex min-w-0 items-center gap-2 py-2">
+                <button
+                  className="hover:bg-surface-1 flex min-h-11 min-w-0 flex-1 flex-col items-start rounded-md px-2 py-2 text-left"
+                  onClick={() => seek(s.seek, s.id)}
+                  aria-current={step === s.id ? "step" : undefined}
+                >
+                  <span className="text-body wrap-anywhere">{s.name}</span>
+                  <span className="text-small text-fg-2 wrap-anywhere">
+                    {s.actor} {timeLabel(s.seek)} {s.status}
+                  </span>
+                </button>
+                <ActionSheet label="Step actions" title={s.name}>
+                  <SheetDescription>{s.reason ?? "Recorded step times."}</SheetDescription>
+                  <Button
+                    variant="secondary"
+                    className="min-h-11"
+                    onClick={() => seek(s.seek, s.id)}
+                  >
+                    Start at {timeLabel(s.seek, true)}
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    className="min-h-11"
+                    disabled={s.end === null}
+                    onClick={() => s.end !== null && seek(s.end, s.id)}
+                  >
+                    End {s.end === null ? "Not recorded" : timeLabel(s.end, true)}
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    className="min-h-11"
+                    disabled={s.failure === null}
+                    onClick={() =>
+                      s.failure !== null && seek(s.failure, s.id, s.failureView ?? activeView)
+                    }
+                  >
+                    Failure {s.failure === null ? "Not recorded" : timeLabel(s.failure, true)}
+                  </Button>
+                </ActionSheet>
+              </li>
+            ))}
+          </ol>
+        </section>
+      </div>
       <section aria-labelledby="details-title">
         <h2 id="details-title" className="text-title-s mb-3 font-semibold">
           Details
         </h2>
         <Tabs defaultValue="events">
-          <TabsList aria-label="Run details">
+          <TabsList aria-label="Run details" className="h-auto max-w-full flex-wrap">
             <TabsTrigger className="min-h-11" value="events">
               Events
             </TabsTrigger>
             <TabsTrigger className="min-h-11" value="runtime">
-              Runtime
+              Execution details
             </TabsTrigger>
+            <TabsTrigger className="min-h-11" value="cost">
+              Cost
+            </TabsTrigger>
+            {data.heals.length > 0 && (
+              <TabsTrigger className="min-h-11" value="heals">
+                Self-heal ({data.heals.length})
+              </TabsTrigger>
+            )}
           </TabsList>
+          <TabsContent value="cost">
+            <RunUsage
+              usage={data.usage}
+              access={data.modelAccess}
+              breakdown={data.usageBreakdown}
+            />
+          </TabsContent>
+          <TabsContent value="heals">
+            <RunHeals heals={data.heals} base={base} />
+          </TabsContent>
           <TabsContent value="events" className="mt-4">
             <ol className="max-h-96 space-y-1 overflow-auto">
               {events.map((e) => (
@@ -708,16 +815,6 @@ export function RunDetailView({
               <div>
                 <dt className="text-fg-2">Time zone</dt>
                 <dd>{data.timeZone}</dd>
-              </div>
-              <div>
-                <dt className="text-fg-2">Token usage</dt>
-                <dd>
-                  <RunUsage
-                    usage={data.usage}
-                    access={data.modelAccess}
-                    breakdown={data.usageBreakdown}
-                  />
-                </dd>
               </div>
             </dl>
           </TabsContent>

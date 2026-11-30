@@ -4,15 +4,7 @@ import type { ReplayIndex, ReplayEvent } from "@corvo/qa-engine/protocol";
 import type { ReplayView } from "@corvo/qa-replay";
 import type { ReportAssets } from "@corvo/qa-replay/resources";
 import { Button } from "@/ui/components/button";
-import {
-  Sheet,
-  SheetTrigger,
-  SheetContent,
-  SheetHeader,
-  SheetTitle,
-  SheetDescription,
-  SheetBody,
-} from "@/ui/components/sheet";
+
 import { frameHtml, frameMessage } from "./replay-frame";
 import { replaySelection, REPLAY_BUDGET } from "./run-time";
 import type { RunDetail } from "./run-types";
@@ -233,55 +225,30 @@ function ReplayAttempt({
     if (playing)
       frame.current?.contentWindow?.postMessage({ nonce: nonce.current, kind: "advance", t }, "*");
   }, [t, playing]);
+  const timeline = index?.timeline;
+  const outside =
+    timeline && (t < timeline.openedAt || (timeline.closedAt != null && t > timeline.closedAt));
   const problem = error || selectionError;
   return (
-    <section aria-label="Recording" className="border-hairline min-w-0 border-y py-4">
+    <section
+      aria-label={`Recording: ${recording.label}`}
+      className="border-hairline min-w-0 border-y py-4"
+    >
       <div className="mb-3 flex items-center justify-between gap-3">
         <p className="text-small text-fg-2 wrap-anywhere">{recording.label}</p>
         {view && !problem && (
-          <Sheet open={inspect} onOpenChange={setInspect}>
-            <SheetTrigger asChild>
-              <Button variant="ghost" className="min-h-11">
-                Inspect
-              </Button>
-            </SheetTrigger>
-            <SheetContent side="bottom">
-              <SheetHeader>
-                <SheetTitle>Inspect recording</SheetTitle>
-              </SheetHeader>
-              <SheetBody>
-                <SheetDescription>Scroll to inspect the recorded page.</SheetDescription>
-                <Button
-                  variant="secondary"
-                  className="min-h-11 self-start"
-                  onClick={() => setInspect(false)}
-                >
-                  Reset to fit
-                </Button>
-                <div className="overflow-auto">
-                  {inspect && (
-                    <iframe
-                      ref={frame}
-                      title={`${recording.label} recording`}
-                      sandbox="allow-scripts"
-                      tabIndex={-1}
-                      referrerPolicy="no-referrer"
-                      srcDoc={html || undefined}
-                      className="bg-surface-1 border-0"
-                      style={{
-                        width: index?.viewport.width ?? 1000,
-                        height: index?.viewport.height ?? 560,
-                      }}
-                    />
-                  )}
-                </div>
-              </SheetBody>
-            </SheetContent>
-          </Sheet>
+          <Button
+            variant="ghost"
+            aria-pressed={inspect}
+            className="min-h-11"
+            onClick={() => setInspect(!inspect)}
+          >
+            {inspect ? "Fit" : "Original size"}
+          </Button>
         )}
       </div>
       {recording.state !== "available" || problem ? (
-        <div className="bg-surface-1 flex min-h-40 flex-col items-center justify-center gap-2 rounded-lg p-6 text-center">
+        <div className="bg-surface-1 flex flex-col items-center justify-center gap-2 rounded-lg p-6 text-center">
           <p className="text-body">
             {problem ||
               (recording.state === "missing"
@@ -297,23 +264,21 @@ function ReplayAttempt({
         </div>
       ) : (
         <div className={inspect ? "max-h-96 overflow-auto" : "overflow-hidden"}>
-          {!inspect && (
-            <iframe
-              ref={frame}
-              title={`${recording.label} recording`}
-              sandbox="allow-scripts"
-              tabIndex={-1}
-              referrerPolicy="no-referrer"
-              srcDoc={html || undefined}
-              className="bg-surface-1 w-full rounded-lg border-0"
-              style={{
-                aspectRatio: index
-                  ? `${index.viewport.width} / ${index.viewport.height}`
-                  : "16 / 9",
-                minWidth: inspect ? index?.viewport.width : undefined,
-              }}
-            />
-          )}
+          {outside && <p className="text-small p-4">Recording unavailable for this interval</p>}
+          <iframe
+            hidden={Boolean(outside)}
+            ref={frame}
+            title={`${recording.label} recording`}
+            sandbox="allow-scripts"
+            tabIndex={-1}
+            referrerPolicy="no-referrer"
+            srcDoc={html || undefined}
+            className="bg-surface-1 w-full rounded-lg border-0"
+            style={{
+              aspectRatio: index ? `${index.viewport.width} / ${index.viewport.height}` : "16 / 9",
+              minWidth: inspect ? index?.viewport.width : undefined,
+            }}
+          />
         </div>
       )}
       <p role="status" className="text-caption text-fg-3 mt-2">
