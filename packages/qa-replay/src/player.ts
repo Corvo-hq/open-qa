@@ -10,6 +10,8 @@ export class ViewPlayer {
   private player?: Replayer;
   private speed = 1;
   private resize?: ResizeObserver;
+  private seekTime = 0;
+  private sizes: { t: number; width: number; height: number }[] = [];
   private frameSize = new MutationObserver(() => this.fit());
   private reportedSize = "";
   private firstTime = 0;
@@ -94,6 +96,21 @@ export class ViewPlayer {
       speed: this.speed,
     });
     const offset = Math.max(0, t - events[0].timestamp) + 0.01;
+    // rrweb posts the first meta size again after construction, even after a synchronous seek.
+    // Recover the viewport at the replay clock so that delayed bootstrap cannot undo a resize.
+    this.seekTime = t;
+    this.sizes = events.flatMap(({ data, type, timestamp }) => {
+      if (
+        !data ||
+        typeof data !== "object" ||
+        Array.isArray(data) ||
+        !(type === 4 || (type === 3 && data.source === 4)) ||
+        typeof data.width !== "number" ||
+        typeof data.height !== "number"
+      )
+        return [];
+      return [{ t: timestamp, width: data.width, height: data.height }];
+    });
     this.firstTime = events[0].timestamp;
     this.lastTime = events[events.length - 1].timestamp;
     this.continuous = playing;
@@ -163,13 +180,14 @@ export class ViewPlayer {
     const wrapper = this.root.querySelector<HTMLElement>(".replayer-wrapper");
     const frame = this.root.querySelector<HTMLIFrameElement>("iframe, [data-rrweb-surface]");
     if (!wrapper || !frame) return;
-    const width = Number(frame.getAttribute("width")) || this.view.viewport.width;
-    const height = Number(frame.getAttribute("height")) || this.view.viewport.height;
+    const time =
+      this.continuous && this.player
+        ? Math.max(this.seekTime, this.firstTime + this.player.getCurrentTime())
+        : this.seekTime;
+    const { width, height } = this.sizes.findLast((s) => s.t <= time) ?? this.view.viewport;
     if (!(width > 0 && height > 0 && width <= 32768 && height <= 32768)) return;
-    if (frame.hasAttribute("data-rrweb-surface")) {
-      frame.style.width = `${width}px`;
-      frame.style.height = `${height}px`;
-    }
+    frame.style.width = width + "px";
+    frame.style.height = height + "px";
     const size = width + "x" + height;
     if (this.reportedSize !== size) {
       this.reportedSize = size;
