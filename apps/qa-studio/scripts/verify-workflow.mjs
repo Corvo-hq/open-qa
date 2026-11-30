@@ -154,6 +154,23 @@ try {
       await slider.press("Home");
       assert.equal(await page.locator('button[aria-current="step"]').count(), 0);
       await slider.press("ArrowRight");
+      assert.equal(await slider.inputValue(), "5000");
+      if (width === 1440 && theme === "light") {
+        await slider.press("Home");
+        await slider.evaluate(async (input) => {
+          const key = (key) =>
+            input.dispatchEvent(
+              new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })
+            );
+          key(" ");
+          await new Promise((resolve) => setTimeout(resolve, 75));
+          key("ArrowRight");
+        });
+        assert.ok(
+          Number(await slider.inputValue()) >= 5060,
+          "slider seeks from the playing clock between renders"
+        );
+      }
       assert.match(await page.locator('button[aria-current="step"]').innerText(), /checkout/i);
       await page.getByRole("button", { name: "Jump to failure" }).click();
       await page.getByRole("button", { name: "Copy local link", exact: true }).waitFor();
@@ -181,8 +198,11 @@ try {
         "paused controls cover the recording"
       );
       await player.focus();
+      const pauseTime = Number(await slider.inputValue());
       await player.press("ArrowLeft");
+      assert.equal(Number(await slider.inputValue()), pauseTime - 5000);
       await player.press("ArrowRight");
+      assert.equal(Number(await slider.inputValue()), pauseTime);
       await slider.scrollIntoViewIfNeeded();
       const railBounds = await slider.boundingBox();
       const markerX =

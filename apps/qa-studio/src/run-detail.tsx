@@ -224,6 +224,7 @@ export function RunDetailView({
       ...(viewId ? { view: viewId } : {}),
     });
   };
+  const skip = (direction: -1 | 1) => seek(now() + direction * 5000);
   const toggle = () => {
     const next = !clock.current.playing,
       value = next && now() >= duration ? 0 : now();
@@ -433,7 +434,7 @@ export function RunDetailView({
             ) {
               event.preventDefault();
               if (event.key === " ") toggle();
-              else seek(now() + (event.key === "ArrowRight" ? 5000 : -5000));
+              else skip(event.key === "ArrowRight" ? 1 : -1);
             }
           }}
           className="bg-canvas min-w-0 space-y-2 fullscreen:overflow-auto"
@@ -513,6 +514,7 @@ export function RunDetailView({
           )}
           <PlayerSurface
             now={now}
+            skip={skip}
             data={data}
             interval={interval}
             live={live}
@@ -541,10 +543,10 @@ export function RunDetailView({
             options={
               <ActionSheet label="More" title="Playback options">
                 <SheetDescription>Navigate this recording.</SheetDescription>
-                <Button variant="ghost" onClick={() => seek(now() - 5000)}>
+                <Button variant="ghost" onClick={() => skip(-1)}>
                   Back 5s
                 </Button>
-                <Button variant="ghost" onClick={() => seek(now() + 5000)}>
+                <Button variant="ghost" onClick={() => skip(1)}>
                   Forward 5s
                 </Button>
                 {duration > 0 && <TimeField duration={duration} onSeek={seek} />}

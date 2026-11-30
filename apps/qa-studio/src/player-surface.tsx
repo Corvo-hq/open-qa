@@ -17,6 +17,7 @@ interface Props {
   onSpeed: (speed: number) => void;
   toggle: () => void;
   seek: (t: number) => void;
+  skip: (direction: -1 | 1) => void;
   time: number;
   now: () => number;
   duration: number;
@@ -36,6 +37,7 @@ export function PlayerSurface({
   onSpeed,
   toggle,
   seek,
+  skip,
   time,
   now,
   duration,
@@ -193,16 +195,9 @@ export function PlayerSurface({
               e.stopPropagation();
               setPreview(null);
               if (e.key === " ") toggle();
-              else
-                seek(
-                  e.key === "Home"
-                    ? 0
-                    : e.key === "End"
-                      ? duration
-                      : time +
-                        (["ArrowRight", "ArrowUp"].includes(e.key) ? 1 : -1) *
-                          (e.shiftKey ? 5000 : 1000)
-                );
+              else if (e.key === "Home") seek(0);
+              else if (e.key === "End") seek(duration);
+              else skip(e.key === "ArrowRight" || e.key === "ArrowUp" ? 1 : -1);
             }}
           />
         </div>
