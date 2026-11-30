@@ -1,3 +1,4 @@
+import { inactivityRanges } from "./run-time";
 import { viewTimeline } from "@corvo/qa-replay";
 import { createHash } from "node:crypto";
 import {
@@ -124,6 +125,7 @@ export class RunAdapter {
             result && result.finishedAt >= run.startedAt ? result.finishedAt - run.startedAt : null,
           duration: p.duration,
           initialTime: p.initialTime,
+          inactivity: inactivityRanges(p.events),
           steps: p.steps.map((s) => {
             return {
               id: s.id,

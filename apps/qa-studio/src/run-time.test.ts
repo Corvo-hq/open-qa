@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { parseTime, timeLabel, replaySelection, stepAt } from "./run-time";
+import { inactivityRanges, parseTime, timeLabel, replaySelection, stepAt } from "./run-time";
 it("parses recorded time without rounding to seconds or accepting overflow", () => {
   expect(parseTime("00:31.125", 42000)).toBe(31125);
   for (const value of ["00:60", "-1", "Infinity", "00:43", "1:02.1234"])
@@ -43,4 +43,11 @@ it("breaks simultaneous step ties using the selected recording's actor", () => {
   expect(stepAt(steps, 1500, "bob")).toBe("confirm");
   expect(stepAt(steps, 1500, null)).toBe("review");
   expect(stepAt(steps, 2000, "bob")).toBe("finish");
+});
+
+it("compresses gaps between logged activity across actors without skipping long operations", () => {
+  expect(inactivityRanges([{ t: 100 }, { t: 16000, ms: 8000 }, { t: 9500 }, { t: 20500 }])).toEqual(
+    [{ start: 1100, end: 7000 }]
+  );
+  expect(inactivityRanges([])).toEqual([]);
 });

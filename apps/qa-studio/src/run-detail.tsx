@@ -237,15 +237,21 @@ export function RunDetailView({
   useEffect(() => {
     if (!playing) return;
     const timer = setInterval(() => {
-      const value = now();
+      let value = now();
+      const gap = data.inactivity?.find((g) => g.start <= value && value < g.end);
+      if (gap) {
+        value = Math.min(duration, gap.end);
+        clock.current = { ...clock.current, t: value, at: performance.now() };
+        setVersion((v) => v + 1);
+      }
       setT(value);
       if (value >= duration) {
         clock.current = { ...clock.current, t: value, playing: false };
         setPlaying(false);
       }
-    }, 100);
+    }, 200);
     return () => clearInterval(timer);
-  }, [playing, now, duration]);
+  }, [playing, now, duration, data.inactivity]);
   const copy = async () => {
     const href = new URL(studioUrl(projectId, "runs", data.id, linkQuery(now())), location.origin)
       .href;
@@ -594,6 +600,18 @@ export function RunDetailView({
                 Playback position
               </label>
               <div aria-hidden="true" className="relative h-2">
+                {duration > 0 &&
+                  data.inactivity?.map((g) => (
+                    <span
+                      key={g.start}
+                      title={`Skipping inactivity: ${timeLabel(g.start)}–${timeLabel(g.end)}`}
+                      className="bg-fg-3 absolute inset-y-0 opacity-40"
+                      style={{
+                        left: (100 * g.start) / duration + "%",
+                        width: (100 * (g.end - g.start)) / duration + "%",
+                      }}
+                    />
+                  ))}
                 {interval && duration > 0 && (
                   <>
                     <span

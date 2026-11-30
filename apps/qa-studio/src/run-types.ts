@@ -10,6 +10,7 @@ export type RunDetail = {
   target: string | null;
   runDuration: number | null;
   initialTime: number;
+  inactivity?: { start: number; end: number }[];
   steps: {
     id: string;
     name: string;
