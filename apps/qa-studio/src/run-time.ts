@@ -10,3 +10,21 @@ export function parseTime(value: string, duration: number): number | null {
     Number(match[1]) * 60000 + Number(match[2]) * 1000 + Number((match[3] ?? "").padEnd(3, "0"));
   return Number.isSafeInteger(t) && t <= duration ? t : null;
 }
+
+export function stepAt(
+  steps: readonly { id: string; actor: string; seek: number }[],
+  time: number,
+  actor?: string | null
+) {
+  let latest: (typeof steps)[number] | undefined;
+  for (const step of steps) {
+    if (step.seek > time) continue;
+    if (
+      !latest ||
+      step.seek > latest.seek ||
+      (step.seek === latest.seek && step.actor === actor && latest.actor !== actor)
+    )
+      latest = step;
+  }
+  return latest?.id;
+}

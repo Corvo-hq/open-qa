@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { parseTime, timeLabel, replaySelection } from "./run-time";
+import { parseTime, timeLabel, replaySelection, stepAt } from "./run-time";
 it("parses recorded time without rounding to seconds or accepting overflow", () => {
   expect(parseTime("00:31.125", 42000)).toBe(31125);
   for (const value of ["00:60", "-1", "Infinity", "00:43", "1:02.1234"])
@@ -30,4 +30,17 @@ it("loads checkpoint blocks through the seek plus one block when playing", () =>
       false
     )
   ).toThrow("Recording too large");
+});
+
+it("breaks simultaneous step ties using the selected recording's actor", () => {
+  const steps = [
+    { id: "review", actor: "alice", seek: 1000 },
+    { id: "confirm", actor: "bob", seek: 1000 },
+    { id: "finish", actor: "alice", seek: 2000 },
+  ];
+  expect(stepAt(steps, 999, "bob")).toBeUndefined();
+  expect(stepAt(steps, 1000, "alice")).toBe("review");
+  expect(stepAt(steps, 1500, "bob")).toBe("confirm");
+  expect(stepAt(steps, 1500, null)).toBe("review");
+  expect(stepAt(steps, 2000, "bob")).toBe("finish");
 });

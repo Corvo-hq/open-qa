@@ -21,17 +21,9 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/ui/kit/tabs";
 import { formatZoned } from "@/ui/lib/format-time";
 import { actorRows } from "@corvo/qa-replay";
 import { ReplayViewPanel, readJson } from "./replay-view";
-import { parseTime, timeLabel } from "./run-time";
+import { parseTime, timeLabel, stepAt } from "./run-time";
 import { studioUrl, validId, type LinkQuery } from "./urls";
 import type { RunDetail } from "./run-types";
-
-function stepAt(steps: RunDetail["steps"], time: number) {
-  let latest: RunDetail["steps"][number] | undefined;
-  for (const step of steps) {
-    if (step.seek <= time && (!latest || step.seek > latest.seek)) latest = step;
-  }
-  return latest?.id;
-}
 
 function TimeField({ duration, onSeek }: { duration: number; onSeek: (t: number) => void }) {
   const [value, setValue] = useState(""),
@@ -183,8 +175,9 @@ export function RunDetailView({
   }, []);
   const recordings = data.recordings;
   const activeView = chosenView ?? recordings[0]?.view ?? null;
-  const step = chosenStep ?? stepAt(data.steps, t);
   const selectedRecording = recordings.find((r) => r.view === activeView);
+  const actor = selectedRecording?.actor;
+  const step = chosenStep ?? stepAt(data.steps, t, actor);
   const interval = selectedRecording?.interval;
   const recording = selectedRecording ?? {
     ...data.recording,
@@ -209,12 +202,15 @@ export function RunDetailView({
       ),
     [duration]
   );
-  const linkQuery = (time: number, stepId = chosenStep ?? stepAt(data.steps, time)): LinkQuery => ({
+  const linkQuery = (
+    time: number,
+    stepId = chosenStep ?? stepAt(data.steps, time, actor)
+  ): LinkQuery => ({
     t: time,
     ...(stepId && validId(stepId) ? { step: stepId } : {}),
     ...(activeView ? { view: activeView } : {}),
   });
-  const seek = (time: number, stepId = stepAt(data.steps, time), viewId = activeView) => {
+  const seek = (time: number, stepId = stepAt(data.steps, time, actor), viewId = activeView) => {
     setActiveView(viewId);
     const value = Math.min(duration, Math.max(0, Math.floor(time)));
     clock.current = { ...clock.current, t: value, at: performance.now(), playing: false };
@@ -489,8 +485,14 @@ export function RunDetailView({
                               const value = now();
                               setT(value);
                               setActiveView(r.view);
+                              setStep(undefined);
                               setViewMenu(false);
-                              onQuery({ ...linkQuery(value), ...(r.view ? { view: r.view } : {}) });
+                              const nextStep = stepAt(data.steps, value, r.actor);
+                              onQuery({
+                                t: value,
+                                ...(nextStep && validId(nextStep) ? { step: nextStep } : {}),
+                                ...(r.view ? { view: r.view } : {}),
+                              });
                             }}
                           >
                             {r.view === activeView && (
