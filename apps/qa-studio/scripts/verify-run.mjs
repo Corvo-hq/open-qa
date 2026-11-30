@@ -272,8 +272,7 @@ try {
     );
     check(
       `breakpoint ${width} share visibility`,
-      (await page.getByRole("button", { name: /^Copy local link/ }).count()) ===
-        (width < 768 ? 0 : 1)
+      (await page.getByRole("button", { name: "Share", exact: true }).count()) === 1
     );
   }
   await page.setViewportSize({ width: 1280, height: 900 });
@@ -357,13 +356,11 @@ try {
   const playingUrl = page.url();
   await page.waitForTimeout(650);
   check("playback leaves URL unchanged", page.url() === playingUrl);
-  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("button", { name: "Share", exact: true }).click();
+  await page.getByRole("checkbox", { name: /Start at current time/ }).check();
   await page.waitForTimeout(650);
   const clickTime = Number(await slider.inputValue());
-  await page
-    .getByRole("dialog")
-    .getByRole("button", { name: /Copy local link/ })
-    .click();
+  await page.getByRole("dialog").getByRole("button", { name: "Copy link" }).click();
   const copied = await page.evaluate(() => window.copied);
   check(
     "copy uses click time",
@@ -376,10 +373,7 @@ try {
       new URL(copied).searchParams.get("view") === "web"
   );
   await page.evaluate(() => (window.denyClipboard = true));
-  await page
-    .getByRole("dialog")
-    .getByRole("button", { name: /Copy local link/ })
-    .click();
+  await page.getByRole("dialog").getByRole("button", { name: "Copy link" }).click();
   check(
     "clipboard fallback selectable",
     await page.getByRole("dialog").getByLabel("Share link").isVisible()

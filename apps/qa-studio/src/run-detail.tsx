@@ -3,8 +3,9 @@ import { modelAccessLabel } from "@corvo/qa-inspect";
 import { RunUsage } from "./run-usage";
 import { RunHeals } from "./run-heals";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { Check, CircleCheck, CircleHelp, CircleX } from "lucide-react";
+import { Check, CircleCheck, CircleHelp, CircleX, Share2, Link2, Download } from "lucide-react";
 import { Button } from "@/ui/components/button";
+import { Popover } from "radix-ui";
 import { Input } from "@/ui/components/input";
 import {
   Sheet,
@@ -252,9 +253,12 @@ export function RunDetailView({
     }, 200);
     return () => clearInterval(timer);
   }, [playing, now, duration, data.inactivity]);
+  const [shareTime, setShareTime] = useState(false);
   const copy = async () => {
-    const href = new URL(studioUrl(projectId, "runs", data.id, linkQuery(now())), location.origin)
-      .href;
+    const href = new URL(
+      studioUrl(projectId, "runs", data.id, shareTime ? linkQuery(now()) : {}),
+      location.origin
+    ).href;
     try {
       await navigator.clipboard.writeText(href);
       setCopyError("");
@@ -295,52 +299,80 @@ export function RunDetailView({
     }
   };
   const sharing = (
-    <>
-      <Button
-        variant="secondary"
-        className="min-h-11"
-        aria-describedby="local-link-scope"
-        onClick={() => void copy()}
-      >
-        Copy local link
-      </Button>
-      <Button
-        variant="secondary"
-        className="min-h-11"
-        disabled={downloading}
-        onClick={() => void download()}
-      >
-        {downloading ? "Downloading…" : "Download report"}
-      </Button>
-      <p id="local-link-scope" className="text-small text-fg-2">
-        Opens at {timeLabel(t)} in this Studio session on this machine.
-      </p>
-      {copyError && (
-        <div role="alert" className="space-y-2">
-          <p className="text-small">Couldn&apos;t copy link. Select and copy it below.</p>
-          <Input
-            aria-label="Share link"
-            readOnly
-            value={copyError}
-            onFocus={(e) => e.target.select()}
-            className="min-h-11"
-          />
-        </div>
-      )}
-      {downloadError && (
-        <div role="alert">
-          <p className="text-small">{downloadError}</p>
-          <a
-            className="text-small inline-flex min-h-11 items-center underline"
-            href={`${base}/report`}
-            target="_blank"
-            rel="noreferrer"
-          >
-            Open in browser
-          </a>
-        </div>
-      )}
-    </>
+    <Popover.Root
+      onOpenChange={() => {
+        setCopyError("");
+        setDownloadError("");
+        setNotice("");
+      }}
+    >
+      <Popover.Trigger asChild>
+        <Button variant="secondary" className="min-h-11">
+          <Share2 /> Share
+        </Button>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content
+          aria-label="Share run"
+          align="end"
+          collisionPadding={12}
+          sideOffset={6}
+          className="bg-surface-2 text-fg shadow-[var(--shadow-pop)] border-hairline z-50 grid w-72 max-w-[calc(100vw-2rem)] gap-2 rounded-lg border p-3"
+        >
+          <p className="text-small text-fg-2">This link opens in Studio on this machine only.</p>
+          <label className="text-small flex min-h-11 items-center gap-2">
+            <input
+              type="checkbox"
+              checked={shareTime}
+              onChange={(e) => {
+                setShareTime(e.target.checked);
+                setCopyError("");
+                setNotice("");
+              }}
+            />
+            Start at current time ({timeLabel(t)})
+          </label>
+          <Button variant="secondary" onClick={() => void copy()}>
+            <Link2 />
+            Copy link
+          </Button>
+          <Button variant="ghost" disabled={downloading} onClick={() => void download()}>
+            <Download />
+            {downloading ? "Downloading…" : "Download report"}
+          </Button>
+          {notice && (
+            <p className="text-small" role="status">
+              {notice}
+            </p>
+          )}
+          {copyError && (
+            <div role="alert" className="space-y-2">
+              <p className="text-small">Couldn&apos;t copy link. Select and copy it below.</p>
+              <Input
+                aria-label="Share link"
+                readOnly
+                value={copyError}
+                onFocus={(e) => e.target.select()}
+                className="min-h-11"
+              />
+            </div>
+          )}
+          {downloadError && (
+            <div role="alert">
+              <p className="text-small">{downloadError}</p>
+              <a
+                className="text-small inline-flex min-h-11 items-center underline"
+                href={`${base}/report`}
+                target="_blank"
+                rel="noreferrer"
+              >
+                Open in browser
+              </a>
+            </div>
+          )}
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
   );
   const failure = data.steps.find((s) => s.status === "failed");
   const player = useRef<HTMLElement>(null);

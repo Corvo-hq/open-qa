@@ -173,8 +173,10 @@ try {
       }
       assert.match(await page.locator('button[aria-current="step"]').innerText(), /checkout/i);
       await page.getByRole("button", { name: "Jump to failure" }).click();
-      await page.getByRole("button", { name: "Copy local link", exact: true }).waitFor();
-      await page.getByText(/in this Studio session on this machine/).waitFor();
+      await page.getByRole("button", { name: "Share", exact: true }).click();
+      await page.getByText(/on this machine only/).waitFor();
+      await capture("share");
+      await page.keyboard.press("Escape");
       await page.getByRole("button", { name: /^Recording view web\b/ }).waitFor();
       await recordingFrame.waitForFunction(() => innerWidth === 1000 && innerHeight === 560);
       await recordingFrame.waitForFunction(() => {

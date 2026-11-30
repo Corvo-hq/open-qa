@@ -199,7 +199,14 @@ try {
     await page.getByRole("button", { name: "Pause", exact: true }).isVisible()
   );
   await page.getByRole("button", { name: "Pause", exact: true }).click();
-  await page.getByRole("button", { name: /^Copy local link/ }).click();
+  await page.getByRole("button", { name: "Share", exact: true }).click();
+  await page.getByRole("button", { name: "Copy link" }).click();
+  check(
+    "plain share link omits playback position",
+    await page.evaluate(() => !new URL(window.copied).search)
+  );
+  await page.getByRole("checkbox", { name: /Start at current time/ }).check();
+  await page.getByRole("button", { name: "Copy link" }).click();
   check(
     "copy includes active view and current clock",
     await page.evaluate(
