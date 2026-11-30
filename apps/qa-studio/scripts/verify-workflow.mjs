@@ -123,6 +123,8 @@ try {
       await capture("runs");
       await page.goto(base + "/settings");
       await page.waitForURL(base + "/settings/config");
+      if (width === 390)
+        await page.getByRole("combobox", { name: "Test environment", exact: true }).waitFor();
       await capture("config");
       await page.goto(base + "/flows/" + flowId);
       await page.getByText("Run flow", { exact: true }).click();

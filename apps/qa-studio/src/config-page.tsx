@@ -54,15 +54,15 @@ export function ConfigPage({
                 <Tabs value={selected} onValueChange={onTarget}>
                   <div className="mb-4 md:hidden">
                     <Choice
-                      label="Target"
-                      all="Default target"
+                      label="Test environment"
+                      all="Default environment"
                       value={selected}
                       options={config.targets.map((item) => item.name)}
                       onChange={onTarget}
                     />
                   </div>
                   <TabsList
-                    aria-label="Targets"
+                    aria-label="Test environments"
                     className="border-hairline mb-4 border-b max-md:hidden"
                   >
                     {config.targets.map((item) => (
