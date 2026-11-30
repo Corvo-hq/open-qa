@@ -1,3 +1,4 @@
+import { RunSetupError } from "./run-setup-error";
 import { runCommand } from "./run-command";
 import { studioRevision, type Review } from "./studio-review";
 
@@ -10,6 +11,7 @@ process.once("message", async (start: Start) => {
     if (message === "stop") cancel();
   });
   let estimate = "";
+  let created = false;
   try {
     process.exitCode = await runCommand(
       start.path,
@@ -20,22 +22,31 @@ process.once("message", async (start: Start) => {
         output: (line) => {
           if (line.startsWith("Estimate ")) estimate = line;
         },
-        confirm: async (message) =>
-          start.accepted &&
-          message === start.review.prompt &&
-          estimate === start.review.estimate[0],
+        confirm: async (message) => {
+          if (
+            !start.accepted ||
+            message !== start.review.prompt ||
+            estimate !== start.review.estimate[0]
+          )
+            throw new RunSetupError("review-changed", "Review changed");
+          return true;
+        },
         studio: {
           runId: start.runId,
           verify: (config, doc) => {
             if (studioRevision(config, doc) !== start.review.revision)
-              throw new Error("Review changed");
+              throw new RunSetupError("review-changed", "Review changed");
           },
-          created: () => process.send?.("running"),
+          created: () => {
+            created = true;
+            process.send?.("running");
+          },
           saved: () => process.send?.("saved"),
         },
       }
     );
-  } catch {
+  } catch (error) {
+    if (!created) process.send?.(error instanceof RunSetupError ? error.code : "configuration");
     process.exitCode = 2;
   } finally {
     if (process.connected) process.disconnect();

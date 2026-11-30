@@ -194,6 +194,25 @@ try {
     origin + "/api/projects/workshop/runs/" + activeId + "/stream"
   );
   assert.match(await final.text(), /"finished":true/);
+  const invalidFlow = (await readFile(join(root, "checkout.flow.yaml"), "utf8"))
+    .replace("key: checkout", "key: unsupported")
+    .replace("surface: web", "surface: testapp");
+  await writeFile(join(root, "unsupported.flow.yaml"), invalidFlow);
+  const review = await request({
+    action: "review",
+    flowId: createHash("sha256").update("unsupported").digest("hex"),
+    target: "local",
+  });
+  assert.equal(review.status, 200);
+  const failed = await request({
+    action: "start",
+    ticket: review.data.ticket,
+    key: crypto.randomUUID(),
+    accepted: true,
+  });
+  assert.equal(failed.status, 200);
+  await page.goto(base + "/runs/" + failed.data.runId);
+  await page.getByText(/This flow uses an unsupported local view surface/).waitFor();
   await context.clearCookies();
   assert.equal((await request({ action: "status", runId: activeId })).status, 401);
   console.log(

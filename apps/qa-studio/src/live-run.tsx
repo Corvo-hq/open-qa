@@ -26,6 +26,7 @@ export function LiveRun({
       try {
         const signal = controller.signal;
         let phase = "";
+        let reason: string | undefined;
         if (/^run_[a-f0-9-]{36}$/.test(id)) {
           const { response, data } = await sendExecution(
             projectId,
@@ -40,6 +41,7 @@ export function LiveRun({
           }
           if (!response.ok && response.status !== 404) throw new Error();
           phase = response.ok ? data.state : "";
+          reason = data.reason;
           setOwner(phase);
           onLive(["starting", "running", "stopping"].includes(phase) ? id : null);
         }
@@ -56,7 +58,7 @@ export function LiveRun({
         }
         if (!stream.ok) {
           if (["failed", "finished", "interrupted"].includes(phase)) {
-            setState("Run ended before results were available.");
+            setState(reason ?? "Run ended before results were available.");
             refresh();
             return;
           }
@@ -115,7 +117,7 @@ export function LiveRun({
           return;
         }
         if (["finished", "failed"].includes(phase)) {
-          setState("Disconnected");
+          setState(reason ?? "Disconnected");
           refresh();
           return;
         }

@@ -74,6 +74,15 @@ it("binds confirmation to revisions and estimate, serializes two launchers and d
     expect((await post(first.path, { action: "stop", runId: one.data.runId })).data.state).toBe(
       "stopping"
     );
+    await vi.waitFor(
+      async () => {
+        const status = await post(first.path, { action: "status", runId: one.data.runId });
+        expect(status.data.state).toBe("failed");
+        expect(status.data.reason).toContain("unsupported local view surface");
+        expect(status.data.reason).not.toContain("testapp");
+      },
+      { timeout: 15000 }
+    );
   } finally {
     vi.restoreAllMocks();
     await Promise.all([first.close(), second.close()]);

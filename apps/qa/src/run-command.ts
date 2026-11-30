@@ -1,3 +1,4 @@
+import { RunSetupError } from "./run-setup-error";
 import { isProtectedTarget } from "@corvo/qa-engine";
 import { confirmRunEstimate, type BudgetPrompt } from "./budget-confirmation";
 import { writeWatchState, removeWatchState } from "./watch-state";
@@ -188,7 +189,10 @@ export async function runCommand(
       throw new Error(`Flow ${plan.key} must declare prod: safe for target ${targetName}`);
     for (const view of Object.values(plan.views)) {
       if (!["web", "telegram", "discord", "email"].includes(view.surface))
-        throw new Error(`Unsupported local view surface: ${view.surface}`);
+        throw new RunSetupError(
+          "unsupported-surface",
+          `Unsupported local view surface: ${view.surface}`
+        );
       if (view.surface === "telegram" && isProtectedTarget(targetName, target))
         throw new Error("Telegram requires a non-production target");
     }
@@ -215,11 +219,12 @@ export async function runCommand(
   let access;
   if (target.access === "cloudflare") {
     if (!env.QA_CF_ACCESS_CLIENT_ID || !env.QA_CF_ACCESS_CLIENT_SECRET)
-      throw new Error(
+      throw new RunSetupError(
+        "access-credentials",
         `Cloudflare Access requires QA_CF_ACCESS_CLIENT_ID and QA_CF_ACCESS_CLIENT_SECRET in ${join(root, ".env.local")}`
       );
     if (new URL(target.url).protocol !== "https:")
-      throw new Error("Cloudflare Access requires an HTTPS target");
+      throw new RunSetupError("access-https", "Cloudflare Access requires an HTTPS target");
     access = {
       origin: new URL(target.url).origin,
       clientId: env.QA_CF_ACCESS_CLIENT_ID,

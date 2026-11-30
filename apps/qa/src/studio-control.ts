@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
+import { setupReasons } from "./run-setup-error";
 import { reviewFlow, StudioError, type Review } from "./studio-review";
 
 const runId = z.string().regex(/^run_[\da-f-]{36}$/);
@@ -26,7 +27,7 @@ const command = z.discriminatedUnion("action", [
   }),
   z.strictObject({ action: z.enum(["stop", "status"]), runId }),
 ]);
-type Result = { runId: string; state: string };
+type Result = { runId: string; state: string; reason?: string };
 type Ticket = {
   review: Review;
   request: Extract<z.infer<typeof command>, { action: "review" }>;
@@ -87,7 +88,7 @@ export async function listenStudio(directory: string) {
         execArgv: ["--import", import.meta.resolve("tsx")],
         stdio: ["ignore", "ignore", "ignore", "ipc"],
       });
-      const result = { runId: id, state: "starting" };
+      const result: Result = { runId: id, state: "starting" };
       if (runs.size >= 128) runs.delete(runs.keys().next().value!);
       runs.set(id, result);
       let timer: NodeJS.Timeout | undefined;
@@ -99,12 +100,15 @@ export async function listenStudio(directory: string) {
       };
       let saved = false;
       worker.on("message", (m) => {
+        if (typeof m === "string" && Object.hasOwn(setupReasons, m))
+          result.reason = setupReasons[m as keyof typeof setupReasons];
         if (m === "saved") saved = true;
         if (m === "running" && result.state === "starting") result.state = "running";
       });
       const done = new Promise<void>((resolveDone) => {
         worker.once("error", () => {
           result.state = "failed";
+          result.reason = "Studio could not launch the local worker. Restart Studio and try again.";
         });
         worker.once("close", async (_code, signal) => {
           clearTimeout(timer);
