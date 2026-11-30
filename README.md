@@ -45,7 +45,10 @@ the local Claude Code subscription runtime with one attempt. Protected targets
 require the CLI. A run continues when the browser closes. Use **Stop run** or
 shut down the launcher to cancel it. Reopening the run shows committed events.
 
-Studio holds one execution lock per project root. After an abrupt shutdown,
+Studio launchers share one execution lock per project root. A direct
+`open-qa run` uses the usual resource leases independently of the Studio lock.
+Add `.studio-run.lock` and `.studio-run.lock.*` to the project root’s
+`.gitignore` (usually `.qa/.gitignore`). After an abrupt shutdown,
 inspect the run ID in `.studio-run.lock`, its worker and resource leases before
 manually clearing a stale lock. Stop first asks the worker to cancel. If it has
 not exited after 15 seconds, Studio kills the worker and retains the lock.
