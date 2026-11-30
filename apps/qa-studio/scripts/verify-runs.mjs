@@ -319,7 +319,7 @@ try {
   }));
   await record("new-run", -1);
   await page
-    .getByRole("button", { name: "Show 1 updates", exact: true })
+    .getByRole("button", { name: "Show 1 update", exact: true })
     .waitFor({ timeout: 15000 })
     .catch(async (error) => {
       console.error(
@@ -342,7 +342,7 @@ try {
   check("pending update preserves focused row", before.focus === pending.focus);
   check("pending update preserves scroll anchor", Math.abs(before.y - pending.y) < 2);
   await capture("updates-pending-1440.png");
-  await page.getByRole("button", { name: "Show 1 updates", exact: true }).click();
+  await page.getByRole("button", { name: "Show 1 update", exact: true }).click();
   check(
     "explicit update puts new run first",
     (await page.locator("table tbody tr").first().getAttribute("data-run-id")) === "new-run"

@@ -156,7 +156,9 @@ function RunsContent({ projectId, query }: { projectId: string; query: RunsQuery
             disabled={runs.busy || runs.error === "session"}
             onClick={runs.pending ? runs.apply : runs.refresh}
           >
-            {runs.pending ? `Show ${Math.max(1, changed)} updates` : "Refresh"}
+            {runs.pending
+              ? `Show ${Math.max(1, changed)} ${changed > 1 ? "updates" : "update"}`
+              : "Refresh"}
           </Button>
         </div>
       </div>
