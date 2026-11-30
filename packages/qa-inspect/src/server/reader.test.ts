@@ -201,3 +201,22 @@ it("bounds event pages even when an oversized committed file exists", async () =
     opened.mockRestore();
   }
 });
+
+it.each([
+  ["preview-eu", "preview-eu"],
+  ["https://example.test/?token=x", null],
+  [42, null],
+])(
+  "projects a validated legacy target %s without synthesizing a snapshot",
+  async (target, expected) => {
+    const { reader, dir, stored } = await fixture();
+    await writeFile(
+      join(dir, "run.json"),
+      JSON.stringify({ ...stored, run: { ...stored.run, metadata: { target } } })
+    );
+    expect(await reader.readMetadata("one")).toMatchObject({
+      target: expected,
+      executionSnapshot: { status: "not-recorded" },
+    });
+  }
+);

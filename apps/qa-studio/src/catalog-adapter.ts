@@ -1,3 +1,4 @@
+import { isProtectedTarget } from "@corvo/qa-engine";
 import { createHash } from "node:crypto";
 import { opendir } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -178,11 +179,13 @@ export class CatalogAdapter {
           name: text(name),
           url: safeAddress(target.url),
           allow: target.allow.map(text),
-          prodSafeOnly: target.prodSafeOnly ?? false,
+          prodSafeOnly: isProtectedTarget(name, target),
           policySource:
-            target.prodSafeOnly === undefined
-              ? "Schema default"
-              : `config.yaml at targets.${text(name)}.prodSafeOnly`,
+            name === "prod"
+              ? "Built-in prod environment restriction"
+              : target.prodSafeOnly === undefined
+                ? "Schema default"
+                : `config.yaml at targets.${text(name)}.prodSafeOnly`,
           source: `config.yaml at targets.${text(name)}`,
         })),
       };
@@ -354,7 +357,7 @@ export class CatalogAdapter {
         flows,
         targets: Object.entries(config?.targets ?? {}).map(([name, target]) => ({
           name: text(name),
-          prodSafeOnly: target.prodSafeOnly ?? false,
+          prodSafeOnly: isProtectedTarget(name, target),
         })),
         timeZone: config?.timeZone ?? "UTC",
         historyPartial,

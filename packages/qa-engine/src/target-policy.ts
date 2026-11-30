@@ -1,3 +1,7 @@
+export function isProtectedTarget(name: string, target: { prodSafeOnly?: boolean }): boolean {
+  return name === "prod" || target.prodSafeOnly === true;
+}
+
 /** Exact host or dot-bounded subdomains; *.example.test excludes the apex. */
 export function hostMatches(pattern: string, hostname: string): boolean {
   pattern = pattern.toLowerCase();

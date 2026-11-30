@@ -23,7 +23,7 @@ export async function readRuns(
     cursor = page.nextCursor ?? undefined;
     if (cursor && records.length >= 10000) throw new Error("Run scan limit reached");
   } while (cursor);
-  const rows: RunRow[] = records.map(({ run, result, executionSnapshot }) => ({
+  const rows: RunRow[] = records.map(({ run, result, executionSnapshot, target }) => ({
     id: run.id,
     flow: run.flow || "Unnamed flow",
     startedAt: run.startedAt,
@@ -32,7 +32,7 @@ export async function readRuns(
         ? executionSnapshot.snapshot.timeZone.value
         : timeZone,
     status: projectStatus({ verdict: result?.verdict }),
-    target: executionSnapshot.status === "recorded" ? executionSnapshot.snapshot.target.name : null,
+    target,
     duration:
       result && result.finishedAt >= run.startedAt ? result.finishedAt - run.startedAt : null,
     usage: null,

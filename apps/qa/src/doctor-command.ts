@@ -1,3 +1,4 @@
+import { isProtectedTarget } from "@corvo/qa-engine";
 import {
   CHECKS,
   environmentPresence,
@@ -152,11 +153,7 @@ export async function doctorCommand(
           "Check target.systems.db and the readonly DB resource in QA_RESOURCES; verify connectivity and token validity.",
           async () => {
             const db = resolveSystems(
-              name === "prod" || target.prodSafeOnly
-                ? "prod"
-                : name === "local"
-                  ? "dev"
-                  : "staging",
+              isProtectedTarget(name, target) ? "prod" : name === "local" ? "dev" : "staging",
               { db: target.systems!.db },
               env ?? {}
             )!.db!;

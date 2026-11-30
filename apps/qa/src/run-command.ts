@@ -1,3 +1,4 @@
+import { isProtectedTarget } from "@corvo/qa-engine";
 import { confirmRunEstimate, type BudgetPrompt } from "./budget-confirmation";
 import { writeWatchState, removeWatchState } from "./watch-state";
 import { e2bConfig } from "./adapters/e2b-client";
@@ -169,12 +170,12 @@ export async function runCommand(
     )
   );
   for (const plan of plans) {
-    if ((targetName === "prod" || target.prodSafeOnly) && plan.prod !== "safe")
+    if (isProtectedTarget(targetName, target) && plan.prod !== "safe")
       throw new Error(`Flow ${plan.key} must declare prod: safe for target ${targetName}`);
     for (const view of Object.values(plan.views)) {
       if (!["web", "telegram", "discord", "email"].includes(view.surface))
         throw new Error(`Unsupported local view surface: ${view.surface}`);
-      if (view.surface === "telegram" && (targetName === "prod" || target.prodSafeOnly))
+      if (view.surface === "telegram" && isProtectedTarget(targetName, target))
         throw new Error("Telegram requires a non-production target");
     }
   }
@@ -189,12 +190,11 @@ export async function runCommand(
     attempts: (retries + 1) * repeat,
   });
   const env = await optionalEnv(root);
-  const stageTarget =
-    targetName === "prod" || target.prodSafeOnly
-      ? "prod"
-      : targetName === "local"
-        ? "dev"
-        : "staging";
+  const stageTarget = isProtectedTarget(targetName, target)
+    ? "prod"
+    : targetName === "local"
+      ? "dev"
+      : "staging";
   const systems = new Map(
     plans.map((plan) => [plan, resolveSystems(stageTarget, target.systems, env, plan)])
   );
