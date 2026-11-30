@@ -176,11 +176,23 @@ function ReplayAttempt({
     selectionError = "Recording too large.";
   }
   const key = selection.join(",");
+  const loaded = useRef<{ key: string; ready: number; index: IndexData } | null>(null);
   useEffect(() => {
     if (selectionError) onFailure();
   }, [selectionError, onFailure]);
   useEffect(() => {
     if (!ready || !index || selectionError || error || !view) return;
+    if (
+      loaded.current?.key === key &&
+      loaded.current.ready === ready &&
+      loaded.current.index === index
+    ) {
+      frame.current?.contentWindow?.postMessage(
+        { nonce: nonce.current, kind: "seek", ...latest.current },
+        "*"
+      );
+      return;
+    }
     const abort = new AbortController(),
       timer = setTimeout(() => {
         setError("Recording timed out");
@@ -215,6 +227,7 @@ function ReplayAttempt({
         resources[index.index.blocks[n].path] = chunk.resources;
       }
       if (abort.signal.aborted) return;
+      loaded.current = { key, ready, index };
       frame.current?.contentWindow?.postMessage(
         {
           nonce: nonce.current,

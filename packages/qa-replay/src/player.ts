@@ -13,6 +13,8 @@ export class ViewPlayer {
   private frameSize = new MutationObserver(() => this.fit());
   private reportedSize = "";
   private firstTime = 0;
+  private lastTime = 0;
+  private continuous = false;
   private closed = false;
   private readonly points: CursorPoint[];
   private animation = 0;
@@ -93,6 +95,8 @@ export class ViewPlayer {
     });
     const offset = Math.max(0, t - events[0].timestamp) + 0.01;
     this.firstTime = events[0].timestamp;
+    this.lastTime = events[events.length - 1].timestamp;
+    this.continuous = playing;
     if (playing) this.player.play(offset);
     else this.player.pause(offset);
     const surface = this.root.querySelector("iframe, [data-rrweb-surface]");
@@ -131,8 +135,14 @@ export class ViewPlayer {
       if (!this.closed) this.seek(this.view.timeline.closedAt, false);
       return;
     }
-    if (!this.player) this.seek(t, true);
-    else if (Math.abs(this.firstTime + this.player.getCurrentTime() - t) > 100) this.seek(t, true);
+    if (!this.player || !this.continuous) {
+      this.seek(t, true);
+      return;
+    }
+    // When rrweb finishes a chunk its clock stops. The run clock can continue quietly.
+    const target = Math.min(t, this.lastTime);
+    const rendered = Math.min(this.firstTime + this.player.getCurrentTime(), this.lastTime);
+    if (Math.abs(rendered - target) > 100) this.player.play(Math.max(0, target - this.firstTime));
   }
   private drawCursor(t: number) {
     if (!this.cursor) return;
