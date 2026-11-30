@@ -183,8 +183,16 @@ try {
       await player.focus();
       await player.press("ArrowLeft");
       await player.press("ArrowRight");
+      await slider.scrollIntoViewIfNeeded();
+      const railBounds = await slider.boundingBox();
+      const markerX =
+        railBounds.x + (railBounds.width * 32000) / Number(await slider.getAttribute("max"));
+      await page.mouse.move(markerX, railBounds.y + railBounds.height / 2);
+      await player.locator("output").filter({ hasText: "inspect" }).waitFor();
       await slider.hover();
-      await player.locator("output").waitFor();
+      assert.match(await player.locator("output").innerText(), /^\d+:\d+$/);
+      await page.mouse.move(markerX, railBounds.y + railBounds.height / 2);
+      await player.locator("output").filter({ hasText: "inspect" }).waitFor();
       await player.scrollIntoViewIfNeeded();
       await capture("player");
       if (width === 1440 && theme === "light") {

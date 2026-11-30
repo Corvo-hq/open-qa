@@ -96,7 +96,10 @@
 .tip {
   position: absolute;
   bottom: 100%;
-  transform: translateX(-50%);
+  width: max-content;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  pointer-events: none;
   padding: 3px 6px;
   color: white;
   background: #16181c;

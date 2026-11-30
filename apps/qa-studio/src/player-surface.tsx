@@ -43,7 +43,7 @@ export function PlayerSurface({
   interval,
 }: Props) {
   const [preview, setPreview] = useState<number | null>(null);
-  const [hover, setHover] = useState<number | null>(null);
+  const [hover, setHover] = useState<{ time: number; name?: string } | null>(null);
   const [idle, setIdle] = useState(false);
   const surface = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -85,7 +85,7 @@ export function PlayerSurface({
   const percent = (n: number) => Math.min(100, Math.max(0, (100 * n) / (duration || 1))) + "%";
   const value = preview ?? time;
   const playhead = `var(--playhead, ${percent(value)})`;
-  const tip = preview ?? hover;
+  const tip = preview ?? hover?.time;
   return (
     <div
       className={styles.surface}
@@ -100,9 +100,19 @@ export function PlayerSurface({
           className={styles.slider}
           onPointerMove={(e) => {
             const rect = e.currentTarget.getBoundingClientRect();
-            setHover(
-              Math.round(duration * Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)))
+            const time = Math.round(
+              duration * Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))
             );
+            let distance = (6 * duration) / rect.width;
+            let name: string | undefined;
+            for (const step of data.steps) {
+              const delta = Math.abs(step.seek - time);
+              if (delta <= distance) {
+                name = delta === distance && name ? name + ", " + step.name : step.name;
+                distance = delta;
+              }
+            }
+            setHover({ time, name });
           }}
           onPointerLeave={() => setHover(null)}
         >
@@ -133,7 +143,7 @@ export function PlayerSurface({
               </>
             )}
             {data.steps.map((s, i) => (
-              <i key={i} className={styles.step} title={s.name} style={{ left: percent(s.seek) }} />
+              <i key={i} className={styles.step} style={{ left: percent(s.seek) }} />
             ))}
             {data.steps
               .filter((s) => s.failure !== null)
@@ -147,12 +157,13 @@ export function PlayerSurface({
               ))}
           </div>
           <span aria-hidden="true" className={styles.thumb} style={{ left: playhead }} />
-          {tip !== null && (
+          {tip !== undefined && (
             <output
               className={styles.tip}
-              style={{ left: `clamp(2.3em, ${percent(tip)}, calc(100% - 2.3em))` }}
+              style={{ left: percent(tip), transform: `translateX(-${percent(tip)})` }}
             >
               {timeLabel(tip)}
+              {hover?.name && <span className="ms-1.5">{hover.name}</span>}
             </output>
           )}
           <input
