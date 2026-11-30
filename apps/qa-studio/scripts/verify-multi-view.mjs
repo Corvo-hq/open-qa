@@ -200,7 +200,7 @@ try {
   );
   await page.getByRole("button", { name: "Pause", exact: true }).click();
   await page.getByRole("button", { name: "More", exact: true }).click();
-  await page.getByRole("button", { name: /^Copy link at/ }).click();
+  await page.getByRole("button", { name: /^Copy local link/ }).click();
   check(
     "copy includes active view and current clock",
     await page.evaluate(

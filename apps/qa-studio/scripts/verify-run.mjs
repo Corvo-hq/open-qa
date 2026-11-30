@@ -272,7 +272,8 @@ try {
     );
     check(
       `breakpoint ${width} share visibility`,
-      (await page.getByRole("button", { name: /^Copy link at/ }).count()) === (width < 768 ? 0 : 1)
+      (await page.getByRole("button", { name: /^Copy local link/ }).count()) ===
+        (width < 768 ? 0 : 1)
     );
   }
   await page.setViewportSize({ width: 1280, height: 900 });
@@ -361,7 +362,7 @@ try {
   const clickTime = Number(await slider.inputValue());
   await page
     .getByRole("dialog")
-    .getByRole("button", { name: /Copy link at/ })
+    .getByRole("button", { name: /Copy local link/ })
     .click();
   const copied = await page.evaluate(() => window.copied);
   check(
@@ -377,7 +378,7 @@ try {
   await page.evaluate(() => (window.denyClipboard = true));
   await page
     .getByRole("dialog")
-    .getByRole("button", { name: /Copy link at/ })
+    .getByRole("button", { name: /Copy local link/ })
     .click();
   check(
     "clipboard fallback selectable",

@@ -294,8 +294,13 @@ export function RunDetailView({
   };
   const sharing = (
     <>
-      <Button variant="secondary" className="min-h-11" onClick={() => void copy()}>
-        Copy link at {timeLabel(t)}
+      <Button
+        variant="secondary"
+        className="min-h-11"
+        aria-describedby="local-link-scope"
+        onClick={() => void copy()}
+      >
+        Copy local link
       </Button>
       <Button
         variant="secondary"
@@ -305,6 +310,9 @@ export function RunDetailView({
       >
         {downloading ? "Downloading…" : "Download report"}
       </Button>
+      <p id="local-link-scope" className="text-small text-fg-2">
+        Opens at {timeLabel(t)} in this Studio session on this machine.
+      </p>
       {copyError && (
         <div role="alert" className="space-y-2">
           <p className="text-small">Couldn&apos;t copy link. Select and copy it below.</p>
