@@ -139,7 +139,9 @@ try {
         .getByText("Recording ready", { exact: true })
         .first()
         .waitFor({ state: "attached" });
+      const recordingFrame = page.frames().find((frame) => frame.url() === "about:srcdoc");
       await slider.press("End");
+      await recordingFrame.waitForFunction(() => innerWidth === 390 && innerHeight === 844);
       assert.match(await page.locator('button[aria-current="step"]').innerText(), /inspect/i);
       await slider.press("Home");
       assert.equal(await page.locator('button[aria-current="step"]').count(), 0);
@@ -149,6 +151,7 @@ try {
       await page.getByRole("button", { name: "Copy local link", exact: true }).waitFor();
       await page.getByText(/in this Studio session on this machine/).waitFor();
       await page.getByRole("button", { name: /^Recording view web\b/ }).waitFor();
+      await recordingFrame.waitForFunction(() => innerWidth === 1000 && innerHeight === 560);
       await capture("player");
       await page.getByRole("tab", { name: "Cost", exact: true }).click();
       await page.getByRole("tabpanel", { name: "Cost" }).waitFor();

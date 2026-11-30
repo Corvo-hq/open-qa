@@ -84,6 +84,22 @@ function ReplayAttempt({
     [error, setError] = useState(""),
     [status, setStatus] = useState("Loading recording…"),
     [inspect, setInspect] = useState(false);
+  const stage = useRef<HTMLDivElement>(null);
+  const [viewport, setViewport] = useState<ReplayView["viewport"] | null>(null);
+  const { width, height } = viewport ?? index?.viewport ?? { width: 1280, height: 720 };
+  useEffect(() => {
+    const host = stage.current;
+    if (!host) return;
+    const fit = () =>
+      host.style.setProperty(
+        "--replay-scale",
+        String(Math.min(host.clientWidth / width, host.clientHeight / height))
+      );
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(host);
+    return () => observer.disconnect();
+  }, [width, height, inspect, error, recording.state]);
   const cache = useRef(new Map<number, Chunk>());
   const view = recording.view;
   useEffect(() => {
@@ -95,6 +111,13 @@ function ReplayAttempt({
     function message(event: MessageEvent) {
       if (!frameMessage(event, frame.current?.contentWindow ?? null, channel)) return;
       if (event.data.kind === "ready") setReady((v) => v + 1);
+      if (event.data.kind === "viewport") {
+        const { width, height } = event.data;
+        if ([width, height].every((n) => Number.isInteger(n) && n > 0 && n <= 32768))
+          setViewport((old) =>
+            old?.width === width && old?.height === height ? old : { width, height }
+          );
+      }
       if (event.data.kind === "loaded") setStatus("Recording ready");
       if (event.data.kind === "error") {
         setError("Recording unavailable");
@@ -264,7 +287,15 @@ function ReplayAttempt({
           )}
         </div>
       ) : (
-        <div className={inspect ? "max-h-96 overflow-auto" : "overflow-hidden"}>
+        <div
+          ref={stage}
+          className={
+            inspect
+              ? "relative max-h-[65svh] overflow-auto"
+              : "relative max-h-[65svh] overflow-hidden"
+          }
+          style={{ aspectRatio: width + "/" + height }}
+        >
           {outside && <p className="text-small p-4">Recording unavailable for this interval</p>}
           <iframe
             hidden={Boolean(outside)}
@@ -274,10 +305,17 @@ function ReplayAttempt({
             tabIndex={-1}
             referrerPolicy="no-referrer"
             srcDoc={html || undefined}
-            className="bg-surface-1 w-full rounded-lg border-0"
+            className="bg-surface-1 block max-w-none border-0"
             style={{
-              aspectRatio: index ? `${index.viewport.width} / ${index.viewport.height}` : "16 / 9",
-              minWidth: inspect ? index?.viewport.width : undefined,
+              width,
+              height,
+              position: inspect ? "relative" : "absolute",
+              left: inspect ? 0 : "50%",
+              top: inspect ? 0 : "50%",
+              transform: inspect
+                ? undefined
+                : "translate(-50%, -50%) scale(var(--replay-scale, 1))",
+              pointerEvents: inspect ? "auto" : "none",
             }}
           />
         </div>

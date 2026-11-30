@@ -30,7 +30,9 @@ window.addEventListener("message", (event: MessageEvent) => {
         resources.push(resource);
         for (const row of rows) row.event = resource.rewrite(row.event);
       }
-      player = new ViewPlayer(root, view);
+      player = new ViewPlayer(root, view, (width, height) => {
+        parent.postMessage({ nonce, kind: "viewport", width, height }, "*");
+      });
       player.setSpeed(data.speed);
       inIsolatedSurface(() => player!.seek(data.t, data.playing));
       send("loaded");

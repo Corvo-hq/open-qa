@@ -9,7 +9,9 @@ import { replayWindow, runTime, cursorAt, type CursorPoint, type ReplayView } fr
 export class ViewPlayer {
   private player?: Replayer;
   private speed = 1;
-  private resize: ResizeObserver;
+  private resize?: ResizeObserver;
+  private frameSize = new MutationObserver(() => this.fit());
+  private reportedSize = "";
   private firstTime = 0;
   private closed = false;
   private readonly points: CursorPoint[];
@@ -17,7 +19,8 @@ export class ViewPlayer {
   private cursor?: HTMLElement;
   constructor(
     private readonly root: HTMLElement,
-    private readonly view: ReplayView
+    private readonly view: ReplayView,
+    private readonly onViewport?: (width: number, height: number) => void
   ) {
     const native = Object.values(view.blocks)
       .flat()
@@ -46,12 +49,15 @@ export class ViewPlayer {
         (p, i, points) => !native.some((n) => n.t >= (points[i - 1]?.t ?? p.t - 250) && n.t <= p.t)
       ),
     ].sort((a, b) => a.t - b.t);
-    this.resize = new ResizeObserver(() => this.fit());
-    this.resize.observe(root);
+    if (!onViewport) {
+      this.resize = new ResizeObserver(() => this.fit());
+      this.resize.observe(root);
+    }
   }
   seek(t: number, playing = false) {
     cancelAnimationFrame(this.animation);
-    this.resize.observe(this.root);
+    this.frameSize.disconnect();
+    this.resize?.observe(this.root);
     const timeline = this.view.timeline;
     if (timeline && t < timeline.openedAt) {
       this.player?.destroy();
@@ -89,6 +95,9 @@ export class ViewPlayer {
     this.firstTime = events[0].timestamp;
     if (playing) this.player.play(offset);
     else this.player.pause(offset);
+    const surface = this.root.querySelector("iframe, [data-rrweb-surface]");
+    if (surface)
+      this.frameSize.observe(surface, { attributes: true, attributeFilter: ["width", "height"] });
     this.fit();
     const wrapper = this.root.querySelector<HTMLElement>(".replayer-wrapper");
     if (wrapper) {
@@ -144,13 +153,21 @@ export class ViewPlayer {
     const wrapper = this.root.querySelector<HTMLElement>(".replayer-wrapper");
     const frame = this.root.querySelector<HTMLIFrameElement>("iframe, [data-rrweb-surface]");
     if (!wrapper || !frame) return;
-    const width = Number(frame.width) || this.view.viewport.width;
-    const height = Number(frame.height) || this.view.viewport.height;
+    const width = Number(frame.getAttribute("width")) || this.view.viewport.width;
+    const height = Number(frame.getAttribute("height")) || this.view.viewport.height;
+    if (!(width > 0 && height > 0 && width <= 32768 && height <= 32768)) return;
     if (frame.hasAttribute("data-rrweb-surface")) {
       frame.style.width = `${width}px`;
       frame.style.height = `${height}px`;
     }
-    const scale = Math.min(1, this.root.clientWidth / width);
+    const size = width + "x" + height;
+    if (this.reportedSize !== size) {
+      this.reportedSize = size;
+      this.onViewport?.(width, height);
+    }
+    wrapper.style.width = width + "px";
+    wrapper.style.height = height + "px";
+    const scale = this.onViewport ? 1 : Math.min(1, this.root.clientWidth / width);
     wrapper.style.transformOrigin = "top left";
     wrapper.style.transform = `scale(${scale})`;
     this.root.style.height = `${height * scale}px`;
@@ -161,7 +178,8 @@ export class ViewPlayer {
       this.player?.destroy();
     } finally {
       this.player = undefined;
-      this.resize.disconnect();
+      this.resize?.disconnect();
+      this.frameSize.disconnect();
     }
   }
 }

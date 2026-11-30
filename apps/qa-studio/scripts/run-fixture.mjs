@@ -95,6 +95,11 @@ export async function runFixture(root, id = "checkout", failureView = "web") {
     },
     {
       type: 3,
+      timestamp: 138000,
+      data: { source: 4, width: 390, height: 844 },
+    },
+    {
+      type: 3,
       timestamp: 139000,
       data: {
         source: 0,
@@ -154,7 +159,7 @@ export async function runFixture(root, id = "checkout", failureView = "web") {
           index: "views/web/index.json",
           browser: "chromium",
           viewport: { width: 1000, height: 560 },
-          segments: [{ document: "doc", firstSeq: 1, lastSeq: 5, missing: [] }],
+          segments: [{ document: "doc", firstSeq: 1, lastSeq: rows.length, missing: [] }],
         },
       ],
       warnings: [],
