@@ -47,7 +47,10 @@ shut down the launcher to cancel it. Reopening the run shows committed events.
 
 Studio holds one execution lock per project root. After an abrupt shutdown,
 inspect the run ID in `.studio-run.lock`, its worker and resource leases before
-manually clearing a stale lock.
+manually clearing a stale lock. Stop first asks the worker to cancel. If it has
+not exited after 15 seconds, Studio kills the worker and retains the lock.
+Check the run’s agent CLI, browser processes and any external resource leases.
+Wait for them to exit or release them before removing the lock.
 
 ## Build, check and pack
 
