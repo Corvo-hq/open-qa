@@ -172,6 +172,14 @@ try {
         );
       });
       const player = page.getByLabel("Run player", { exact: true });
+      const pausedBar = await player
+        .getByRole("region", { name: "Playback controls" })
+        .boundingBox();
+      const pausedStage = await player.locator("[data-replay-stage]").boundingBox();
+      assert.ok(
+        pausedBar.y >= pausedStage.y + pausedStage.height - 1,
+        "paused controls cover the recording"
+      );
       await player.focus();
       await player.press("ArrowLeft");
       await player.press("ArrowRight");

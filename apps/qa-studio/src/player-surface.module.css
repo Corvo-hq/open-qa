@@ -16,6 +16,10 @@
   background: linear-gradient(transparent, rgba(9, 11, 15, 0.85) 45%, rgba(9, 11, 15, 0.96));
   transition: opacity 0.18s;
 }
+.surface[data-playing="false"] .controls {
+  position: relative;
+  background: inherit;
+}
 .surface:has([data-replay-stage]) {
   min-height: 0;
 }

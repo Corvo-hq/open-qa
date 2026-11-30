@@ -310,6 +310,14 @@ try {
   await page.getByRole("button", { name: "Focus view", exact: true }).click();
   await ready(1);
   await page.getByRole("button", { name: "Compare views", exact: true }).click();
+  await page.waitForFunction(() => {
+    const bar = document.querySelector('[aria-label="Playback controls"]').getBoundingClientRect();
+    const stages = [...document.querySelectorAll("[data-replay-stage]")];
+    return (
+      stages.length > 1 &&
+      stages.every((stage) => stage.getBoundingClientRect().bottom <= bar.top + 1)
+    );
+  });
   await ready(4);
   await seek(0);
   await ready(4);

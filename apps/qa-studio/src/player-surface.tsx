@@ -68,7 +68,12 @@ export function PlayerSurface({
   const value = preview ?? time;
   const tip = preview ?? hover;
   return (
-    <div className={styles.surface} ref={surface} data-idle={playing && idle && preview === null}>
+    <div
+      className={styles.surface}
+      ref={surface}
+      data-playing={playing}
+      data-idle={playing && idle && preview === null}
+    >
       {children}
       <section aria-label="Playback controls" className={styles.controls}>
         <div
