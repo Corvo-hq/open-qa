@@ -25,20 +25,28 @@ export function ConfigPage({
     config.targets.find((item) => item.name === target)?.name ?? config.targets[0]?.name ?? "";
   return (
     <>
-      <PageHeader title="Configuration" status="Local, read only" actions={action} />
+      <PageHeader
+        title="Configuration"
+        status="Read from config.yaml. Edit settings in your repository."
+        actions={action}
+      />
       <SectionLayout label="Settings pages" items={settingsItems(projectId, "config")}>
         {config.state === "missing" ? (
           <EmptyState title="Config not found." hint="Restore config.yaml in the repository." />
         ) : (
           <>
-            <h2 className="text-title-s mb-2 font-semibold">Project defaults</h2>
-            <EffectiveSettings settings={config.settings} />
+            <h2 className="text-title-s mb-2 font-semibold">Project</h2>
+            <EffectiveSettings
+              settings={config.settings.filter((setting) =>
+                ["Project", "Time zone"].includes(setting.label)
+              )}
+            />
             <section
               className="border-hairline mt-8 border-t pt-6"
               aria-labelledby="targets-heading"
             >
               <h2 id="targets-heading" className="text-title-s mb-4 font-semibold">
-                Targets
+                Test environments
               </h2>
               {!config.targets.length ? (
                 <EmptyState title="No targets configured." hint="Add a target in config.yaml." />
@@ -68,33 +76,10 @@ export function ConfigPage({
                       <EffectiveSettings
                         settings={[
                           { label: "Test environment", value: item.name, source: item.source },
-                          ...[
-                            ["Access mode", item.access ?? "Default", "access"],
-                            [
-                              "Connected resources",
-                              item.resources.join(", ") || "None configured",
-                              "resource bindings",
-                            ],
-                            [
-                              "Secret binding names",
-                              item.bindings.join(", ") || "None configured",
-                              "secret bindings",
-                            ],
-                            ["Deployed revision", item.revision ?? "Not configured", "revision"],
-                          ].map(([label, value, field]) => ({
-                            label,
-                            value,
-                            source: item.source + "." + field,
-                          })),
                           {
                             label: "URL",
                             value: item.url ?? "Not available",
                             source: `${item.source}.url`,
-                          },
-                          {
-                            label: "Allowed hosts",
-                            value: item.allow.join(", "),
-                            source: `${item.source}.allow`,
                           },
                           {
                             label: "Require production-safe flows",
@@ -105,9 +90,61 @@ export function ConfigPage({
                           },
                         ]}
                       />
+                      <details className="my-4">
+                        <summary className="min-h-11 cursor-pointer font-medium">
+                          Connection details
+                        </summary>
+                        <p className="text-small text-fg-2">
+                          Hosts and resources available to flows in this environment.
+                        </p>
+                        <EffectiveSettings
+                          settings={[
+                            {
+                              label: "Allowed hosts",
+                              value: item.allow.join(", "),
+                              source: `${item.source}.allow`,
+                            },
+                            ...[
+                              ["Access mode", item.access ?? "None configured", "access"],
+                              [
+                                "Connected resources",
+                                item.resources.join(", ") || "None configured",
+                                "systems",
+                              ],
+                              [
+                                "Secret binding names",
+                                item.bindings.join(", ") || "None configured",
+                                "systems.secrets",
+                              ],
+                              ["Deployed revision", item.revision ?? "Not configured", "revision"],
+                            ].map(([label, value, field]) => ({
+                              label,
+                              value,
+                              source: item.source + "." + field,
+                            })),
+                          ]}
+                        />
+                      </details>
                     </TabsContent>
                   ))}
                 </Tabs>
+              )}
+            </section>
+            <section className="border-hairline mt-8 border-t pt-6">
+              <h2 className="text-title-s mb-2 font-semibold">Execution defaults</h2>
+              <p className="text-small text-fg-2">
+                Suites and flows can override these project settings.
+              </p>
+              {config.settings.some(
+                (setting) => !["Project", "Time zone"].includes(setting.label)
+              ) ? (
+                <EffectiveSettings
+                  settings={config.settings.filter(
+                    (setting) => !["Project", "Time zone"].includes(setting.label)
+                  )}
+                />
+              ) : (
+                <p className="text-body mt-2">No project overrides configured.</p>
               )}
             </section>
           </>
