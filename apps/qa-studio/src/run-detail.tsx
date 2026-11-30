@@ -4,7 +4,6 @@ import { RunUsage } from "./run-usage";
 import { RunHeals } from "./run-heals";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
-  Check,
   CircleCheck,
   CircleHelp,
   CircleX,
@@ -132,7 +131,6 @@ export function RunDetailView({
         data.recordings[0]?.view ??
         null
     ),
-    [viewMenu, setViewMenu] = useState(false),
     [focusView, setFocusView] = useState(true),
     [phone, setPhone] = useState<boolean | null>(null);
   const [copyError, setCopyError] = useState(""),
@@ -484,200 +482,199 @@ export function RunDetailView({
         </section>
       )}
       <div className="grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(14rem,22rem)]">
-        <section
-          ref={player}
-          tabIndex={0}
-          aria-label="Run player"
-          onKeyDown={(event) => {
-            if (
-              (event.target === event.currentTarget ||
-                (event.key !== " " &&
-                  event.target instanceof HTMLElement &&
-                  !event.target.closest(
-                    "input,select,textarea,[contenteditable=true],[role=dialog]"
-                  ))) &&
-              [" ", "ArrowLeft", "ArrowRight"].includes(event.key) &&
-              duration > 0
-            ) {
-              event.preventDefault();
-              if (event.key === " ") toggle();
-              else skip(event.key === "ArrowRight" ? 1 : -1);
-            }
+        <Tabs
+          asChild
+          value={activeView ?? ""}
+          onValueChange={(view) => {
+            const value = now();
+            const actor = recordings.find((r) => r.view === view)?.actor;
+            setT(value);
+            setActiveView(view);
+            setStep(undefined);
+            const nextStep = stepAt(data.steps, value, actor);
+            onQuery({
+              t: value,
+              view,
+              ...(nextStep && validId(nextStep) ? { step: nextStep } : {}),
+            });
           }}
-          className="bg-canvas min-w-0 space-y-2 [&:fullscreen]:flex [&:fullscreen]:flex-col"
         >
-          {recordings.length > 0 && (
-            <div className="flex flex-wrap items-center gap-3">
-              <Sheet open={viewMenu} onOpenChange={setViewMenu}>
-                <SheetTrigger asChild>
-                  <Button
-                    variant="secondary"
-                    className="min-h-11 max-w-full"
-                    aria-label={`Recording view ${recording.label}${activeView === failure?.failureView ? " Failure view" : ""}`}
-                  >
-                    <span className="truncate">{recording.label}</span>{" "}
-                    {activeView === failure?.failureView && (
-                      <span className="text-caption text-fg-2">Failure view</span>
-                    )}
-                  </Button>
-                </SheetTrigger>
-                <SheetContent side="bottom">
-                  <SheetHeader>
-                    <SheetTitle>Recording view</SheetTitle>
-                    <SheetDescription>Switch views at the current time.</SheetDescription>
-                  </SheetHeader>
-                  <SheetBody>
-                    {actorRows(recordings).map((row, i) => (
-                      <section key={i} className="space-y-2">
-                        <h3 className="text-small text-fg-2">
-                          {row[0].actor ?? "Unassigned view"}
-                        </h3>
-                        {row.map((r) => (
-                          <Button
-                            key={r.view}
-                            variant="ghost"
-                            className="min-h-11 w-full justify-start"
-                            aria-pressed={r.view === activeView}
-                            onClick={() => {
-                              const value = now();
-                              setT(value);
-                              setActiveView(r.view);
-                              setStep(undefined);
-                              setViewMenu(false);
-                              const nextStep = stepAt(data.steps, value, r.actor);
-                              onQuery({
-                                t: value,
-                                ...(nextStep && validId(nextStep) ? { step: nextStep } : {}),
-                                ...(r.view ? { view: r.view } : {}),
-                              });
-                            }}
-                          >
-                            {r.view === activeView && (
-                              <Check aria-hidden="true" className="size-4" />
-                            )}
-                            <span className="min-w-0 truncate">{r.label}</span>
-                            <span className="text-caption text-fg-2">{r.type}</span>
-                            {r.view === failure?.failureView && (
-                              <span className="text-caption text-fg-2">Failure view</span>
-                            )}
-                          </Button>
-                        ))}
-                      </section>
-                    ))}
-                  </SheetBody>
-                </SheetContent>
-              </Sheet>
-              {phone === false && recordings.length > 1 && (
-                <Button
-                  variant="secondary"
-                  className="min-h-11"
-                  aria-pressed={focusView}
-                  onClick={() => setFocusView(!focusView)}
-                >
-                  {focusView ? "Compare views" : "Focus view"}
-                </Button>
-              )}
-            </div>
-          )}
-          <PlayerSurface
-            now={now}
-            skip={skip}
-            data={data}
-            interval={interval}
-            live={live}
-            playing={playing}
-            fullscreen={fullscreen}
-            fullscreenButton={fullscreenButton}
-            onFullscreen={async () => {
-              try {
-                if (document.fullscreenElement) await document.exitFullscreen();
-                else await player.current?.requestFullscreen();
-              } catch {
-                setNotice("Full screen unavailable in this browser.");
+          <section
+            ref={player}
+            tabIndex={0}
+            aria-label="Run player"
+            onKeyDown={(event) => {
+              if (
+                (event.target === event.currentTarget ||
+                  (event.key !== " " &&
+                    event.target instanceof HTMLElement &&
+                    !event.target.closest(
+                      "input,select,textarea,[contenteditable=true],[role=dialog],[role=tablist]"
+                    ))) &&
+                [" ", "ArrowLeft", "ArrowRight"].includes(event.key) &&
+                duration > 0
+              ) {
+                event.preventDefault();
+                if (event.key === " ") toggle();
+                else skip(event.key === "ArrowRight" ? 1 : -1);
               }
             }}
-            speed={speed}
-            onSpeed={(next) => {
-              const value = now();
-              clock.current = { ...clock.current, t: value, at: performance.now(), speed: next };
-              setT(value);
-              setSpeed(next);
-            }}
-            toggle={toggle}
-            seek={seek}
-            time={t}
-            duration={duration}
-            options={
-              <ActionSheet label="More" title="Playback options">
-                <SheetDescription>Navigate this recording.</SheetDescription>
-                <Button variant="ghost" onClick={() => skip(-1)}>
-                  Back 5s
-                </Button>
-                <Button variant="ghost" onClick={() => skip(1)}>
-                  Forward 5s
-                </Button>
-                {duration > 0 && <TimeField duration={duration} onSeek={seek} />}
-              </ActionSheet>
-            }
+            className="bg-canvas min-w-0 space-y-2 [&:fullscreen]:flex [&:fullscreen]:flex-col"
           >
-            {phone === null ? (
-              <p role="status" className="text-small text-fg-2">
-                Loading recording…
-              </p>
-            ) : phone || focusView || recordings.length < 2 ? (
-              <ReplayViewPanel
-                key={recording.view ?? "unavailable"}
-                base={base}
-                recording={recording.view ? recording : activeView ? recording : data.recording}
-                t={t}
-                playing={playing}
-                speed={speed}
-                seekVersion={version}
-                onFailure={keepPlaying}
-              />
-            ) : (
-              <div className="grid min-w-0 gap-4 md:grid-cols-2">
-                {actorRows(recordings).map((row, i) => (
-                  <section
-                    key={i}
-                    aria-label={row[0].actor ?? "Unassigned view"}
-                    className={
-                      row.length > 1 ? "min-w-0 space-y-3 md:col-span-2" : "min-w-0 space-y-3"
-                    }
-                  >
-                    <h2 className="text-small bg-canvas text-fg-2 px-2">
-                      {row[0].actor ?? "Unassigned view"}
-                    </h2>
-                    <div
-                      className={
-                        row.length > 1 ? "grid min-w-0 gap-4 md:grid-cols-2" : "grid min-w-0 gap-4"
-                      }
-                    >
-                      {row.map((r) => (
-                        <ReplayViewPanel
+            {recordings.length > 1 && (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <TabsList
+                  aria-label="Recording views"
+                  className="bg-surface-1 border-hairline max-w-full gap-0.5 rounded-lg border p-1"
+                >
+                  {recordings.map(
+                    (r) =>
+                      r.view && (
+                        <TabsTrigger
                           key={r.view}
-                          base={base}
-                          recording={r}
-                          t={t}
-                          playing={playing}
-                          speed={speed}
-                          seekVersion={version}
-                          onFailure={keepPlaying}
-                        />
-                      ))}
-                    </div>
-                  </section>
-                ))}
+                          value={r.view}
+                          className="text-small data-[state=active]:bg-canvas min-h-10 max-w-full rounded-md px-3 whitespace-normal data-[state=active]:shadow-sm"
+                        >
+                          <span className="wrap-anywhere">
+                            {r.actor && !r.label.startsWith(r.actor + ".") && r.label !== r.actor
+                              ? r.actor + ": "
+                              : ""}
+                            {r.label}
+                          </span>
+                          {r.view === failure?.failureView && (
+                            <span className="sr-only">Failure view</span>
+                          )}
+                        </TabsTrigger>
+                      )
+                  )}
+                </TabsList>
+                {phone === false && recordings.length > 1 && (
+                  <Button
+                    variant="secondary"
+                    className="min-h-11"
+                    aria-pressed={focusView}
+                    onClick={() => setFocusView(!focusView)}
+                  >
+                    {focusView ? "Compare views" : "Focus view"}
+                  </Button>
+                )}
               </div>
             )}
-          </PlayerSurface>
-          <p className="text-small text-fg-2" aria-label="Replay caption">
-            {data.steps
-              .filter((s) => s.seek <= t && (s.end === null || s.end >= t))
-              .map((s) => `${s.actor}: ${s.name}`)
-              .join(", ") || "No step at this time"}
-          </p>
-        </section>
+            <TabsContent
+              forceMount
+              value={activeView ?? ""}
+              role={recordings.length > 1 ? "tabpanel" : "presentation"}
+              tabIndex={-1}
+              className="contents"
+            >
+              <PlayerSurface
+                now={now}
+                skip={skip}
+                data={data}
+                interval={interval}
+                live={live}
+                playing={playing}
+                fullscreen={fullscreen}
+                fullscreenButton={fullscreenButton}
+                onFullscreen={async () => {
+                  try {
+                    if (document.fullscreenElement) await document.exitFullscreen();
+                    else await player.current?.requestFullscreen();
+                  } catch {
+                    setNotice("Full screen unavailable in this browser.");
+                  }
+                }}
+                speed={speed}
+                onSpeed={(next) => {
+                  const value = now();
+                  clock.current = {
+                    ...clock.current,
+                    t: value,
+                    at: performance.now(),
+                    speed: next,
+                  };
+                  setT(value);
+                  setSpeed(next);
+                }}
+                toggle={toggle}
+                seek={seek}
+                time={t}
+                duration={duration}
+                options={
+                  <ActionSheet label="More" title="Playback options">
+                    <SheetDescription>Navigate this recording.</SheetDescription>
+                    <Button variant="ghost" onClick={() => skip(-1)}>
+                      Back 5s
+                    </Button>
+                    <Button variant="ghost" onClick={() => skip(1)}>
+                      Forward 5s
+                    </Button>
+                    {duration > 0 && <TimeField duration={duration} onSeek={seek} />}
+                  </ActionSheet>
+                }
+              >
+                {phone === null ? (
+                  <p role="status" className="text-small text-fg-2">
+                    Loading recording…
+                  </p>
+                ) : phone || focusView || recordings.length < 2 ? (
+                  <ReplayViewPanel
+                    key={recording.view ?? "unavailable"}
+                    base={base}
+                    recording={recording.view ? recording : activeView ? recording : data.recording}
+                    t={t}
+                    playing={playing}
+                    speed={speed}
+                    seekVersion={version}
+                    onFailure={keepPlaying}
+                  />
+                ) : (
+                  <div className="grid min-w-0 gap-4 md:grid-cols-2">
+                    {actorRows(recordings).map((row, i) => (
+                      <section
+                        key={i}
+                        aria-label={row[0].actor ?? "Unassigned view"}
+                        className={
+                          row.length > 1 ? "min-w-0 space-y-3 md:col-span-2" : "min-w-0 space-y-3"
+                        }
+                      >
+                        <h2 className="text-small bg-canvas text-fg-2 px-2">
+                          {row[0].actor ?? "Unassigned view"}
+                        </h2>
+                        <div
+                          className={
+                            row.length > 1
+                              ? "grid min-w-0 gap-4 md:grid-cols-2"
+                              : "grid min-w-0 gap-4"
+                          }
+                        >
+                          {row.map((r) => (
+                            <ReplayViewPanel
+                              key={r.view}
+                              base={base}
+                              recording={r}
+                              t={t}
+                              playing={playing}
+                              speed={speed}
+                              seekVersion={version}
+                              onFailure={keepPlaying}
+                            />
+                          ))}
+                        </div>
+                      </section>
+                    ))}
+                  </div>
+                )}
+              </PlayerSurface>
+            </TabsContent>
+            <p className="text-small text-fg-2" aria-label="Replay caption">
+              {data.steps
+                .filter((s) => s.seek <= t && (s.end === null || s.end >= t))
+                .map((s) => `${s.actor}: ${s.name}`)
+                .join(", ") || "No step at this time"}
+            </p>
+          </section>
+        </Tabs>
         <section aria-labelledby="steps-title" className="min-w-0">
           <div className="flex flex-wrap gap-1">
             <Button

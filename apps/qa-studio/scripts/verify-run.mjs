@@ -428,16 +428,12 @@ try {
   );
   await page.getByText("checkout", { exact: true }).last().waitFor();
   await visit("checkout", "?view=missing&t=5000");
-  await page.getByText("This view is not available.", { exact: true }).waitFor();
-  await page.getByRole("button", { name: "View: missing", exact: true }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "web", exact: true }).click();
-  check(
-    "view selection retains time",
-    new URL(page.url()).searchParams.get("view") === "web" &&
-      new URL(page.url()).searchParams.get("t") === "5000"
-  );
-  await close();
   await ready();
+  check(
+    "stale single-view link opens the available recording",
+    (await page.locator('iframe[title="web recording"]').count()) === 1 &&
+      (await page.getByRole("tablist", { name: "Recording views" }).count()) === 0
+  );
   await visit("no-failure");
   await page.getByText("Failure time not recorded. Starting at 00:00.", { exact: true }).waitFor();
   check(

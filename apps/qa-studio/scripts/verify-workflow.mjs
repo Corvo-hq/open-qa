@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
+import { multiViewFixture } from "./multi-view-fixture.mjs";
 import { runFixture } from "./run-fixture.mjs";
 
 const output = resolve(process.argv[2]),
@@ -29,6 +30,7 @@ await writeFile(
   "key: checkout\nname: Checkout\nstory: Confirm a workshop reservation\nactors: { guest: {views: [page]} }\nviews: {page: {surface: web}}\nsteps: [{do: Reserve a place}]\n"
 );
 await runFixture(root, "example");
+await multiViewFixture(root);
 const child = spawn(
   process.execPath,
   [
@@ -177,7 +179,7 @@ try {
       await page.getByText(/on this machine only/).waitFor();
       await capture("share");
       await page.keyboard.press("Escape");
-      await page.getByRole("button", { name: /^Recording view web\b/ }).waitFor();
+      assert.equal(await page.getByRole("tablist", { name: "Recording views" }).count(), 0);
       await recordingFrame.waitForFunction(() => innerWidth === 1000 && innerHeight === 560);
       await recordingFrame.waitForFunction(() => {
         const panel = document
@@ -300,6 +302,19 @@ try {
       await page.getByRole("tab", { name: "Cost", exact: true }).click();
       await page.getByRole("tabpanel", { name: "Cost" }).waitFor();
       await capture("cost");
+      await page.goto(base + "/runs/multi?t=4100");
+      const views = page.getByRole("tablist", { name: "Recording views" });
+      await views.getByRole("tab", { name: "alice.email", exact: true }).click();
+      if (width === 1440) await page.getByRole("button", { name: "Compare views" }).click();
+      await page.waitForFunction(
+        (count) =>
+          [...document.querySelectorAll('[role="status"]')].filter(
+            (node) => node.textContent === "Recording ready"
+          ).length === count,
+        width === 1440 ? 4 : 1
+      );
+      await views.scrollIntoViewIfNeeded();
+      await capture("views");
     }
   await page.goto(base + "/settings/environment");
   await page

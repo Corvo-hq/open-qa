@@ -142,9 +142,11 @@ try {
     await page.keyboard.press("Escape");
   };
   const select = async (name) => {
-    await page.getByRole("button", { name: /^Recording view / }).click();
-    await page.getByRole("dialog").getByRole("button").filter({ hasText: name }).click();
-    await page.getByRole("dialog").waitFor({ state: "hidden" });
+    await page
+      .getByRole("tablist", { name: "Recording views" })
+      .getByRole("tab")
+      .filter({ hasText: name })
+      .click();
     await page.locator(`iframe[title="${name} recording"]`).waitFor();
   };
   const clocks = async () =>
@@ -216,20 +218,18 @@ try {
     )
   );
   await page.keyboard.press("Escape");
-  // Opening with the keyboard restores focus, traps Tab and closes with Escape.
-  await page.getByRole("button", { name: /^Recording view / }).focus();
-  await page.keyboard.press("Enter");
-  await page.keyboard.press("Tab");
+  await page.waitForFunction(() => document.activeElement?.textContent?.trim() === "Share");
+  const tabs = page.getByRole("tablist", { name: "Recording views" });
+  const selected = tabs.getByRole("tab", { selected: true });
+  await selected.focus();
+  const prior = await selected.innerText();
+  await page.keyboard.press("ArrowRight");
+  await tabs.getByRole("tab", { name: prior, exact: true, selected: false }).waitFor();
+  await ready(1);
   check(
-    "view sheet traps focus",
-    await page.getByRole("dialog").evaluate((d) => d.contains(document.activeElement))
-  );
-  await page.keyboard.press("Escape");
-  check(
-    "view sheet restores focus",
-    await page
-      .getByRole("button", { name: /^Recording view / })
-      .evaluate((e) => e === document.activeElement)
+    "arrow selects an adjacent view and retains keyboard focus",
+    prior !== (await selected.innerText()) &&
+      (await selected.evaluate((e) => e === document.activeElement))
   );
   const switchStarted = performance.now();
   for (let i = 0; i < 20; i++) {
