@@ -311,7 +311,7 @@ function SavedDiagnostics({
         Refresh rereads the saved report. To check this environment again, run the command below.
       </p>
       <CopyCommand
-        args={["pnpm", "qa", "doctor", "--save", "--root", data.qaRoot, "--target", selected]}
+        args={["open-qa", "doctor", "--save", "--root", data.qaRoot, "--target", selected]}
       />
     </>
   );

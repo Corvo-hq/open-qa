@@ -149,6 +149,11 @@ try {
       await page.getByRole("tabpanel", { name: "Cost" }).waitFor();
       await capture("cost");
     }
+  await page.goto(base + "/settings/environment");
+  await page
+    .locator("code")
+    .filter({ hasText: /^open-qa doctor --save / })
+    .waitFor();
   const orphanId = "run_00000000-0000-4000-8000-000000000001";
   const orphan = await runFixture(root, orphanId);
   const metadataPath = join(orphan.directory, "run.json");
