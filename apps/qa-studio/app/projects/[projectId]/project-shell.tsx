@@ -18,7 +18,7 @@ export function ProjectShell({
   const [title, setTitle] = useState("Flow");
   const [actions, setActions] = useState<ReactNode>(null);
   const first = path[0] ?? "runs";
-  const section = first === "flows" || first === "settings" || first === "design" ? first : "runs";
+  const section = first === "flows" || first === "settings" ? first : "runs";
   return (
     <DetailTitleContext value={setTitle}>
       <DetailActionsContext value={setActions}>
@@ -26,23 +26,11 @@ export function ProjectShell({
           projectId={projectId}
           section={section}
           detail={
-            path.length > 1
+            path.length > 1 && section !== "settings"
               ? {
-                  title:
-                    section === "settings"
-                      ? path[1] === "environment"
-                        ? "Environment"
-                        : path[1] === "runtime"
-                          ? "Runtime & stage"
-                          : "Config"
-                      : title,
+                  title,
                   actions,
-                  backLabel:
-                    section === "settings"
-                      ? "Back to Settings"
-                      : section === "runs"
-                        ? "Back to Runs"
-                        : "Back to Flows",
+                  backLabel: section === "runs" ? "Back to Runs" : "Back to Flows",
                   onBack: () => {
                     if (section === "runs") {
                       const search = lastRunsSearch(projectId);
@@ -52,16 +40,14 @@ export function ProjectShell({
                     router.push(
                       studioUrl(
                         projectId,
-                        section === "settings" ? "settings" : "flows",
+                        "flows",
                         undefined,
-                        section === "settings"
-                          ? {}
-                          : (Object.fromEntries(
-                              ["q", "suite", "tag", "target"].flatMap((key) => {
-                                const value = params.get(key);
-                                return value ? [[key, value.slice(0, 256)]] : [];
-                              })
-                            ) as LinkQuery)
+                        Object.fromEntries(
+                          ["q", "suite", "tag", "target"].flatMap((key) => {
+                            const value = params.get(key);
+                            return value ? [[key, value.slice(0, 256)]] : [];
+                          })
+                        ) as LinkQuery
                       )
                     );
                   },

@@ -641,7 +641,7 @@ export function RunDetailView({
       </section>
       <section aria-labelledby="usage-title" className="space-y-3">
         <h2 id="usage-title" className="text-title-s font-semibold">
-          Usage
+          Cost
         </h2>
         <RunUsage usage={data.usage} access={data.modelAccess} breakdown={data.usageBreakdown} />
       </section>

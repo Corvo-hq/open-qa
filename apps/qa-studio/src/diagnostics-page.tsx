@@ -9,7 +9,6 @@ import { formatZoned } from "@/ui/lib/format-time";
 import { ReadBoundary } from "./read-boundary";
 import { Choice, EffectiveSettings } from "./catalog-controls";
 import { settingsItems } from "./settings-nav";
-import { studioUrl } from "./urls";
 import type { ReadResult } from "./port";
 import type { Configuration } from "./catalog-types";
 import type { Diagnostics } from "./diagnostics-types";
@@ -66,12 +65,7 @@ export function DiagnosticsPage({
       : result;
   return (
     <>
-      <PageHeader
-        title={title}
-        status="Local, read only"
-        actions={action}
-        back={{ href: studioUrl(projectId, "settings"), label: "Settings" }}
-      />
+      <PageHeader title={title} status="Local, read only" actions={action} />
       <SectionLayout label="Settings pages" items={settingsItems(projectId, section)}>
         {section === "runtime" && (
           <section className="mb-8" aria-labelledby="configured-heading">

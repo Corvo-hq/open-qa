@@ -70,9 +70,10 @@ export function RunsList({
                     )}
                   </div>
                   {row.evidenceUnavailable ? (
-                    <p className="text-small text-fg-2">Usage and heal evidence unavailable.</p>
+                    <p className="text-small text-fg-2">Cost and heal evidence unavailable.</p>
                   ) : (
                     <RunUsage
+                      compact
                       usage={row.usage}
                       access={row.modelAccess}
                       breakdown={row.usageBreakdown}
@@ -111,9 +112,10 @@ export function RunsList({
                   {row.healed && <HealedBadge />}
                   <span className="w-full">
                     {row.evidenceUnavailable ? (
-                      "Usage and heal evidence unavailable."
+                      "Cost and heal evidence unavailable."
                     ) : (
                       <RunUsage
+                        compact
                         usage={row.usage}
                         access={row.modelAccess}
                         breakdown={row.usageBreakdown}

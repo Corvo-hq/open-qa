@@ -1,17 +1,13 @@
 import { DiagnosticsAdapter } from "../../../../src/diagnostics-adapter";
 import { DiagnosticsScreen } from "../diagnostics-screen";
 import { cookies } from "next/headers";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { localConfig } from "../../../../src/local-config";
 import { cookieName, verifyCookie } from "../../../../src/security.mjs";
-import { FileStudioAdapter } from "../../../../src/file-adapter";
-import { ShellPage } from "../../../../src/shell-page";
-import { DesignPage } from "../../../../src/design-page";
 import { RunsPage } from "../../../../src/runs-page";
-import { SettingsIndex } from "../../../../src/config-page";
 import { CatalogAdapter } from "../../../../src/catalog-adapter";
 import { lifecycleReader } from "../../../../src/lifecycle-reader";
-import { validId } from "../../../../src/urls";
+import { validId, studioUrl } from "../../../../src/urls";
 import { CatalogScreen } from "../catalog-screen";
 import { RunScreen } from "../run-screen";
 import { RunAdapter } from "../../../../src/run-adapter";
@@ -39,6 +35,8 @@ export default async function Page({
     (section !== "runs" && section !== "flows" && section !== "settings" && section !== "design")
   )
     notFound();
+  if (section === "design") redirect(studioUrl(projectId, "runs"));
+  if (section === "settings" && !path[1]) redirect(studioUrl(projectId, "settings", "config"));
   const context = { principal: "local-owner", projectId } as const;
   if (section === "runs" && path[1])
     return (
@@ -76,32 +74,13 @@ export default async function Page({
     );
   }
   if (section === "settings")
-    return path[1] === "config" ? (
+    return (
       <CatalogScreen
         key="config"
         projectId={projectId}
         section="config"
         result={await catalog.configuration(context)}
       />
-    ) : (
-      <SettingsIndex projectId={projectId} />
     );
-  const overview =
-    section === "design" || section === "runs"
-      ? undefined
-      : await new FileStudioAdapter(config.qaRoot, config.projectId).overview({
-          principal: "local-owner",
-          projectId,
-        });
-  return (
-    <>
-      {section === "design" ? (
-        <DesignPage />
-      ) : section === "runs" ? (
-        <RunsPage projectId={projectId} />
-      ) : (
-        <ShellPage projectId={projectId} section={section} overview={overview!} />
-      )}
-    </>
-  );
+  return <RunsPage projectId={projectId} />;
 }

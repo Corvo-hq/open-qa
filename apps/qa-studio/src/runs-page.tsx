@@ -236,7 +236,7 @@ function RunsContent({ projectId, query }: { projectId: string; query: RunsQuery
                   <p>
                     Older runs use {data.timeZone}
                     {data.timeZoneFallback ? " (fallback)" : ""}. Recorded runs use their saved time
-                    zone. Usage is shown when recorded.
+                    zone. Cost is shown when recorded.
                   </p>
                 </div>
               </>
