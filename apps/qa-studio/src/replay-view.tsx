@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReplayIndex, ReplayEvent } from "@corvo/qa-engine/protocol";
 import type { ReplayView } from "@corvo/qa-replay";
 import type { ReportAssets } from "@corvo/qa-replay/resources";
+import { Scan, Shrink } from "lucide-react";
 import { Button } from "@/ui/components/button";
 
 import { frameHtml, frameMessage } from "./replay-frame";
@@ -267,25 +268,25 @@ function ReplayAttempt({
     timeline && (t < timeline.openedAt || (timeline.closedAt != null && t > timeline.closedAt));
   const problem = error || selectionError;
   return (
-    <section
-      aria-label={`Recording: ${recording.label}`}
-      className="border-hairline min-w-0 border-y py-4"
-    >
-      <div className="mb-3 flex items-center justify-between gap-3">
-        <p className="text-small text-fg-2 wrap-anywhere">{recording.label}</p>
+    <section aria-label={`Recording: ${recording.label}`} className="relative min-w-0">
+      <div className="absolute right-2 top-2 z-1">
         {view && !problem && (
           <Button
             variant="ghost"
             aria-pressed={inspect}
-            className="min-h-11"
+            aria-label={inspect ? "Fit" : "Original size"}
+            title={inspect ? "Fit" : "Original size"}
+            data-replay-size=""
+            size="icon-sm"
+            className="bg-canvas/80"
             onClick={() => setInspect(!inspect)}
           >
-            {inspect ? "Fit" : "Original size"}
+            {inspect ? <Shrink /> : <Scan />}
           </Button>
         )}
       </div>
       {recording.state !== "available" || problem ? (
-        <div className="bg-surface-1 flex flex-col items-center justify-center gap-2 rounded-lg p-6 text-center">
+        <div className="bg-surface-1 flex min-h-52 flex-col items-center justify-center gap-2 rounded-lg p-6 text-center">
           <p className="text-body">
             {problem ||
               (recording.state === "missing"
@@ -302,6 +303,7 @@ function ReplayAttempt({
       ) : (
         <div
           ref={stage}
+          data-replay-stage=""
           className={
             inspect
               ? "relative max-h-[65svh] overflow-auto"
@@ -333,7 +335,7 @@ function ReplayAttempt({
           />
         </div>
       )}
-      <p role="status" className="text-caption text-fg-3 mt-2">
+      <p role="status" className="sr-only">
         {problem || recording.state !== "available" ? "Recording unavailable" : status}
       </p>
       {(recording.warning || index?.warning) && (

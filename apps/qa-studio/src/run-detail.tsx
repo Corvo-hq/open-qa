@@ -20,6 +20,7 @@ import { StatusPill } from "@/ui/kit/status-pill";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/ui/kit/tabs";
 import { formatZoned } from "@/ui/lib/format-time";
 import { actorRows } from "@corvo/qa-replay";
+import { PlayerSurface } from "./player-surface";
 import { ReplayViewPanel, readJson } from "./replay-view";
 import { parseTime, timeLabel, stepAt } from "./run-time";
 import { studioUrl, validId, type LinkQuery } from "./urls";
@@ -121,8 +122,7 @@ export function RunDetailView({
     ),
     [viewMenu, setViewMenu] = useState(false),
     [focusView, setFocusView] = useState(true),
-    [phone, setPhone] = useState<boolean | null>(null),
-    [preview, setPreview] = useState<number | null>(null);
+    [phone, setPhone] = useState<boolean | null>(null);
   const [copyError, setCopyError] = useState(""),
     [downloadError, setDownloadError] = useState(""),
     [notice, setNotice] = useState(""),
@@ -216,7 +216,6 @@ export function RunDetailView({
     clock.current = { ...clock.current, t: value, at: performance.now(), playing: false };
     setPlaying(false);
     setT(value);
-    setPreview(null);
     setStep(stepId);
     setVersion((v) => v + 1);
     onQuery({
@@ -226,8 +225,8 @@ export function RunDetailView({
     });
   };
   const toggle = () => {
-    const value = now(),
-      next = !clock.current.playing;
+    const next = !clock.current.playing,
+      value = next && now() >= duration ? 0 : now();
     if (next) setStep(undefined);
     clock.current = { ...clock.current, t: value, at: performance.now(), playing: next };
     setT(value);
@@ -357,29 +356,6 @@ export function RunDetailView({
   const currentIndex = data.steps.findIndex((s) => s.id === step);
   const previousStep = data.steps[currentIndex - 1],
     nextStep = data.steps[currentIndex + 1];
-  const speedControl = (
-    <label className="text-small flex min-h-11 items-center justify-between gap-4">
-      Speed
-      <select
-        aria-label="Playback speed"
-        className="border-control-border bg-surface-2 min-h-11 rounded-md border px-3"
-        value={speed}
-        onChange={(e) => {
-          const value = now(),
-            next = Number(e.target.value);
-          clock.current = { ...clock.current, t: value, at: performance.now(), speed: next };
-          setT(value);
-          setSpeed(next);
-        }}
-      >
-        {[0.5, 1, 1.5, 2].map((n) => (
-          <option value={n} key={n}>
-            {n}×
-          </option>
-        ))}
-      </select>
-    </label>
-  );
   return (
     <div className="min-w-0 space-y-6 pb-6">
       <PageHeader title={data.title} back={{ href: studioUrl(projectId, "runs"), label: "Runs" }} />
@@ -445,12 +421,22 @@ export function RunDetailView({
           tabIndex={0}
           aria-label="Run player"
           onKeyDown={(event) => {
-            if (event.target === event.currentTarget && event.key === " " && duration > 0) {
+            if (
+              (event.target === event.currentTarget ||
+                (event.key !== " " &&
+                  event.target instanceof HTMLElement &&
+                  !event.target.closest(
+                    "input,select,textarea,[contenteditable=true],[role=dialog]"
+                  ))) &&
+              [" ", "ArrowLeft", "ArrowRight"].includes(event.key) &&
+              duration > 0
+            ) {
               event.preventDefault();
-              toggle();
+              if (event.key === " ") toggle();
+              else seek(now() + (event.key === "ArrowRight" ? 5000 : -5000));
             }
           }}
-          className="border-hairline bg-surface-1 min-w-0 space-y-2 rounded-lg border p-3 fullscreen:overflow-auto"
+          className="bg-canvas min-w-0 space-y-2 fullscreen:overflow-auto"
         >
           {recordings.length > 0 && (
             <div className="flex flex-wrap items-center gap-3">
@@ -513,21 +499,6 @@ export function RunDetailView({
                   </SheetBody>
                 </SheetContent>
               </Sheet>
-              <Button
-                ref={fullscreenButton}
-                variant="ghost"
-                className="min-h-11"
-                onClick={async () => {
-                  try {
-                    if (document.fullscreenElement) await document.exitFullscreen();
-                    else await player.current?.requestFullscreen();
-                  } catch {
-                    setNotice("Full screen unavailable in this browser.");
-                  }
-                }}
-              >
-                {fullscreen ? "Exit full screen" : "Full screen"}
-              </Button>
               {phone === false && recordings.length > 1 && (
                 <Button
                   variant="secondary"
@@ -540,198 +511,100 @@ export function RunDetailView({
               )}
             </div>
           )}
-          {phone === null ? (
-            <p role="status" className="text-small text-fg-2">
-              Loading recording…
-            </p>
-          ) : phone || focusView || recordings.length < 2 ? (
-            <ReplayViewPanel
-              key={recording.view ?? "unavailable"}
-              base={base}
-              recording={recording.view ? recording : activeView ? recording : data.recording}
-              t={t}
-              playing={playing}
-              speed={speed}
-              seekVersion={version}
-              onFailure={keepPlaying}
-            />
-          ) : (
-            <div className="grid min-w-0 gap-4 md:grid-cols-2">
-              {actorRows(recordings).map((row, i) => (
-                <section
-                  key={i}
-                  aria-label={row[0].actor ?? "Unassigned view"}
-                  className={
-                    row.length > 1 ? "min-w-0 space-y-3 md:col-span-2" : "min-w-0 space-y-3"
-                  }
-                >
-                  <h2 className="text-small text-fg-2">{row[0].actor ?? "Unassigned view"}</h2>
-                  <div
+          <PlayerSurface
+            data={data}
+            interval={interval}
+            live={live}
+            playing={playing}
+            fullscreen={fullscreen}
+            fullscreenButton={fullscreenButton}
+            onFullscreen={async () => {
+              try {
+                if (document.fullscreenElement) await document.exitFullscreen();
+                else await player.current?.requestFullscreen();
+              } catch {
+                setNotice("Full screen unavailable in this browser.");
+              }
+            }}
+            speed={speed}
+            onSpeed={(next) => {
+              const value = now();
+              clock.current = { ...clock.current, t: value, at: performance.now(), speed: next };
+              setT(value);
+              setSpeed(next);
+            }}
+            toggle={toggle}
+            seek={seek}
+            time={t}
+            duration={duration}
+            options={
+              <ActionSheet label="More" title="Playback options">
+                <SheetDescription>Navigate this recording.</SheetDescription>
+                <Button variant="ghost" onClick={() => seek(now() - 5000)}>
+                  Back 5s
+                </Button>
+                <Button variant="ghost" onClick={() => seek(now() + 5000)}>
+                  Forward 5s
+                </Button>
+                {duration > 0 && <TimeField duration={duration} onSeek={seek} />}
+              </ActionSheet>
+            }
+          >
+            {phone === null ? (
+              <p role="status" className="text-small text-fg-2">
+                Loading recording…
+              </p>
+            ) : phone || focusView || recordings.length < 2 ? (
+              <ReplayViewPanel
+                key={recording.view ?? "unavailable"}
+                base={base}
+                recording={recording.view ? recording : activeView ? recording : data.recording}
+                t={t}
+                playing={playing}
+                speed={speed}
+                seekVersion={version}
+                onFailure={keepPlaying}
+              />
+            ) : (
+              <div className="grid min-w-0 gap-4 md:grid-cols-2">
+                {actorRows(recordings).map((row, i) => (
+                  <section
+                    key={i}
+                    aria-label={row[0].actor ?? "Unassigned view"}
                     className={
-                      row.length > 1 ? "grid min-w-0 gap-4 md:grid-cols-2" : "grid min-w-0 gap-4"
+                      row.length > 1 ? "min-w-0 space-y-3 md:col-span-2" : "min-w-0 space-y-3"
                     }
                   >
-                    {row.map((r) => (
-                      <ReplayViewPanel
-                        key={r.view}
-                        base={base}
-                        recording={r}
-                        t={t}
-                        playing={playing}
-                        speed={speed}
-                        seekVersion={version}
-                        onFailure={keepPlaying}
-                      />
-                    ))}
-                  </div>
-                </section>
-              ))}
-            </div>
-          )}
+                    <h2 className="text-small text-fg-2">{row[0].actor ?? "Unassigned view"}</h2>
+                    <div
+                      className={
+                        row.length > 1 ? "grid min-w-0 gap-4 md:grid-cols-2" : "grid min-w-0 gap-4"
+                      }
+                    >
+                      {row.map((r) => (
+                        <ReplayViewPanel
+                          key={r.view}
+                          base={base}
+                          recording={r}
+                          t={t}
+                          playing={playing}
+                          speed={speed}
+                          seekVersion={version}
+                          onFailure={keepPlaying}
+                        />
+                      ))}
+                    </div>
+                  </section>
+                ))}
+              </div>
+            )}
+          </PlayerSurface>
           <p className="text-small text-fg-2" aria-label="Replay caption">
             {data.steps
               .filter((s) => s.seek <= t && (s.end === null || s.end >= t))
               .map((s) => `${s.actor}: ${s.name}`)
               .join(", ") || "No step at this time"}
           </p>
-          {(duration > 0 || recordings.length > 0) && (
-            <section aria-label="Playback controls" className="space-y-3">
-              <label className="sr-only" htmlFor="playback-position">
-                Playback position
-              </label>
-              <div aria-hidden="true" className="relative h-2">
-                {duration > 0 &&
-                  data.inactivity?.map((g) => (
-                    <span
-                      key={g.start}
-                      title={`Skipping inactivity: ${timeLabel(g.start)}–${timeLabel(g.end)}`}
-                      className="bg-fg-3 absolute inset-y-0 opacity-40"
-                      style={{
-                        left: (100 * g.start) / duration + "%",
-                        width: (100 * (g.end - g.start)) / duration + "%",
-                      }}
-                    />
-                  ))}
-                {interval && duration > 0 && (
-                  <>
-                    <span
-                      title="Before this view opened"
-                      className="bg-surface-3 absolute inset-y-0 left-0"
-                      style={{ width: Math.min(100, (100 * interval.openedAt) / duration) + "%" }}
-                    />
-                    {interval.closedAt !== null && (
-                      <span
-                        title="After this view closed"
-                        className="bg-surface-3 absolute inset-y-0 right-0"
-                        style={{
-                          width: Math.max(0, 100 * (1 - interval.closedAt / duration)) + "%",
-                        }}
-                      />
-                    )}
-                  </>
-                )}
-                {duration > 0 &&
-                  data.steps.map((entry, i) => (
-                    <span
-                      key={i}
-                      title={entry.name}
-                      className="bg-fg-3 absolute h-2 w-px"
-                      style={{ left: Math.min(100, (entry.seek / duration) * 100) + "%" }}
-                    />
-                  ))}
-                {duration > 0 && failure?.failure != null && (
-                  <span
-                    className="text-danger absolute -top-1 text-micro"
-                    style={{ left: Math.min(98, (failure.failure / duration) * 100) + "%" }}
-                  >
-                    ◆
-                  </span>
-                )}
-              </div>
-              <input
-                disabled={duration <= 0}
-                id="playback-position"
-                type="range"
-                min={0}
-                max={duration}
-                step={1}
-                value={preview ?? t}
-                aria-valuetext={`${timeLabel(preview ?? t, true)} of ${timeLabel(duration, true)}`}
-                className="accent-fg min-h-11 w-full touch-pan-y"
-                onChange={(e) => setPreview(Number(e.target.value))}
-                onPointerUp={(e) => seek(Number(e.currentTarget.value))}
-                onPointerCancel={() => setPreview(null)}
-                onKeyDown={(e) => {
-                  const d = e.shiftKey ? 5000 : 1000;
-                  if (
-                    [
-                      "ArrowRight",
-                      "ArrowUp",
-                      "ArrowLeft",
-                      "ArrowDown",
-                      "Home",
-                      "End",
-                      " ",
-                    ].includes(e.key)
-                  ) {
-                    e.preventDefault();
-                    if (e.key === " ") toggle();
-                    else
-                      seek(
-                        e.key === "Home"
-                          ? 0
-                          : e.key === "End"
-                            ? duration
-                            : now() + (["ArrowRight", "ArrowUp"].includes(e.key) ? d : -d)
-                      );
-                  }
-                }}
-              />
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  variant="secondary"
-                  className="min-h-11"
-                  onClick={toggle}
-                  disabled={duration <= 0}
-                >
-                  {playing ? "Pause" : "Play"}
-                </Button>
-                <Button
-                  variant="ghost"
-                  className="min-h-11"
-                  onClick={() => seek(now() - 5000)}
-                  disabled={duration <= 0}
-                >
-                  Back 5s
-                </Button>
-                <Button
-                  variant="ghost"
-                  className="min-h-11"
-                  onClick={() => seek(now() + 5000)}
-                  disabled={duration <= 0}
-                >
-                  Forward 5s
-                </Button>
-                <span className="text-small text-fg-2 ml-auto tabular-nums">
-                  {timeLabel(preview ?? t)} of {timeLabel(duration)}
-                </span>
-                {live && <Button onClick={() => seek(duration)}>Go live</Button>}
-                {speedControl}
-                <ActionSheet label="More" title="Playback options">
-                  <SheetDescription>Share and navigate this recording.</SheetDescription>
-                  {duration > 0 && (
-                    <>
-                      <TimeField duration={duration} onSeek={seek} />
-                    </>
-                  )}
-                </ActionSheet>
-              </div>
-              <div className="text-caption text-fg-3 flex flex-wrap gap-x-4 gap-y-1">
-                <span>{data.recording.label}</span>
-                {step && <span className="wrap-anywhere">{step}</span>}
-              </div>
-            </section>
-          )}
         </section>
         <section aria-labelledby="steps-title" className="min-w-0">
           <div className="flex flex-wrap gap-1">

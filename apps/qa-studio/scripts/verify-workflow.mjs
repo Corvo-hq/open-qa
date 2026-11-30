@@ -152,7 +152,32 @@ try {
       await page.getByText(/in this Studio session on this machine/).waitFor();
       await page.getByRole("button", { name: /^Recording view web\b/ }).waitFor();
       await recordingFrame.waitForFunction(() => innerWidth === 1000 && innerHeight === 560);
+      const player = page.getByLabel("Run player", { exact: true });
+      await player.focus();
+      await player.press("ArrowLeft");
+      await player.press("ArrowRight");
+      await slider.hover();
+      await player.locator("output").waitFor();
+      await player.scrollIntoViewIfNeeded();
       await capture("player");
+      if (width === 1440 && theme === "light") {
+        await slider.press("Home");
+        await player.getByRole("button", { name: "Play", exact: true }).click();
+        await page.waitForFunction(
+          () => Number(document.querySelector("#playback-position").value) >= 30000
+        );
+        await page.waitForFunction(
+          () =>
+            getComputedStyle(document.querySelector('[aria-label="Playback controls"]')).opacity ===
+            "0"
+        );
+        await player.hover();
+        await player.getByRole("button", { name: "Pause", exact: true }).click();
+        await player.focus();
+        await player.press("Space");
+        await player.getByRole("button", { name: "Pause", exact: true }).waitFor();
+        await player.press("Space");
+      }
       await page.getByRole("tab", { name: "Cost", exact: true }).click();
       await page.getByRole("tabpanel", { name: "Cost" }).waitFor();
       await capture("cost");
