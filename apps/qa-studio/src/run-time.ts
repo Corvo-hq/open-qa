@@ -29,16 +29,35 @@ export function stepAt(
   return latest?.id;
 }
 
-/** Leave a second of context on each side of a quiet stretch in the run log.
- * Events with duration protect the whole operation, including overlapping actors. */
-export function inactivityRanges(events: readonly { t: number; ms?: number }[]) {
+type ActivityEvent = {
+  kind: string;
+  t: number;
+  ms?: number;
+  level?: string;
+  status?: number | string;
+  error?: string;
+};
+
+// Background telemetry can continue throughout an agent's thinking time.
+function isPlaybackActivity(e: ActivityEvent) {
+  if (e.kind === "network") return !!e.error || (typeof e.status === "number" && e.status >= 400);
+  if (e.kind === "console") return e.level === "error" || e.level === "warning";
+  return e.kind !== "usage";
+}
+
+export function inactivityRanges(events: readonly ActivityEvent[]) {
+  if (!events.some((e) => ["action", "expect_result", "agent_text"].includes(e.kind))) return [];
   const spans = events
-    .map((e) => ({ start: Math.max(0, e.t - (e.ms ?? 0)), end: e.t }))
+    .filter(isPlaybackActivity)
+    .map((e) => ({
+      start: e.kind === "action" ? Math.max(0, e.t - (e.ms ?? 0)) : e.t,
+      end: e.t,
+    }))
     .sort((a, b) => a.start - b.start);
   const gaps: { start: number; end: number }[] = [];
   let through = spans[0]?.start ?? 0;
   for (const span of spans) {
-    if (span.start - through >= 5000) gaps.push({ start: through + 1000, end: span.start - 1000 });
+    if (span.start - through >= 1500) gaps.push({ start: through + 400, end: span.start - 400 });
     through = Math.max(through, span.end);
   }
   return gaps;

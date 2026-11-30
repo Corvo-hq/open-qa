@@ -45,9 +45,38 @@ it("breaks simultaneous step ties using the selected recording's actor", () => {
   expect(stepAt(steps, 2000, "bob")).toBe("finish");
 });
 
-it("compresses gaps between logged activity across actors without skipping long operations", () => {
-  expect(inactivityRanges([{ t: 100 }, { t: 16000, ms: 8000 }, { t: 9500 }, { t: 20500 }])).toEqual(
-    [{ start: 1100, end: 7000 }]
-  );
-  expect(inactivityRanges([])).toEqual([]);
+it("skips thinking time between actions even when background requests and telemetry continue", () => {
+  expect(
+    inactivityRanges([
+      { kind: "action", t: 1000, ms: 500 },
+      { kind: "network", t: 1600, status: 200, ms: 600 },
+      { kind: "console", t: 1900, level: "info" },
+      { kind: "usage", t: 2300 },
+      { kind: "action", t: 3500, ms: 1000 },
+      { kind: "action", t: 3400, ms: 200 },
+      { kind: "expect_result", t: 4700 },
+    ])
+  ).toEqual([{ start: 1400, end: 2100 }]);
+});
+
+it("keeps step boundaries, errors and overlapping actions from every actor visible", () => {
+  expect(
+    inactivityRanges([
+      { kind: "step_started", t: 100 },
+      { kind: "action", t: 16000, ms: 8000 },
+      { kind: "agent_text", t: 9500 },
+      { kind: "network", t: 18600, status: 500, ms: 18000 },
+      { kind: "console", t: 19500, level: "error" },
+      { kind: "step_finished", t: 20500 },
+    ])
+  ).toEqual([
+    { start: 500, end: 7600 },
+    { start: 16400, end: 18200 },
+  ]);
+  expect(
+    inactivityRanges([
+      { kind: "record_started", t: 0 },
+      { kind: "record_stopped", t: 60000 },
+    ])
+  ).toEqual([]);
 });
