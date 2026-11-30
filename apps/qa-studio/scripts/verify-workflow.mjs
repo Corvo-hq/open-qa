@@ -142,6 +142,14 @@ try {
       const recordingFrame = page.frames().find((frame) => frame.url() === "about:srcdoc");
       await slider.press("End");
       await recordingFrame.waitForFunction(() => innerWidth === 390 && innerHeight === 844);
+      await page.waitForFunction(() => {
+        const stage = document.querySelector("[data-replay-stage]");
+        const media = stage?.querySelector("iframe")?.getBoundingClientRect();
+        const bounds = stage?.parentElement?.parentElement?.getBoundingClientRect();
+        return (
+          media && bounds && Math.abs(media.x + media.width / 2 - bounds.x - bounds.width / 2) < 2
+        );
+      });
       assert.match(await page.locator('button[aria-current="step"]').innerText(), /inspect/i);
       await slider.press("Home");
       assert.equal(await page.locator('button[aria-current="step"]').count(), 0);

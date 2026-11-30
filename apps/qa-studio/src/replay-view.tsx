@@ -306,8 +306,8 @@ function ReplayAttempt({
           data-replay-stage=""
           className={
             inspect
-              ? "relative max-h-[65svh] overflow-auto"
-              : "relative max-h-[65svh] overflow-hidden"
+              ? "relative w-full max-h-[65svh] overflow-auto"
+              : "relative w-full max-h-[65svh] overflow-hidden"
           }
           style={{ aspectRatio: width + "/" + height }}
         >
