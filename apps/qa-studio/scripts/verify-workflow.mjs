@@ -152,6 +152,12 @@ try {
       await page.getByText(/in this Studio session on this machine/).waitFor();
       await page.getByRole("button", { name: /^Recording view web\b/ }).waitFor();
       await recordingFrame.waitForFunction(() => innerWidth === 1000 && innerHeight === 560);
+      await recordingFrame.waitForFunction(() => {
+        const panel = document
+          .querySelector("[data-rrweb-surface]")
+          ?.shadowRoot?.querySelector("#state");
+        return panel && getComputedStyle(panel).opacity === "1";
+      });
       const player = page.getByLabel("Run player", { exact: true });
       await player.focus();
       await player.press("ArrowLeft");

@@ -90,6 +90,10 @@ export class ViewPlayer {
       showWarning: false,
       showDebug: false,
       UNSAFE_replayCanvas: false,
+      // A paused seek must show an open dialog even if its entry animation starts transparent.
+      insertStyleRules: [
+        'html.rrweb-paused :is([data-state="open"], dialog[open]) { animation-duration: 1ms !important; animation-delay: -1ms !important; }',
+      ],
       mouseTail: false,
       skipInactive: false,
       loadTimeout: 0,

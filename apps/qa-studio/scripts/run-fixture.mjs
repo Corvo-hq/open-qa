@@ -11,7 +11,7 @@ export async function runFixture(root, id = "checkout", failureView = "web") {
   await mkdir(join(stage, "assets"), { recursive: true });
   const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
   const css = Buffer.from(
-    "body{margin:0;padding:40px;background:#f4f5f7;color:#20242a;font-family:system-ui}h1{font-size:32px}#state{padding:24px;border:1px solid #aaa;background:white;border-radius:12px}"
+    "body{margin:0;padding:40px;background:#f4f5f7;color:#20242a;font-family:system-ui}h1{font-size:32px}#state{padding:24px;border:1px solid #aaa;background:white;border-radius:12px}#state[data-state=open]{animation:enter 180ms both}@keyframes enter{from{opacity:0}to{opacity:1}}"
   );
   const digest = hash(css);
   await writeFile(join(stage, "assets", digest), css);
@@ -51,7 +51,9 @@ export async function runFixture(root, id = "checkout", failureView = "web") {
               element(5, "body", {}, [
                 element(6, "h1", {}, [text(7, "Synthetic workshop")]),
                 element(8, "p", {}, [text(9, "Review your order")]),
-                element(10, "div", { id: "state" }, [text(11, "Ready for checkout")]),
+                element(10, "div", { id: "state", "data-state": "open" }, [
+                  text(11, "Ready for checkout"),
+                ]),
                 element(12, "script", {}, [
                   text(13, 'window.pwned=true;top.location="https://escape.invalid"'),
                 ]),
