@@ -453,12 +453,9 @@ export function RunDetailView({
                   <Button
                     variant="secondary"
                     className="min-h-11 max-w-full"
-                    aria-label={`Recording view ${recordings.find((r) => r.view === activeView)?.actor ?? "Unassigned view"}: ${recording.label}${activeView === failure?.failureView ? " Failure view" : ""}`}
+                    aria-label={`Recording view ${recording.label}${activeView === failure?.failureView ? " Failure view" : ""}`}
                   >
-                    <span className="truncate">
-                      {recordings.find((r) => r.view === activeView)?.actor ?? "Unassigned view"}:{" "}
-                      {recording.label}
-                    </span>{" "}
+                    <span className="truncate">{recording.label}</span>{" "}
                     {activeView === failure?.failureView && (
                       <span className="text-caption text-fg-2">Failure view</span>
                     )}

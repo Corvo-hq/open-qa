@@ -148,6 +148,7 @@ try {
       await page.getByRole("button", { name: "Jump to failure" }).click();
       await page.getByRole("button", { name: "Copy local link", exact: true }).waitFor();
       await page.getByText(/in this Studio session on this machine/).waitFor();
+      await page.getByRole("button", { name: /^Recording view web\b/ }).waitFor();
       await capture("player");
       await page.getByRole("tab", { name: "Cost", exact: true }).click();
       await page.getByRole("tabpanel", { name: "Cost" }).waitFor();
