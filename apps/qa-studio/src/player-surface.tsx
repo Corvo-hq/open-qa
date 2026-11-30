@@ -46,28 +46,6 @@ export function PlayerSurface({
 }: Props) {
   const [preview, setPreview] = useState<number | null>(null);
   const [hover, setHover] = useState<{ time: number; name?: string } | null>(null);
-  const [idle, setIdle] = useState(false);
-  const surface = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const node = surface.current;
-    if (!node || !playing) return;
-    let timer: ReturnType<typeof setTimeout>;
-    const reveal = () => {
-      setIdle(false);
-      clearTimeout(timer);
-      timer = setTimeout(() => setIdle(true), 2200);
-    };
-    reveal();
-    node.addEventListener("pointermove", reveal);
-    node.addEventListener("pointerdown", reveal);
-    node.addEventListener("keydown", reveal);
-    return () => {
-      clearTimeout(timer);
-      node.removeEventListener("pointermove", reveal);
-      node.removeEventListener("pointerdown", reveal);
-      node.removeEventListener("keydown", reveal);
-    };
-  }, [playing]);
   const rail = useRef<HTMLDivElement>(null);
   const scrubbing = preview !== null;
   useEffect(() => {
@@ -89,12 +67,7 @@ export function PlayerSurface({
   const playhead = `var(--playhead, ${percent(value)})`;
   const tip = preview ?? hover?.time;
   return (
-    <div
-      className={styles.surface}
-      ref={surface}
-      data-playing={playing}
-      data-idle={playing && idle && preview === null}
-    >
+    <div className={styles.surface}>
       <div className={styles.recordings}>{children}</div>
       <section aria-label="Playback controls" className={styles.controls}>
         <div

@@ -247,7 +247,7 @@ try {
       });
       assert.ok(
         fullscreenBounds.stageHeight > fullscreenBounds.height / 2 &&
-          fullscreenBounds.stageBottom <= fullscreenBounds.barTop + 1 &&
+          Math.abs(fullscreenBounds.stageBottom - fullscreenBounds.barTop) <= 1 &&
           fullscreenBounds.barTop >= 0 &&
           fullscreenBounds.barBottom <= fullscreenBounds.height &&
           fullscreenBounds.captionBottom <= fullscreenBounds.height + 1 &&
@@ -285,11 +285,9 @@ try {
         await page.waitForFunction(
           () => Number(document.querySelector("#playback-position").value) >= 30000
         );
-        await page.waitForFunction(
-          () =>
-            getComputedStyle(document.querySelector('[aria-label="Playback controls"]')).opacity ===
-            "0"
-        );
+        const frame = await player.locator("iframe").boundingBox();
+        const bar = await player.getByRole("region", { name: "Playback controls" }).boundingBox();
+        assert.ok(Math.abs(frame.y + frame.height - bar.y) <= 1, "controls touch playing frame");
         await player.hover();
         await player.getByRole("button", { name: "Pause", exact: true }).click();
         await player.focus();

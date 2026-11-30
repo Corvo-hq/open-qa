@@ -10,22 +10,13 @@
 .controls {
   position: relative;
   z-index: 2;
-  padding: 14px 12px 2px;
+  padding: 2px 12px;
   color: var(--player-fg);
   background: inherit;
   transition: opacity 0.18s;
 }
-.surface[data-playing="true"] .controls {
-  transform: translateY(-100%);
-  background: linear-gradient(transparent, var(--player-scrim) 45%, var(--player-scrim-strong));
-}
 .surface:has([data-replay-stage]) {
   min-height: 0;
-}
-.surface[data-idle="true"]:not(:has(:focus-visible)) [data-replay-size],
-.surface[data-idle="true"]:not(:has(:focus-visible)) .controls {
-  opacity: 0;
-  pointer-events: none;
 }
 .slider {
   position: relative;
@@ -180,7 +171,7 @@
   container-type: size;
   overflow: auto;
   display: grid;
-  align-content: safe center;
+  align-content: safe end;
 }
 :fullscreen .recordings [data-replay-stage] {
   max-height: 100cqh;
