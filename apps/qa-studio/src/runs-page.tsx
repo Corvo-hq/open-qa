@@ -44,9 +44,16 @@ export function RunsPage({ projectId }: { projectId: string }) {
 function RunsContent({ projectId, query }: { projectId: string; query: RunsQuery }) {
   const runs = useRuns(projectId, query);
   const data = runs.current?.data;
-  const filtered = Boolean(query.q || query.flow || query.target || query.result || query.date);
+  const filtered = Boolean(
+    query.q || query.flow || query.target || query.missingTarget || query.result || query.date
+  );
   function change(key: keyof RunsQuery, value: string | null) {
-    const search = runsSearch({ ...query, [key]: value ?? "", cursor: undefined });
+    const next = { ...query, [key]: value ?? "", cursor: undefined };
+    if (key === "target") {
+      next.target = value?.startsWith("name:") ? value.slice(5) : "";
+      next.missingTarget = value === "absent" ? "1" : undefined;
+    }
+    const search = runsSearch(next);
     window.history.replaceState(
       null,
       "",
@@ -63,16 +70,18 @@ function RunsContent({ projectId, query }: { projectId: string; query: RunsQuery
     }));
   const filters: FilterSheetFilter<"flow" | "target" | "result" | "date">[] = [
     {
-      key: "flow",
-      name: "Flow",
-      value: query.flow || null,
-      options: options(data?.flows ?? [], query.flow),
-    },
-    {
       key: "target",
-      name: "Target",
-      value: query.target || null,
-      options: options(data?.targets ?? [], query.target),
+      name: "Test environment",
+      value: query.missingTarget ? "absent" : query.target ? "name:" + query.target : null,
+      options: [
+        ...options(data?.targets ?? [], query.target).map((item) => ({
+          ...item,
+          value: "name:" + item.value,
+        })),
+        ...(data?.hasMissingTarget || query.missingTarget
+          ? [{ value: "absent", label: "Not recorded" }]
+          : []),
+      ],
     },
     {
       key: "result",
@@ -85,12 +94,12 @@ function RunsContent({ projectId, query }: { projectId: string; query: RunsQuery
   const changed = runs.pending && data ? changedRuns(data, runs.pending.data) : 0;
   return (
     <>
-      <PageHeader title="Runs" status="Local, read only" />
+      <PageHeader title="Runs" status="Recorded test executions" />
       <div className="border-hairline flex flex-wrap items-center gap-3 border-b pb-4">
         <SearchField
           name="q"
           label="Search runs"
-          placeholder="Search runs"
+          placeholder="Search by flow or run ID"
           value={query.q}
           onChange={(event) => change("q", event.target.value)}
           className="max-md:w-full"
@@ -107,6 +116,11 @@ function RunsContent({ projectId, query }: { projectId: string; query: RunsQuery
             />
           ))}
         </div>
+        {query.flow && (
+          <Button variant="secondary" onClick={() => change("flow", null)}>
+            Flow: {query.flow} ×
+          </Button>
+        )}
         <FilterSheet
           filters={filters}
           onChange={change}
@@ -115,6 +129,7 @@ function RunsContent({ projectId, query }: { projectId: string; query: RunsQuery
               ...query,
               flow: "",
               target: "",
+              missingTarget: undefined,
               result: "",
               date: "",
               cursor: undefined,
@@ -171,6 +186,11 @@ function RunsContent({ projectId, query }: { projectId: string; query: RunsQuery
       ) : (
         data && (
           <>
+            {data.hasMissingTarget && !data.targets.length && (
+              <p className="text-small text-fg-2 py-3">
+                These runs have no recorded test environment.
+              </p>
+            )}
             {data.skipped > 0 && (
               <p role="status" className="text-small text-fg-2 py-3">
                 {data.skipped} unreadable records were omitted. Available runs are shown.

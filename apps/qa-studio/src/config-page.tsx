@@ -67,7 +67,25 @@ export function ConfigPage({
                     <TabsContent key={item.name} value={item.name}>
                       <EffectiveSettings
                         settings={[
-                          { label: "Target", value: item.name, source: item.source },
+                          { label: "Test environment", value: item.name, source: item.source },
+                          ...[
+                            ["Access mode", item.access ?? "Default", "access"],
+                            [
+                              "Connected resources",
+                              item.resources.join(", ") || "None configured",
+                              "resource bindings",
+                            ],
+                            [
+                              "Secret binding names",
+                              item.bindings.join(", ") || "None configured",
+                              "secret bindings",
+                            ],
+                            ["Deployed revision", item.revision ?? "Not configured", "revision"],
+                          ].map(([label, value, field]) => ({
+                            label,
+                            value,
+                            source: item.source + "." + field,
+                          })),
                           {
                             label: "URL",
                             value: item.url ?? "Not available",
@@ -79,7 +97,7 @@ export function ConfigPage({
                             source: `${item.source}.allow`,
                           },
                           {
-                            label: "Production policy",
+                            label: "Require production-safe flows",
                             value: item.prodSafeOnly
                               ? "Only flows marked safe"
                               : "No target restriction",

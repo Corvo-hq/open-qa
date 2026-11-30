@@ -59,7 +59,7 @@ function settings(value: unknown, layers: Layer[]): Setting[] {
     ["Record", "record"],
     ["Action budget", "budget.actions"],
     ["Time budget", "budget.minutes"],
-    ["Production policy", "prod"],
+    ["Flow production safety", "prod"],
     ["Tier", "tier"],
   ];
   return fields.flatMap(([label, field]) => {
@@ -87,6 +87,9 @@ function definition(flow: FlowSpec, source: string, layers: Layer[]): FlowDefini
     name: text(flow.name),
     story: text(flow.story),
     source: text(source),
+    tagSources: layers
+      .filter((layer) => Array.isArray(leaf(layer.value, ["tags"])))
+      .map((layer) => text(layer.source) + " at " + (layer.prefix ?? "") + "tags"),
     tags: (flow.tags ?? []).map(text),
     prod: flow.prod,
     steps: flow.steps.map((step, i) => ({
@@ -179,6 +182,15 @@ export class CatalogAdapter {
           name: text(name),
           url: safeAddress(target.url),
           allow: target.allow.map(text),
+          access: target.access ?? null,
+          revision: target.revision ?? null,
+          resources: (["db", "logs", "github"] as const).flatMap((key) => {
+            const ref = target.systems?.[key];
+            return ref
+              ? [key + ": " + (/^[a-z0-9_.-]{1,128}$/i.test(ref) ? ref : "Configured")]
+              : [];
+          }),
+          bindings: Object.keys(target.systems?.secrets ?? {}).map(text),
           prodSafeOnly: isProtectedTarget(name, target),
           policySource:
             name === "prod"

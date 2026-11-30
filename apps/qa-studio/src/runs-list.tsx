@@ -37,7 +37,7 @@ export function RunsList({
                 Result
               </th>
               <th scope="col" className="w-[16%] font-medium">
-                Target
+                Test environment
               </th>
               <th scope="col" className="w-[16%] text-right font-medium">
                 Started
@@ -107,7 +107,7 @@ export function RunsList({
               meta={
                 <span className="flex flex-wrap gap-x-3 gap-y-1 whitespace-normal">
                   <span>{row.status.word}</span>
-                  <span>{row.target || "Target not recorded"}</span>
+                  <span>{row.target || "Test environment not recorded"}</span>
                   <span>{duration(row.duration)}</span>
                   {row.healed && <HealedBadge />}
                   <span className="w-full">

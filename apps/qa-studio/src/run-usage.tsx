@@ -11,10 +11,11 @@ export function RunUsage({
   access?: RunProjection["modelAccess"];
   breakdown?: RunProjection["usageBreakdown"];
 }) {
+  const Container = compact ? "span" : "div";
   return (
-    <div className="text-small text-fg-2 block space-y-1 wrap-anywhere tabular-nums">
+    <Container className="text-small text-fg-2 block space-y-1 wrap-anywhere tabular-nums">
       {usageSections(usage, access, breakdown).map(({ label, usage, access }) => (
-        <div className="block" key={`${label}:${access}`}>
+        <Container className="block" key={`${label}:${access}`}>
           <span className="block">
             {label}{" "}
             {usageCost(usage, access) === "Subscription" && label.endsWith("Subscription")
@@ -42,8 +43,8 @@ export function RunUsage({
               </span>
             </details>
           )}
-        </div>
+        </Container>
       ))}
-    </div>
+    </Container>
   );
 }

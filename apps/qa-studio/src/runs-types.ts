@@ -22,6 +22,7 @@ export type RunsData = {
   skipped: number;
   flows: string[];
   targets: string[];
+  hasMissingTarget?: boolean;
   timeZone: string;
   timeZoneFallback: boolean;
 };

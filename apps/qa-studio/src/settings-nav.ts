@@ -8,8 +8,8 @@ export const SETTINGS_PAGES = [
   },
   {
     id: "environment",
-    label: "Environment",
-    title: "Environment",
+    label: "Secrets & environment variables",
+    title: "Secrets & environment variables",
     description: "Configuration presence and saved checks",
   },
   {
