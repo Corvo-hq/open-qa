@@ -190,6 +190,28 @@ try {
       if (width === 1440 && theme === "light") {
         await slider.press("Home");
         await player.getByRole("button", { name: "Play", exact: true }).click();
+        const smooth = await slider.evaluate(async (input) => {
+          const rail = input.parentElement;
+          const thumb = rail.querySelector(":scope > span");
+          const fill = rail.querySelector(":scope > div > span");
+          const samples = [];
+          for (let i = 0; i < 24; i++) {
+            await new Promise(requestAnimationFrame);
+            samples.push([
+              input.value,
+              thumb.getBoundingClientRect().x,
+              fill.getBoundingClientRect().width,
+            ]);
+          }
+          return samples.some(
+            ([time, x, width], i) =>
+              i > 0 &&
+              time === samples[i - 1][0] &&
+              x > samples[i - 1][1] &&
+              width > samples[i - 1][2]
+          );
+        });
+        assert.ok(smooth, "both playhead and fill advance between run-detail clock updates");
         await page.waitForFunction(
           () => Number(document.querySelector("#playback-position").value) >= 30000
         );

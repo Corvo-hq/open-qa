@@ -512,6 +512,7 @@ export function RunDetailView({
             </div>
           )}
           <PlayerSurface
+            now={now}
             data={data}
             interval={interval}
             live={live}

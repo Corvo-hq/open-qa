@@ -18,6 +18,7 @@ interface Props {
   toggle: () => void;
   seek: (t: number) => void;
   time: number;
+  now: () => number;
   duration: number;
   data: RunDetail;
   interval?: RunDetail["recordings"][number]["interval"];
@@ -36,6 +37,7 @@ export function PlayerSurface({
   toggle,
   seek,
   time,
+  now,
   duration,
   data,
   interval,
@@ -64,8 +66,25 @@ export function PlayerSurface({
       node.removeEventListener("keydown", reveal);
     };
   }, [playing]);
+  const rail = useRef<HTMLDivElement>(null);
+  const scrubbing = preview !== null;
+  useEffect(() => {
+    const node = rail.current;
+    if (!node || !playing || scrubbing || !duration) return;
+    let frame: number;
+    const paint = () => {
+      node.style.setProperty("--playhead", (100 * now()) / duration + "%");
+      frame = requestAnimationFrame(paint);
+    };
+    paint();
+    return () => {
+      cancelAnimationFrame(frame);
+      node.style.removeProperty("--playhead");
+    };
+  }, [playing, scrubbing, duration, now]);
   const percent = (n: number) => Math.min(100, Math.max(0, (100 * n) / (duration || 1))) + "%";
   const value = preview ?? time;
+  const playhead = `var(--playhead, ${percent(value)})`;
   const tip = preview ?? hover;
   return (
     <div
@@ -77,6 +96,7 @@ export function PlayerSurface({
       {children}
       <section aria-label="Playback controls" className={styles.controls}>
         <div
+          ref={rail}
           className={styles.slider}
           onPointerMove={(e) => {
             const rect = e.currentTarget.getBoundingClientRect();
@@ -87,7 +107,7 @@ export function PlayerSurface({
           onPointerLeave={() => setHover(null)}
         >
           <div className={styles.track} aria-hidden="true">
-            <span className={styles.progress} style={{ width: percent(value) }} />
+            <span className={styles.progress} style={{ width: playhead }} />
             {data.inactivity?.map((g) => (
               <i
                 key={g.start}
@@ -126,7 +146,7 @@ export function PlayerSurface({
                 />
               ))}
           </div>
-          <span aria-hidden="true" className={styles.thumb} style={{ left: percent(value) }} />
+          <span aria-hidden="true" className={styles.thumb} style={{ left: playhead }} />
           {tip !== null && (
             <output
               className={styles.tip}
