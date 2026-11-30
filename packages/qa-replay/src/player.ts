@@ -13,6 +13,7 @@ export class ViewPlayer {
   private firstTime = 0;
   private closed = false;
   private readonly points: CursorPoint[];
+  private animation = 0;
   private cursor?: HTMLElement;
   constructor(
     private readonly root: HTMLElement,
@@ -49,6 +50,7 @@ export class ViewPlayer {
     this.resize.observe(root);
   }
   seek(t: number, playing = false) {
+    cancelAnimationFrame(this.animation);
     this.resize.observe(this.root);
     const timeline = this.view.timeline;
     if (timeline && t < timeline.openedAt) {
@@ -78,7 +80,7 @@ export class ViewPlayer {
       showWarning: false,
       showDebug: false,
       UNSAFE_replayCanvas: false,
-      mouseTail: true,
+      mouseTail: false,
       skipInactive: false,
       loadTimeout: 0,
       speed: this.speed,
@@ -97,6 +99,14 @@ export class ViewPlayer {
       this.cursor.setAttribute("aria-hidden", "true");
       wrapper.append(this.cursor);
       this.drawCursor(t);
+      if (playing && this.points.length) {
+        const draw = () => {
+          if (!this.player) return;
+          this.drawCursor(this.firstTime + this.player.getCurrentTime());
+          this.animation = requestAnimationFrame(draw);
+        };
+        this.animation = requestAnimationFrame(draw);
+      }
     }
     if (this.closed) {
       const label = document.createElement("p");
@@ -114,7 +124,6 @@ export class ViewPlayer {
     }
     if (!this.player) this.seek(t, true);
     else if (Math.abs(this.firstTime + this.player.getCurrentTime() - t) > 100) this.seek(t, true);
-    this.drawCursor(t);
   }
   private drawCursor(t: number) {
     if (!this.cursor) return;
@@ -147,6 +156,7 @@ export class ViewPlayer {
     this.root.style.height = `${height * scale}px`;
   }
   destroy() {
+    cancelAnimationFrame(this.animation);
     try {
       this.player?.destroy();
     } finally {

@@ -13,7 +13,8 @@ it("interpolates cursor positions deterministically on backward seek and restore
     { t: 1100, x: 220, y: 240, click: true },
   ];
   expect(cursorAt(points, 50)).toBeNull();
-  expect(cursorAt(points, 600)).toEqual({ x: 120, y: 140, click: false });
+  expect(cursorAt(points, 600)).toEqual({ x: 20, y: 40, click: false });
+  expect(cursorAt(points, 1040)).toEqual({ x: 120, y: 140, click: false });
   expect(cursorAt(points, 1200)).toEqual({ x: 220, y: 240, click: true });
   expect(cursorAt(points, 100)).toEqual({ x: 20, y: 40, click: true });
 });

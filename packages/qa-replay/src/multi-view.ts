@@ -47,11 +47,20 @@ export function actorRows<T extends { actor: string | null }>(views: readonly T[
 }
 
 export function cursorAt(points: readonly CursorPoint[], t: number) {
-  const i = points.findLastIndex((p) => p.t <= t);
+  let lo = 0,
+    hi = points.length;
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (points[mid].t <= t) lo = mid + 1;
+    else hi = mid;
+  }
+  const i = lo - 1;
   if (i < 0) return null;
   const previous = points[i],
     next = points[i + 1];
-  const fraction = next ? Math.min(1, Math.max(0, (t - previous.t) / (next.t - previous.t))) : 0;
+  // Sparse clicks supply destinations. Hold during thinking time, then approach the target.
+  const start = next ? Math.max(previous.t, next.t - 120) : previous.t;
+  const fraction = next ? Math.max(0, (t - start) / (next.t - start)) : 0;
   return {
     x: previous.x + ((next?.x ?? previous.x) - previous.x) * fraction,
     y: previous.y + ((next?.y ?? previous.y) - previous.y) * fraction,

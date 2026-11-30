@@ -289,10 +289,7 @@ try {
   const cursor = await frames()[1]
     .locator(".open-qa-cursor")
     .evaluate((e) => ({ x: parseFloat(e.style.left), y: parseFloat(e.style.top) }));
-  check(
-    "fallback cursor interpolates between semantic targets",
-    cursor.x === 180 && cursor.y === 180
-  );
+  check("fallback cursor holds between semantic targets", cursor.x === 80 && cursor.y === 180);
   const native = await frames()[0]
     .locator(".open-qa-cursor")
     .evaluate((e) => ({ y: parseFloat(e.style.top) }));
@@ -300,7 +297,7 @@ try {
   const pixel = await frames()[2]
     .locator(".open-qa-cursor")
     .evaluate((e) => ({ x: parseFloat(e.style.left), y: parseFloat(e.style.top) }));
-  check("pixel target converts image to viewport", pixel.x === 180 && pixel.y === 180);
+  check("pixel target converts image to viewport", pixel.x === 80 && pixel.y === 180);
   await seek(4100);
   await ready(4);
   check(
