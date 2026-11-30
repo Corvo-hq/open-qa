@@ -1,4 +1,6 @@
 "use client";
+import { LiveRun } from "../../../src/live-run";
+
 import { useCallback, useContext, useEffect, useTransition } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 
@@ -12,10 +14,12 @@ import { DetailTitleContext } from "./detail-context";
 export function RunScreen({
   projectId,
   runId,
+  enabled,
   result,
 }: {
   projectId: string;
   runId: string;
+  enabled: boolean;
   result: ReadResult<RunDetail>;
 }) {
   const router = useRouter(),
@@ -35,23 +39,35 @@ export function RunScreen({
   const retry = useCallback(() => start(() => router.refresh()), [router]);
 
   return (
-    <ReadBoundary
-      result={result}
-      label="run"
-      pending={pending}
-      onRetry={retry}
-      heading={<PageHeader title="Run" />}
-    >
-      {(data) => (
-        <RunDetailView
-          data={data}
-          projectId={projectId}
-          query={query}
-          onQuery={(q) =>
-            window.history.replaceState(null, "", studioUrl(projectId, "runs", runId, q))
-          }
-        />
+    <>
+      {enabled && (result.kind === "error" || result.data.runDuration === null) && (
+        <LiveRun projectId={projectId} id={runId} refresh={retry} />
       )}
-    </ReadBoundary>
+      <ReadBoundary
+        result={result}
+        label="run"
+        pending={pending}
+        onRetry={retry}
+        failureDetail="Check the run ID or retry while a new run starts."
+        heading={
+          <PageHeader
+            title="Run"
+            back={{ href: studioUrl(projectId, "runs"), label: "Back to Runs" }}
+          />
+        }
+      >
+        {(data) => (
+          <RunDetailView
+            live={enabled && data.runDuration === null}
+            data={data}
+            projectId={projectId}
+            query={query}
+            onQuery={(q) =>
+              window.history.replaceState(null, "", studioUrl(projectId, "runs", runId, q))
+            }
+          />
+        )}
+      </ReadBoundary>
+    </>
   );
 }

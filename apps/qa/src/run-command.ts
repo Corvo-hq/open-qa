@@ -54,6 +54,15 @@ export interface RunOptions {
   repeat?: number;
 }
 export interface RunAdapters extends EngineAdapters, BudgetPrompt {
+  studio?: {
+    runId: string;
+    verify: (
+      config: Awaited<ReturnType<typeof loadConfig>>,
+      doc: Awaited<ReturnType<typeof loadFlowDocument>>
+    ) => void;
+    created: () => void;
+    saved: () => void;
+  };
   lifecycle?: FlowLifecycleStore;
   output?: (line: string) => void;
   signal?: AbortSignal;
@@ -137,6 +146,11 @@ export async function runCommand(
     trigger === "suite"
       ? await loadFlowDocuments(root, path)
       : [await loadFlowDocument(path, root)];
+  if (adapters.studio) {
+    if (trigger !== "manual" || isProtectedTarget(targetName, target) || flows.length !== 1)
+      throw new Error("Target unavailable in Studio");
+    adapters.studio.verify(config, flows[0]);
+  }
   if (options.tag) flows = flows.filter(({ flow }) => flow.tags?.includes(options.tag!));
   if (!flows.length) throw new Error("No flows match the selection");
   const loaded = flows;
@@ -254,7 +268,7 @@ export async function runCommand(
     const flowStatus =
       adapters.flowStatus ?? (database ? new PgFlowStatus(database, config.projectId) : undefined);
     for (const plan of plans.flatMap((plan) => Array.from({ length: repeat }, () => plan))) {
-      if (signal.aborted) {
+      if (signal.aborted && !adapters.studio) {
         code = Math.max(code, 1);
         break;
       }
@@ -297,6 +311,7 @@ export async function runCommand(
               },
             })
           );
+          adapters.studio?.created();
           output(`  ${plan.key} · ${run.id}`);
         },
         appendEvents: async (id, events: readonly RunEvent[]) => {
@@ -320,6 +335,7 @@ export async function runCommand(
         finishRun: async (id, result) => {
           if (localStore) await removeWatchState(root, id);
           await store.finishRun(id, { ...result, executionObservation: { ...engine.observation } });
+          adapters.studio?.saved();
           if (localStore) {
             try {
               reports.set(id, await generateReport(root, id));
@@ -345,6 +361,7 @@ export async function runCommand(
         },
       };
       const engine = createEngine({
+        runId: adapters.studio?.runId,
         batchId,
         heal: config.heal,
         replay: options.repeat !== undefined ? "off" : options.replay,

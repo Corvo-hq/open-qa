@@ -79,16 +79,20 @@ export class RunAdapter {
         const manifest = await new ReplayReader(this.root, `runs/${id}/stage/`).manifest();
         recordings = (manifest?.views ?? [])
           .filter((v) => validViewId(v.view))
-          .map((v) => ({
-            state: "available" as const,
-            view: v.view,
-            label: text(v.view),
-            actor: viewTimeline(p.events, v.view).actor,
-            type: viewTimeline(p.events, v.view).type ?? "Not recorded",
-            warning: v.segments.some((s) => s.missing.length)
-              ? "Parts of this recording are unavailable."
-              : null,
-          }));
+          .map((v) => {
+            const timeline = viewTimeline(p.events, v.view);
+            return {
+              state: "available" as const,
+              view: v.view,
+              label: text(v.view),
+              actor: timeline.actor,
+              interval: { openedAt: timeline.openedAt, closedAt: timeline.closedAt },
+              type: timeline.type ?? "Not recorded",
+              warning: v.segments.some((s) => s.missing.length)
+                ? "Parts of this recording are unavailable."
+                : null,
+            };
+          });
         const view = manifest?.views[0];
         recording =
           view && validViewId(view.view)
@@ -172,6 +176,38 @@ export class RunAdapter {
     await new FileRunReader(this.root).readMetadata(id);
     return new ArtifactReader(this.root).read(`runs/${id}/report.html`);
   }
+  async streamPage(context: ReadContext, id: string, cursor: string | null) {
+    await this.authorize(context, id);
+    const reader = new FileRunReader(this.root);
+    const { eventIndex, result } = await reader.readMetadata(id);
+    let after = cursor === null ? 0 : Number(cursor);
+    const frames: string[] = [];
+    const frame = (type: string, value: object, seq: number) =>
+      frames.push(
+        `id: ${seq}\nevent: ${type}\ndata: ${JSON.stringify({ runId: id, ...value })}\n\n`
+      );
+    if ((cursor !== null && !/^\d{1,12}$/.test(cursor)) || after > eventIndex.lastSeq) {
+      after = eventIndex.lastSeq;
+      frame("snapshot", {}, after);
+    }
+    if (after < eventIndex.lastSeq) {
+      const page = await reader.readEvents(id, { afterSeq: after, limit: 64 });
+      for (const e of page.events) {
+        if (e.seq !== after + 1) frame("snapshot", {}, e.seq - 1);
+        frame("committed", { kind: e.kind, t: e.t }, e.seq);
+        after = e.seq;
+      }
+    }
+    frame(
+      "state",
+      {
+        finished: Boolean(result) && after >= eventIndex.lastSeq,
+        more: after < eventIndex.lastSeq,
+      },
+      after
+    );
+    return frames.join("");
+  }
   async events(context: ReadContext, id: string, after: string | null) {
     await this.authorize(context, id);
     if (!after || !/^\d{1,12}$/.test(after)) throw new Error("Invalid event cursor");
@@ -228,7 +264,8 @@ export class RunAdapter {
       const number = query.get("id") ?? "";
       if (!/^\d{1,6}$/.test(number)) throw new Error("Recording unavailable");
       const block = index.blocks[Number(number)];
-      if (!block || block.rawBytes > 32 * 1024 * 1024) throw new Error("Recording too large");
+      if (!block) throw new Error("Recording unavailable");
+      if (block.rawBytes > 32 * 1024 * 1024) throw new Error("Recording too large");
       const rows = await reader.block(viewId, block.path);
       const assets = await reader.assets(),
         files = new Map<string, Buffer>();

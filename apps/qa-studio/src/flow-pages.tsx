@@ -1,4 +1,5 @@
 "use client";
+import { FlowExecution } from "./flow-execution";
 import { useState, type ReactNode } from "react";
 import {
   Check,
@@ -298,6 +299,8 @@ export function FlowList({
 }
 
 export function FlowDetail({
+  root,
+  enabled,
   projectId,
   flow,
   catalog,
@@ -307,6 +310,8 @@ export function FlowDetail({
   action,
 }: {
   projectId: string;
+  root: string;
+  enabled: boolean;
   flow: CatalogFlow | undefined;
   catalog: Catalog;
   capturedAt: string;
@@ -348,6 +353,16 @@ export function FlowDetail({
           </span>
         }
       />
+      {definition && flow.source && (
+        <FlowExecution
+          flowId={flow.id}
+          projectId={projectId}
+          targets={catalog.targets}
+          source={flow.source}
+          root={root}
+          enabled={enabled}
+        />
+      )}
       {definition && <LifecycleNotice source={catalog.lifecycle} />}
       <Tabs
         value={query.tab === "runs" ? "runs" : "definition"}
@@ -399,8 +414,8 @@ export function FlowDetail({
                   <>
                     {definition.kind === "program" && (
                       <p className="text-body text-fg-2">
-                        Program flow. Steps are recorded during execution; Studio does not execute
-                        the program.
+                        Program flow. Steps are recorded during execution. Browsing the definition
+                        reads its declarations.
                       </p>
                     )}
                     <ol className="divide-hairline divide-y">

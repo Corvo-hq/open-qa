@@ -15,11 +15,13 @@ import { studioUrl, type StudioSection } from "./urls";
 export function StudioShell({
   projectId,
   section,
+  executionEnabled = false,
   children,
   detail,
 }: {
   projectId: string;
   section: StudioSection;
+  executionEnabled?: boolean;
   children: React.ReactNode;
   detail?: { title: string; backLabel: string; onBack: () => void; actions?: React.ReactNode };
 }) {
@@ -90,7 +92,11 @@ export function StudioShell({
             </div>
           }
           toggle={toggle}
-          status={<p className="text-caption text-fg-3 px-2 pb-6">Local, read only</p>}
+          status={
+            <p className="text-caption text-fg-3 px-2 pb-6">
+              {executionEnabled ? "Local runs enabled" : "Local, read only"}
+            </p>
+          }
           navigation={
             <div className="flex-1 space-y-1">
               {tabs.map((tab) => (

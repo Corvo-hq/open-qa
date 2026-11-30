@@ -1,0 +1,180 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { createServer } from "node:http";
+import { once } from "node:events";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright";
+import { runFixture } from "./run-fixture.mjs";
+
+const output = resolve(process.argv[2]),
+  root = await mkdtemp(join(tmpdir(), "studio-workflow-"));
+await mkdir(output, { recursive: true });
+const target = createServer((_req, res) => res.end("<h1>Workshop</h1>"));
+await new Promise((ready) => target.listen(0, "127.0.0.1", ready));
+const bin = join(root, "bin"),
+  home = join(root, "home");
+await mkdir(bin);
+await mkdir(home);
+await writeFile(join(bin, "claude"), "#!/bin/sh\nexec /bin/sleep 60\n", { mode: 0o700 });
+await writeFile(
+  join(root, "config.yaml"),
+  `projectId: workshop\ntargets:\n  local: {url: 'http://127.0.0.1:${target.address().port}', allow: [127.0.0.1]}\n  prod: {url: 'https://example.test', allow: [example.test]}\n`
+);
+await writeFile(
+  join(root, "checkout.flow.yaml"),
+  "key: checkout\nname: Checkout\nstory: Confirm a workshop reservation\nactors: { guest: {views: [page]} }\nviews: {page: {surface: web}}\nsteps: [{do: Reserve a place}]\n"
+);
+await runFixture(root, "example");
+const child = spawn(
+  process.execPath,
+  [
+    fileURLToPath(new URL("../../qa/src/cli.ts", import.meta.url)),
+    "studio",
+    "--root",
+    root,
+    "--allow-run",
+    "--no-open",
+  ],
+  {
+    stdio: ["ignore", "pipe", "pipe"],
+    env: {
+      HOME: home,
+      PATH: [bin, dirname(process.execPath), "/usr/bin", "/bin"].join(":"),
+      PLAYWRIGHT_BROWSERS_PATH: resolve(chromium.executablePath(), "../../.."),
+      LANG: "en_US.UTF-8",
+      TZ: "UTC",
+    },
+  }
+);
+let browser;
+try {
+  const url = await new Promise((res, rej) => {
+    const timer = setTimeout(() => rej(new Error("Studio startup timed out")), 40000);
+    let buf = "";
+    child.stdout.on("data", (chunk) => {
+      buf += chunk;
+      const match = buf.match(/http:\/\/127\.0\.0\.1:\d+\/session#[a-f0-9]+/);
+      if (match) {
+        clearTimeout(timer);
+        res(match[0]);
+      }
+    });
+    child.once("exit", () => {
+      clearTimeout(timer);
+      rej(new Error("CLI exited before startup"));
+    });
+  });
+  const origin = new URL(url).origin,
+    base = origin + "/projects/workshop";
+  browser = await chromium.launch();
+  const context = await browser.newContext({ serviceWorkers: "block", reducedMotion: "reduce" });
+  await context.route(/^https?:/, (route) =>
+    new URL(route.request().url()).origin === origin ? route.continue() : route.abort()
+  );
+  const page = await context.newPage();
+  await page.goto(url);
+  await page.waitForURL(base + "/runs");
+  const flowId = createHash("sha256").update("checkout").digest("hex");
+  const request = (body) =>
+    page.evaluate(async (input) => {
+      const r = await fetch("/api/projects/workshop/execution", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      });
+      return { status: r.status, data: await r.json() };
+    }, body);
+  assert.equal((await request({ action: "review", flowId, target: "prod" })).status, 403);
+  assert.equal(
+    (await request({ action: "review", flowId, target: "local", source: "other.flow.yaml" }))
+      .status,
+    400
+  );
+  const stream = await context.request.get(origin + "/api/projects/workshop/runs/example/stream", {
+    headers: { "Last-Event-ID": "1" },
+  });
+  assert.equal(stream.status(), 200);
+  const sse = await stream.text();
+  assert.match(sse, /event: committed/);
+  assert.doesNotMatch(sse, /^id: 1$/m);
+  for (const width of [1440, 390])
+    for (const theme of ["light", "dark"]) {
+      await context.addCookies([{ url: origin, name: "cv-theme", value: theme }]);
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
+      async function capture(name) {
+        await page.getByRole("heading", { level: 1 }).waitFor();
+        assert.equal(await page.locator("html").getAttribute("data-theme"), theme);
+        assert.ok(
+          await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+          name + " overflows at " + width
+        );
+        await page.screenshot({ path: join(output, `${name}-${width}-${theme}.png`) });
+      }
+      await page.goto(base + "/runs");
+      await page
+        .getByText("Checkout confirmation", { exact: true })
+        .filter({ visible: true })
+        .first()
+        .waitFor();
+      await capture("runs");
+      await page.goto(base + "/settings");
+      await page.waitForURL(base + "/settings/config");
+      await capture("config");
+      await page.goto(base + "/flows/" + flowId);
+      await page.getByText("Run flow", { exact: true }).click();
+      await page.getByLabel("Test environment", { exact: true }).selectOption("local");
+      await page.getByRole("button", { name: "Review run" }).click();
+      await page.getByRole("button", { name: "Start run" }).waitFor();
+      await capture("review");
+      await page.goto(base + "/runs/example");
+      const slider = page.getByRole("slider", { name: "Playback position" });
+      await slider.waitFor();
+      await page
+        .getByText("Recording ready", { exact: true })
+        .first()
+        .waitFor({ state: "attached" });
+      await slider.press("ArrowRight");
+      await capture("player");
+      await page.getByRole("tab", { name: "Cost", exact: true }).click();
+      await page.getByRole("tabpanel", { name: "Cost" }).waitFor();
+      await capture("cost");
+    }
+  await page.goto(base + "/flows/" + flowId);
+  await page.getByText("Run flow", { exact: true }).click();
+  await page.getByLabel("Test environment", { exact: true }).selectOption("local");
+  await page.getByRole("button", { name: "Review run" }).click();
+  await page.getByRole("button", { name: "Start run" }).click();
+  await page.waitForURL(/\/runs\/run_[a-f0-9-]+$/);
+  const activeId = new URL(page.url()).pathname.split("/").at(-1);
+  await page.getByRole("heading", { level: 1, name: "Checkout" }).waitFor();
+  await page.getByRole("button", { name: "Stop run" }).click();
+  const deadline = Date.now() + 25000;
+  let phase;
+  do {
+    const status = await request({ action: "status", runId: activeId });
+    assert.equal(status.status, 200);
+    phase = status.data.state;
+    if (!["starting", "running", "stopping"].includes(phase)) break;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  } while (Date.now() < deadline);
+  assert.equal(phase, "finished");
+  const saved = JSON.parse(await readFile(join(root, "runs", activeId, "run.json"), "utf8"));
+  assert.equal(saved.result.verdict, "canceled");
+  const final = await context.request.get(
+    origin + "/api/projects/workshop/runs/" + activeId + "/stream"
+  );
+  assert.match(await final.text(), /"finished":true/);
+  console.log(
+    "Verified Studio session, production guard, confirmation, SSE resume and 20 synthetic screenshots."
+  );
+} finally {
+  target.close();
+  await browser?.close();
+  child.kill("SIGTERM");
+  if (child.exitCode === null && child.signalCode === null) await once(child, "exit");
+  await rm(root, { force: true, recursive: true });
+}

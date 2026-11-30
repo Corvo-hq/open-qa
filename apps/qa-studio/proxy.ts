@@ -1,3 +1,4 @@
+import { allowsExecution } from "./src/execution-request";
 import { NextRequest, NextResponse } from "next/server";
 import { localConfig } from "./src/local-config";
 import { cookieName, exchangeNonce, trustedRequest, verifyCookie } from "./src/security.mjs";
@@ -103,7 +104,16 @@ async function gate(request: NextRequest, config: ReturnType<typeof localConfig>
       });
     return deny(401);
   }
-  if (request.method !== "GET" && request.method !== "HEAD") return deny(405);
+  if (
+    request.method !== "GET" &&
+    request.method !== "HEAD" &&
+    !(
+      config.controlSocket &&
+      pathname === `/api/projects/${config.projectId}/execution` &&
+      allowsExecution(request, config.port)
+    )
+  )
+    return deny(405);
   if (
     request.nextUrl.searchParams.has("next") &&
     !safeNext(request.nextUrl.searchParams.get("next")!, config.projectId)

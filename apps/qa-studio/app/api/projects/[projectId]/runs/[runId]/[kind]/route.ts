@@ -17,6 +17,11 @@ export async function GET(
   const context = { principal: "local-owner", projectId } as const;
   const adapter = new RunAdapter(config.qaRoot, projectId);
   try {
+    if (kind === "stream" && config.controlSocket)
+      return new Response(
+        await adapter.streamPage(context, runId, request.headers.get("Last-Event-ID")),
+        { headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-store" } }
+      );
     if (kind === "events")
       return Response.json(
         await adapter.events(context, runId, new URL(request.url).searchParams.get("after"))
@@ -46,7 +51,9 @@ export async function GET(
     return Response.json(
       await adapter.replay(context, runId, kind, new URL(request.url).searchParams)
     );
-  } catch {
+  } catch (error) {
+    if (error instanceof Error && /^Recording (resources )?too large$/.test(error.message))
+      return Response.json({ error: "recording_too_large" }, { status: 413 });
     return Response.json({ error: "artifact_unavailable" }, { status: 404 });
   }
 }

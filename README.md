@@ -1,7 +1,7 @@
 # open-qa
 
 Run browser and messaging QA flows with a local CLI, inspect artifacts in a
-read-only local Studio, or operate optional self-hosted API and workers.
+local Studio, or operate optional self-hosted API and workers.
 
 Supported platform: **Linux x64 (glibc) only**. Other operating systems, CPU
 architectures and libc variants are unsupported.
@@ -37,6 +37,17 @@ Open the private loopback session URL printed by Studio. Keep run directories
 private and delete that exact example directory when finished; no automatic
 expiry or upload occurs. See the [example](apps/qa/examples/local-web/README.md)
 for retention, masking limits and optional BYO credentials.
+
+Studio opens read-only by default. For a trusted project, add `--allow-run` to
+the Studio command, open a flow, choose its test environment, and review the
+budget, recording settings and CLI cost estimate before starting. Studio uses
+the local Claude Code subscription runtime with one attempt. Protected targets
+require the CLI. A run continues when the browser closes. Use **Stop run** or
+shut down the launcher to cancel it. Reopening the run shows committed events.
+
+Studio holds one execution lock per project root. After an abrupt shutdown,
+inspect the run ID in `.studio-run.lock`, its worker and resource leases before
+manually clearing a stale lock.
 
 ## Build, check and pack
 

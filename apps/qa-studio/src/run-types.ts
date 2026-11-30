@@ -31,7 +31,11 @@ export type RunDetail = {
   usageBreakdown?: RunProjection["usageBreakdown"];
   events: { seq: number; t: number; kind: string; step?: string; actor?: string; text?: string }[];
   nextEvent: number | null;
-  recordings: (RunDetail["recording"] & { actor: string | null; type: string })[];
+  recordings: (RunDetail["recording"] & {
+    actor: string | null;
+    type: string;
+    interval?: { openedAt: number; closedAt: number | null };
+  })[];
   recording: {
     state: "available" | "missing" | "unavailable";
     view: string | null;

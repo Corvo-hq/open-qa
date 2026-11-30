@@ -44,6 +44,7 @@ export default async function Page({
         key={path[1]}
         projectId={projectId}
         runId={path[1]}
+        enabled={Boolean(config.controlSocket)}
         result={await new RunAdapter(config.qaRoot, projectId).detail(context, path[1])}
       />
     );
@@ -54,6 +55,8 @@ export default async function Page({
         key={`flows:${path[1] ?? "list"}`}
         projectId={projectId}
         section="flows"
+        root={config.qaRoot}
+        enabled={Boolean(config.controlSocket)}
         resource={path[1]}
         result={await catalog.catalog(context)}
       />

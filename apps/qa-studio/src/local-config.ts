@@ -5,6 +5,7 @@ const configSchema = z.object({
   key: z.string().regex(/^[a-f0-9]{64}$/),
   nonce: z.string().regex(/^[a-f0-9]{64}$/),
   consumed: z.boolean(),
+  controlSocket: z.string().optional(),
   qaRoot: z.string(),
   port: z.number().int().min(1).max(65535),
   protocol: z.literal(1),

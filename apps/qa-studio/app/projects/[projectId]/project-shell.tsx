@@ -7,9 +7,11 @@ import { DetailTitleContext, DetailActionsContext } from "./detail-context";
 import { lastRunsSearch } from "../../../src/runs-cache";
 export function ProjectShell({
   projectId,
+  executionEnabled,
   children,
 }: {
   projectId: string;
+  executionEnabled: boolean;
   children: React.ReactNode;
 }) {
   const path = usePathname().split("/").slice(3);
@@ -25,6 +27,7 @@ export function ProjectShell({
         <StudioShell
           projectId={projectId}
           section={section}
+          executionEnabled={executionEnabled}
           detail={
             path.length > 1 && section !== "settings"
               ? {

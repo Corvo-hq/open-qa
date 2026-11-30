@@ -89,11 +89,13 @@ function ActionSheet({
   );
 }
 export function RunDetailView({
+  live = false,
   data,
   projectId,
   query,
   onQuery,
 }: {
+  live?: boolean;
   data: RunDetail;
   projectId: string;
   query: LinkQuery;
@@ -169,7 +171,9 @@ export function RunDetailView({
     return () => media.removeEventListener("change", update);
   }, []);
   const recordings = data.recordings;
-  const recording = recordings.find((r) => r.view === activeView) ?? {
+  const selectedRecording = recordings.find((r) => r.view === activeView);
+  const interval = selectedRecording?.interval;
+  const recording = selectedRecording ?? {
     ...data.recording,
     state: "unavailable" as const,
     view: null,
@@ -565,6 +569,24 @@ export function RunDetailView({
                 Playback position
               </label>
               <div aria-hidden="true" className="relative h-2">
+                {interval && duration > 0 && (
+                  <>
+                    <span
+                      title="Before this view opened"
+                      className="bg-surface-3 absolute inset-y-0 left-0"
+                      style={{ width: Math.min(100, (100 * interval.openedAt) / duration) + "%" }}
+                    />
+                    {interval.closedAt !== null && (
+                      <span
+                        title="After this view closed"
+                        className="bg-surface-3 absolute inset-y-0 right-0"
+                        style={{
+                          width: Math.max(0, 100 * (1 - interval.closedAt / duration)) + "%",
+                        }}
+                      />
+                    )}
+                  </>
+                )}
                 {duration > 0 &&
                   data.steps.map((entry, i) => (
                     <span
@@ -576,7 +598,7 @@ export function RunDetailView({
                   ))}
                 {duration > 0 && failure?.failure != null && (
                   <span
-                    className="text-danger absolute -top-1 text-xs"
+                    className="text-danger absolute -top-1 text-micro"
                     style={{ left: Math.min(98, (failure.failure / duration) * 100) + "%" }}
                   >
                     ◆
@@ -650,6 +672,7 @@ export function RunDetailView({
                 <span className="text-small text-fg-2 ml-auto tabular-nums">
                   {timeLabel(preview ?? t)} of {timeLabel(duration)}
                 </span>
+                {live && <Button onClick={() => seek(duration)}>Go live</Button>}
                 {speedControl}
                 <ActionSheet label="More" title="Playback options">
                   <SheetDescription>Share and navigate this recording.</SheetDescription>

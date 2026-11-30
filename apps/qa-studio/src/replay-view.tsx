@@ -10,6 +10,7 @@ import { replaySelection, REPLAY_BUDGET } from "./run-time";
 import type { RunDetail } from "./run-types";
 export async function readJson<T>(url: string, signal: AbortSignal): Promise<T> {
   const response = await fetch(url, { signal, redirect: "manual", cache: "no-store" });
+  if (response.status === 413) throw new Error("Recording too large.");
   if (response.status === 401) throw new Error("Session expired. Open the new URL from the CLI.");
   if (!response.ok || !response.headers.get("content-type")?.includes("application/json"))
     throw new Error("Recording unavailable");
