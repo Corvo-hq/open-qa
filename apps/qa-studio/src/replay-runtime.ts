@@ -39,6 +39,8 @@ window.addEventListener("message", (event: MessageEvent) => {
     } else if (data.kind === "seek") inIsolatedSurface(() => player?.seek(data.t, data.playing));
     else if (data.kind === "advance") inIsolatedSurface(() => player?.advance(data.t));
     else if (data.kind === "speed") player?.setSpeed(data.speed);
+    else if (data.kind === "scale" && Number.isFinite(data.scale) && data.scale > 0)
+      root.style.setProperty("--replay-display-scale", String(data.scale));
     else if (data.kind === "destroy") release();
   } catch {
     send("error");

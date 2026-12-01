@@ -225,6 +225,8 @@ export class ViewPlayer {
     wrapper.style.width = width + "px";
     wrapper.style.height = height + "px";
     const scale = this.onViewport ? 1 : Math.min(1, this.root.clientWidth / width);
+    if (!this.onViewport && scale > 0)
+      wrapper.style.setProperty("--replay-display-scale", String(scale));
     wrapper.style.transformOrigin = "top left";
     wrapper.style.transform = `scale(${scale})`;
     this.root.style.height = `${height * scale}px`;

@@ -294,14 +294,6 @@ try {
   check("backward seek restores scroll", (await scroll()) === 0);
   await seek(3000);
   await ready(4);
-  check(
-    "semantic pointer has a 32px arrow",
-    await frames()[1]
-      .locator(".open-qa-cursor svg")
-      .evaluate(
-        (el) => el.getBoundingClientRect().width > 0 && el.getAttribute("viewBox") === "0 0 32 32"
-      )
-  );
   const cursor = await frames()[1]
     .locator(".open-qa-cursor")
     .evaluate((e) => ({ x: parseFloat(e.style.left), y: parseFloat(e.style.top) }));
@@ -320,6 +312,29 @@ try {
     "click indicator uses seek time",
     (await frames()[1].locator(".open-qa-cursor").getAttribute("data-click")) === "true"
   );
+  const clickedView = frames()[1];
+  const frameElement = await clickedView.frameElement();
+  const displayScale = await frameElement.evaluate(
+    (el) => el.getBoundingClientRect().width / el.clientWidth
+  );
+  const arrow = await clickedView.locator(".open-qa-cursor svg").evaluate((svg) => {
+    const rect = svg.getBoundingClientRect();
+    const cursor = svg.parentElement;
+    const wrapper = cursor.offsetParent.getBoundingClientRect();
+    // The arrowhead is at (2, 2) in a 32 × 32 viewBox.
+    return {
+      width: rect.width,
+      tipError: Math.hypot(
+        rect.left + rect.width / 16 - wrapper.left - parseFloat(cursor.style.left),
+        rect.top + rect.height / 16 - wrapper.top - parseFloat(cursor.style.top)
+      ),
+    };
+  });
+  check(
+    "clicked arrow is 28–32 screen pixels in Compare",
+    arrow.width * displayScale >= 28 && arrow.width * displayScale <= 32.1
+  );
+  check("clicked arrow tip stays on its recorded point", arrow.tipError * displayScale < 0.1);
   await seek(3000);
   await ready(4);
   await page.getByRole("button", { name: "Focus view", exact: true }).click();

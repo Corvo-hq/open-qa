@@ -91,16 +91,21 @@ function ReplayAttempt({
   useEffect(() => {
     const host = stage.current;
     if (!host) return;
-    const fit = () =>
-      host.style.setProperty(
-        "--replay-scale",
-        String(Math.min(host.clientWidth / width, host.clientHeight / height))
-      );
+    const fit = () => {
+      const scale = inspect ? 1 : Math.min(host.clientWidth / width, host.clientHeight / height);
+      if (scale <= 0) return;
+      host.style.setProperty("--replay-scale", String(scale));
+      if (ready)
+        frame.current?.contentWindow?.postMessage(
+          { nonce: nonce.current, kind: "scale", scale },
+          "*"
+        );
+    };
     fit();
     const observer = new ResizeObserver(fit);
     observer.observe(host);
     return () => observer.disconnect();
-  }, [width, height, inspect, error, recording.state]);
+  }, [width, height, inspect, error, recording.state, ready]);
   const cache = useRef(new Map<number, Chunk>());
   const view = recording.view;
   useEffect(() => {
