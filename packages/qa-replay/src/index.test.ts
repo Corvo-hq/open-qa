@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { replayWindow, runTime, type ReplayView } from "./index";
+import { checkpointTimes, replayWindow, runTime, type ReplayView } from "./index";
 const view: ReplayView = {
   offset: 500,
   viewport: { width: 800, height: 600 },
@@ -49,4 +49,13 @@ it("seeks from the newest checkpoint and restores the older one on backwards see
   expect(replayWindow(view, 625).map((event) => event.timestamp)).toEqual([610, 620, 630]);
   expect(replayWindow(view, 500)).toEqual([]);
   expect(replayWindow(view, 625, true)).toHaveLength(6);
+});
+it("leaves later full snapshots and their metadata for the next presentation", () => {
+  expect(checkpointTimes(view)).toEqual([620, 1050]);
+  expect(replayWindow(view, 625, true, true).map((event) => event.timestamp)).toEqual([
+    610, 620, 630,
+  ]);
+  expect(replayWindow(view, 1050, true, true).map((event) => event.timestamp)).toEqual([
+    1040, 1050, 1060,
+  ]);
 });

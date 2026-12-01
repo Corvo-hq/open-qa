@@ -368,6 +368,44 @@ try {
       );
       await views.scrollIntoViewIfNeeded();
       await capture("views");
+      if (width === 1440 && theme === "light") {
+        await page.goto(base + "/runs/multi?t=4200");
+        await page
+          .getByText("Recording ready", { exact: true })
+          .first()
+          .waitFor({ state: "attached" });
+        const replay = page.frames().find((frame) => frame.url() === "about:srcdoc");
+        await replay.evaluate(() => {
+          const root = document.querySelector("#replay");
+          window.handoff = { staged: false, lost: false, frames: 0 };
+          const active = () =>
+            root.querySelector(":scope > :not([data-staging]) [data-rrweb-surface]");
+          const checkStage = () => {
+            const staging = root.querySelector(":scope > [data-staging]");
+            if (staging && active()?.shadowRoot?.querySelector("h1")) {
+              window.handoff.staged ||= getComputedStyle(staging).opacity === "0";
+            }
+          };
+          new MutationObserver(checkStage).observe(root, { childList: true });
+          const watch = () => {
+            window.handoff.frames++;
+            if (!active()?.shadowRoot?.querySelector("h1")) window.handoff.lost = true;
+            requestAnimationFrame(watch);
+          };
+          watch();
+        });
+        await page.getByRole("button", { name: "Play", exact: true }).click();
+        await replay.waitForFunction(() => {
+          const current = document.querySelector(
+            "#replay > :not([data-staging]) [data-rrweb-surface]"
+          );
+          return Number(current?.shadowRoot?.querySelector("#clock")?.textContent) >= 5200;
+        });
+        const handoff = await replay.evaluate(() => window.handoff);
+        assert.ok(handoff.staged && !handoff.lost && handoff.frames > 10, JSON.stringify(handoff));
+        await checkScreenCursor(page);
+        await capture("checkpoint");
+      }
     }
   await page.goto(base + "/settings/environment");
   await page

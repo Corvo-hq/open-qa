@@ -71,23 +71,42 @@ export function replayCursorPoints(view: ReplayView, previous?: CursorPoint): Cu
   return [...(previous ? [previous] : []), ...semantic, ...native].sort((a, b) => a.t - b.t);
 }
 
-export function replayWindow(view: ReplayView, t: number, playing = false) {
-  const checkpoints = view.index.checkpoints.filter((checkpoint) => {
+function loadedCheckpoints(view: ReplayView) {
+  return view.index.checkpoints.flatMap((checkpoint) => {
     const row = view.blocks[checkpoint.snapshot.block]?.find(
       (row) => row.seq === checkpoint.snapshot.seq
     );
-    return row && runTime(view, row) <= t;
+    return row ? [{ ...checkpoint, time: runTime(view, row) }] : [];
   });
-  const checkpoint = checkpoints.at(-1);
-  if (!checkpoint) return [];
+}
+
+export function replayWindow(
+  view: ReplayView,
+  t: number,
+  playing = false,
+  singleCheckpoint = false
+) {
+  const checkpoints = loadedCheckpoints(view);
+  const index = checkpoints.findLastIndex((checkpoint) => checkpoint.time <= t);
+  if (index < 0) return [];
+  const checkpoint = checkpoints[index];
+  const nextMeta = singleCheckpoint ? checkpoints[index + 1]?.meta.seq : undefined;
   const first = view.index.blocks.findIndex((block) => block.path === checkpoint.meta.block);
   const rows: ReplayEvent[] = [];
   for (const block of view.index.blocks.slice(first)) {
     const entries = view.blocks[block.path] ?? [];
-    rows.push(...entries.filter((row) => row.seq >= checkpoint.meta.seq));
+    rows.push(
+      ...entries.filter(
+        (row) => row.seq >= checkpoint.meta.seq && (nextMeta === undefined || row.seq < nextMeta)
+      )
+    );
     if (!playing && entries.some((row) => runTime(view, row) >= t)) break;
   }
   return rows.map((row) => ({ ...row.event, timestamp: Math.max(0, runTime(view, row)) }));
+}
+
+export function checkpointTimes(view: ReplayView) {
+  return loadedCheckpoints(view).map((checkpoint) => checkpoint.time);
 }
 
 export { replaySelection, REPLAY_BUDGET } from "./selection";

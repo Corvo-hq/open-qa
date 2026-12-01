@@ -202,6 +202,7 @@ function ReplayAttempt({
       loaded.current.ready === ready &&
       loaded.current.index === index
     ) {
+      setStatus("Seeking…");
       frame.current?.contentWindow?.postMessage(
         { nonce: nonce.current, kind: "seek", ...latest.current },
         "*"

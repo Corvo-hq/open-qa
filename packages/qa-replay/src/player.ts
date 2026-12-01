@@ -7,6 +7,7 @@ import "./cursor.css";
 import {
   replayWindow,
   replayCursorPoints,
+  checkpointTimes,
   cursorAt,
   CURSOR_PATH,
   type CursorPoint,
@@ -28,6 +29,7 @@ export class ViewPlayer {
   private readonly points: CursorPoint[];
   private animation = 0;
   private cursorTime = 0;
+  private readonly checkpoints: number[];
   private cursorAtWallTime = 0;
   private cursor?: HTMLElement;
   constructor(
@@ -38,6 +40,7 @@ export class ViewPlayer {
     previousCursor?: CursorPoint
   ) {
     this.points = replayCursorPoints(view, previousCursor);
+    this.checkpoints = onViewport ? checkpointTimes(view) : [];
     if (!onViewport) {
       this.resize = new ResizeObserver(() => this.fit());
       this.resize.observe(root);
@@ -63,7 +66,7 @@ export class ViewPlayer {
     this.player = undefined;
     this.root.replaceChildren();
     this.cursor = undefined;
-    const events = replayWindow(this.view, t, playing);
+    const events = replayWindow(this.view, t, playing, !!this.onViewport);
     if (events.length < 2) {
       this.root.textContent = "Waiting for recording";
       return;
@@ -162,6 +165,13 @@ export class ViewPlayer {
       this.root.style.position = "relative";
       this.root.append(label);
     }
+  }
+  checkpointAt(t: number) {
+    const opened = this.view.timeline?.openedAt ?? 0;
+    const closed = this.view.timeline?.closedAt;
+    if (t < opened) return -1;
+    if (closed != null && t >= closed) return closed;
+    return this.checkpoints.findLast((time) => time <= t) ?? -1;
   }
   advance(t: number) {
     if (this.view.timeline?.closedAt != null && t >= this.view.timeline.closedAt) {
