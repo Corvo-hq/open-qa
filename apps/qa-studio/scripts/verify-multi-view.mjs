@@ -294,47 +294,54 @@ try {
   check("backward seek restores scroll", (await scroll()) === 0);
   await seek(3000);
   await ready(4);
-  const cursor = await frames()[1]
-    .locator(".open-qa-cursor")
-    .evaluate((e) => ({ x: parseFloat(e.style.left), y: parseFloat(e.style.top) }));
+  const cursors = page.locator("[data-replay-stage] .open-qa-cursor");
+  const position = (i) =>
+    cursors
+      .nth(i)
+      .evaluate((el) => ({ x: parseFloat(el.style.left), y: parseFloat(el.style.top) }));
+  const cursor = await position(1);
   check("fallback cursor holds between semantic targets", cursor.x === 80 && cursor.y === 180);
-  const native = await frames()[0]
-    .locator(".open-qa-cursor")
-    .evaluate((e) => ({ y: parseFloat(e.style.top) }));
+  const native = await position(0);
   check("native rrweb cursor takes precedence over semantic targets", native.y === 160);
-  const pixel = await frames()[2]
-    .locator(".open-qa-cursor")
-    .evaluate((e) => ({ x: parseFloat(e.style.left), y: parseFloat(e.style.top) }));
+  const pixel = await position(2);
   check("pixel target converts image to viewport", pixel.x === 80 && pixel.y === 180);
   await seek(4100);
   await ready(4);
   check(
     "click indicator uses seek time",
-    (await frames()[1].locator(".open-qa-cursor").getAttribute("data-click")) === "true"
+    (await cursors.nth(1).getAttribute("data-click")) === "true"
   );
-  const clickedView = frames()[1];
-  const frameElement = await clickedView.frameElement();
-  const displayScale = await frameElement.evaluate(
-    (el) => el.getBoundingClientRect().width / el.clientWidth
-  );
-  const arrow = await clickedView.locator(".open-qa-cursor svg").evaluate((svg) => {
-    const rect = svg.getBoundingClientRect();
-    const cursor = svg.parentElement;
-    const wrapper = cursor.offsetParent.getBoundingClientRect();
-    // The arrowhead is at (2, 2) in a 32 × 32 viewBox.
-    return {
-      width: rect.width,
-      tipError: Math.hypot(
-        rect.left + rect.width / 16 - wrapper.left - parseFloat(cursor.style.left),
-        rect.top + rect.height / 16 - wrapper.top - parseFloat(cursor.style.top)
-      ),
-    };
-  });
+  await cursors.nth(1).scrollIntoViewIfNeeded();
+  const arrow = await cursors
+    .nth(1)
+    .locator("svg")
+    .evaluate((svg) => {
+      const rect = svg.getBoundingClientRect();
+      const cursor = svg.parentElement;
+      const frame = cursor.closest("[data-replay-stage]").querySelector("iframe");
+      const bounds = frame.getBoundingClientRect();
+      const scale = bounds.width / frame.clientWidth;
+      cursor.style.pointerEvents = "auto";
+      frame.style.pointerEvents = "auto";
+      const painted = document.elementsFromPoint(rect.left + 16, rect.top + 16);
+      cursor.style.removeProperty("pointer-events");
+      frame.style.pointerEvents = "none";
+      return {
+        width: rect.width,
+        aboveRecording:
+          painted.indexOf(cursor) >= 0 && painted.indexOf(cursor) < painted.indexOf(frame),
+        tipError: Math.hypot(
+          rect.left + rect.width / 16 - bounds.left - parseFloat(cursor.style.left) * scale,
+          rect.top + rect.height / 16 - bounds.top - parseFloat(cursor.style.top) * scale
+        ),
+      };
+    });
   check(
     "clicked arrow is 28–32 screen pixels in Compare",
-    arrow.width * displayScale >= 28 && arrow.width * displayScale <= 32.1
+    arrow.width >= 28 && arrow.width <= 32.1
   );
-  check("clicked arrow tip stays on its recorded point", arrow.tipError * displayScale < 0.1);
+  check("clicked arrow tip stays on its recorded point", arrow.tipError < 0.1);
+  check("cursor layer paints above the recording iframe", arrow.aboveRecording);
   await seek(3000);
   await ready(4);
   await page.getByRole("button", { name: "Focus view", exact: true }).click();

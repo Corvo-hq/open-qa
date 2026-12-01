@@ -6,6 +6,7 @@
   "exports": {
     "./isolated-surface": "./src/isolated-surface.ts",
     ".": "./src/index.ts",
+    "./cursor.css": "./src/cursor.css",
     "./player": "./src/player.ts",
     "./resources": "./src/resources.ts"
   },

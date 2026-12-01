@@ -4,7 +4,7 @@
 import { Replayer } from "@rrweb/replay";
 import "@rrweb/replay/dist/style.css";
 import "./cursor.css";
-import { replayWindow, runTime, cursorAt, type CursorPoint, type ReplayView } from "./index";
+import { replayWindow, runTime, cursorAt, CURSOR_PATH, type CursorPoint, type ReplayView } from "./index";
 
 export class ViewPlayer {
   private player?: Replayer;
@@ -24,7 +24,8 @@ export class ViewPlayer {
   constructor(
     private readonly root: HTMLElement,
     private readonly view: ReplayView,
-    private readonly onViewport?: (width: number, height: number) => void
+    private readonly onViewport?: (width: number, height: number) => void,
+    private readonly onCursor?: (point: Omit<CursorPoint, "t"> | null) => void
   ) {
     const native = Object.values(view.blocks)
       .flat()
@@ -144,20 +145,18 @@ export class ViewPlayer {
     if (wrapper) {
       for (const mouse of wrapper.querySelectorAll<HTMLElement>(".replayer-mouse"))
         mouse.style.visibility = "hidden";
-      this.cursor = document.createElement("div");
-      this.cursor.className = "open-qa-cursor";
-      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-      svg.setAttribute("viewBox", "0 0 32 32");
-      const arrow = document.createElementNS(svg.namespaceURI, "path");
-      arrow.setAttribute("d", "M2 2L25 18L15 19L19 28L14 30L10 21L4 27Z");
-      arrow.setAttribute("fill", "currentColor");
-      arrow.setAttribute("stroke", "#202124");
-      arrow.setAttribute("stroke-width", "2");
-      arrow.setAttribute("stroke-linejoin", "round");
-      svg.append(arrow);
-      this.cursor.append(svg);
-      this.cursor.setAttribute("aria-hidden", "true");
-      wrapper.append(this.cursor);
+      if (!this.onCursor) {
+        this.cursor = document.createElement("div");
+        this.cursor.className = "open-qa-cursor";
+        const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        svg.setAttribute("viewBox", "0 0 32 32");
+        const arrow = document.createElementNS(svg.namespaceURI, "path");
+        arrow.setAttribute("d", CURSOR_PATH);
+        svg.append(arrow);
+        this.cursor.append(svg);
+        this.cursor.setAttribute("aria-hidden", "true");
+        wrapper.append(this.cursor);
+      }
       this.drawCursor(t);
       if (playing && this.points.length) {
         const draw = () => {
@@ -192,8 +191,9 @@ export class ViewPlayer {
     if (Math.abs(rendered - target) > 100) this.player.play(Math.max(0, target - this.firstTime));
   }
   private drawCursor(t: number) {
-    if (!this.cursor) return;
     const point = cursorAt(this.points, t);
+    this.onCursor?.(point);
+    if (!this.cursor) return;
     this.cursor.hidden = !point;
     if (point) {
       this.cursor.style.left = `${point.x}px`;

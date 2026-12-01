@@ -1,5 +1,7 @@
 import type { RunEvent } from "@corvo/qa-engine/protocol";
 
+export const CURSOR_PATH = "M2 2L25 18L15 19L19 28L14 30L10 21L4 27Z";
+
 export interface CursorPoint {
   t: number;
   x: number;

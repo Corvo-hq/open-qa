@@ -30,17 +30,18 @@ window.addEventListener("message", (event: MessageEvent) => {
         resources.push(resource);
         for (const row of rows) row.event = resource.rewrite(row.event);
       }
-      player = new ViewPlayer(root, view, (width, height) => {
-        parent.postMessage({ nonce, kind: "viewport", width, height }, "*");
-      });
+      player = new ViewPlayer(
+        root,
+        view,
+        (width, height) => parent.postMessage({ nonce, kind: "viewport", width, height }, "*"),
+        (point) => parent.postMessage({ nonce, kind: "cursor", point }, "*")
+      );
       player.setSpeed(data.speed);
       inIsolatedSurface(() => player!.seek(data.t, data.playing));
       send("loaded");
     } else if (data.kind === "seek") inIsolatedSurface(() => player?.seek(data.t, data.playing));
     else if (data.kind === "advance") inIsolatedSurface(() => player?.advance(data.t));
     else if (data.kind === "speed") player?.setSpeed(data.speed);
-    else if (data.kind === "scale" && Number.isFinite(data.scale) && data.scale > 0)
-      root.style.setProperty("--replay-display-scale", String(data.scale));
     else if (data.kind === "destroy") release();
   } catch {
     send("error");

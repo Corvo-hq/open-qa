@@ -1,7 +1,8 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReplayIndex, ReplayEvent } from "@corvo/qa-engine/protocol";
-import type { ReplayView } from "@corvo/qa-replay";
+import { CURSOR_PATH, type ReplayView } from "@corvo/qa-replay";
+import "@corvo/qa-replay/cursor.css";
 import type { ReportAssets } from "@corvo/qa-replay/resources";
 import { Scan, Shrink } from "lucide-react";
 import { Button } from "@/ui/components/button";
@@ -86,6 +87,7 @@ function ReplayAttempt({
     [status, setStatus] = useState("Loading recording…"),
     [inspect, setInspect] = useState(false);
   const stage = useRef<HTMLDivElement>(null);
+  const cursor = useRef<HTMLDivElement>(null);
   const [viewport, setViewport] = useState<ReplayView["viewport"] | null>(null);
   const { width, height } = viewport ?? index?.viewport ?? { width: 1280, height: 720 };
   useEffect(() => {
@@ -95,17 +97,13 @@ function ReplayAttempt({
       const scale = inspect ? 1 : Math.min(host.clientWidth / width, host.clientHeight / height);
       if (scale <= 0) return;
       host.style.setProperty("--replay-scale", String(scale));
-      if (ready)
-        frame.current?.contentWindow?.postMessage(
-          { nonce: nonce.current, kind: "scale", scale },
-          "*"
-        );
+      host.style.setProperty("--replay-display-scale", String(scale));
     };
     fit();
     const observer = new ResizeObserver(fit);
     observer.observe(host);
     return () => observer.disconnect();
-  }, [width, height, inspect, error, recording.state, ready]);
+  }, [width, height, inspect, error, recording.state]);
   const cache = useRef(new Map<number, Chunk>());
   const view = recording.view;
   useEffect(() => {
@@ -123,6 +121,17 @@ function ReplayAttempt({
           setViewport((old) =>
             old?.width === width && old?.height === height ? old : { width, height }
           );
+      }
+      if (event.data.kind === "cursor" && cursor.current) {
+        const { point } = event.data;
+        const valid =
+          point && [point.x, point.y].every((n) => Number.isFinite(n) && Math.abs(n) <= 32768);
+        cursor.current.hidden = !valid;
+        if (valid) {
+          cursor.current.style.left = `${point.x}px`;
+          cursor.current.style.top = `${point.y}px`;
+          cursor.current.dataset.click = String(point.click === true);
+        }
       }
       if (event.data.kind === "loaded") setStatus("Recording ready");
       if (event.data.kind === "error") {
@@ -271,10 +280,17 @@ function ReplayAttempt({
   const timeline = index?.timeline;
   const outside =
     timeline && (t < timeline.openedAt || (timeline.closedAt != null && t > timeline.closedAt));
+  const frameBox = {
+    width,
+    height,
+    left: inspect ? 0 : "50%",
+    top: inspect ? 0 : "50%",
+    transform: inspect ? undefined : "translate(-50%, -50%) scale(var(--replay-scale, 1))",
+  };
   const problem = error || selectionError;
   return (
     <section aria-label={`Recording: ${recording.label}`} className="relative min-w-0">
-      <div className="absolute right-2 top-2 z-1">
+      <div className="absolute right-2 top-2 z-2">
         {view && !problem && (
           <Button
             variant="ghost"
@@ -327,17 +343,23 @@ function ReplayAttempt({
             srcDoc={html || undefined}
             className="bg-surface-1 block max-w-none border-0"
             style={{
-              width,
-              height,
+              ...frameBox,
               position: inspect ? "relative" : "absolute",
-              left: inspect ? 0 : "50%",
-              top: inspect ? 0 : "50%",
-              transform: inspect
-                ? undefined
-                : "translate(-50%, -50%) scale(var(--replay-scale, 1))",
               pointerEvents: inspect ? "auto" : "none",
             }}
           />
+          <div
+            hidden={Boolean(outside)}
+            aria-hidden="true"
+            className="pointer-events-none absolute z-1"
+            style={frameBox}
+          >
+            <div ref={cursor} className="open-qa-cursor" hidden>
+              <svg viewBox="0 0 32 32">
+                <path d={CURSOR_PATH} />
+              </svg>
+            </div>
+          </div>
         </div>
       )}
       <p role="status" className="sr-only">

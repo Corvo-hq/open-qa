@@ -15,6 +15,12 @@
   transform-origin: 2px 2px;
   filter: drop-shadow(0 1px 2px #0009);
 }
+.open-qa-cursor path {
+  fill: currentColor;
+  stroke: #202124;
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
 .open-qa-cursor[data-click="true"] svg {
   transform: scale(0.94);
 }

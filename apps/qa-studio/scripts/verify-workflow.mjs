@@ -56,20 +56,15 @@ const child = spawn(
     },
   }
 );
-// The SVG rect is in recording coordinates. Include the outer iframe's fitted size.
-async function checkScreenCursor(frame) {
-  const element = await frame.frameElement();
-  const scale = await element.evaluate(
-    (iframe) => iframe.getBoundingClientRect().width / iframe.clientWidth
-  );
-  await frame.waitForFunction(
-    (scale) => {
+async function checkScreenCursor(page) {
+  await page.waitForFunction(
+    () => {
       const svg = document.querySelector(".open-qa-cursor:not([hidden]) svg");
       if (!svg) return false;
-      const width = svg.getBoundingClientRect().width * scale;
+      const width = svg.getBoundingClientRect().width;
       return width >= 28 - 0.1 && width <= 32 + 0.1;
     },
-    scale,
+    undefined,
     { timeout: 3000 }
   );
 }
@@ -273,7 +268,7 @@ try {
       await page.mouse.move(markerX, railBounds.y + railBounds.height / 2);
       await player.locator("output").filter({ hasText: "inspect" }).waitFor();
       await player.scrollIntoViewIfNeeded();
-      await checkScreenCursor(recordingFrame);
+      await checkScreenCursor(page);
       await capture("player");
       const contentPositions = () =>
         page.evaluate(() =>
@@ -314,7 +309,7 @@ try {
           fullscreenBounds.scrollHeight === fullscreenBounds.height,
         "fullscreen recording, controls and caption must fit: " + JSON.stringify(fullscreenBounds)
       );
-      await checkScreenCursor(recordingFrame);
+      await checkScreenCursor(page);
       await capture("player-fullscreen");
       await player.getByRole("button", { name: "Exit full screen", exact: true }).click();
       await page.waitForFunction(() => !document.fullscreenElement);
