@@ -765,7 +765,7 @@ export function RunDetailView({
               {data.steps.map((s, i) => (
                 <li key={s.id}>
                   <button
-                    className="hover:bg-surface-1 aria-current:bg-surface-1 aria-current:border-fg-2 flex min-h-11 w-full min-w-0 flex-col gap-1 rounded-md border border-transparent p-3 text-left"
+                    className="hover:bg-surface-1 aria-[current=step]:bg-surface-1 aria-[current=step]:border-fg-2 flex min-h-11 w-full min-w-0 flex-col gap-1 rounded-md border border-transparent p-3 text-left"
                     onClick={() => seekStep(s)}
                     aria-current={step === s.id ? "step" : undefined}
                   >

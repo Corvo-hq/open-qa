@@ -166,7 +166,20 @@ try {
         .locator("#steps-title")
         .locator("..")
         .getByRole("button", { name: /Reserve a workshop seat/ });
+      const steps = checkout.locator("xpath=ancestor::ol");
+      const inspect = steps.getByRole("button", { name: /Inspect the confirmation/ });
+      const colors = (row) =>
+        row.evaluate((el) => {
+          const style = getComputedStyle(el);
+          return [style.backgroundColor, style.borderTopColor];
+        });
       await checkout.click();
+      await page.mouse.move(0, 0);
+      const activeColors = await colors(checkout);
+      const idleColors = await colors(inspect);
+      assert.notEqual(activeColors[0], idleColors[0], "current step needs a distinct background");
+      assert.notEqual(activeColors[1], idleColors[1], "current step needs a distinct border");
+      await steps.screenshot({ path: join(output, `active-step-${width}-${theme}.png`) });
       assert.equal(await slider.inputValue(), "1000");
       assert.match(await checkout.innerText(), /“Order confirmed” is visible/);
       await page.getByText("Confirm that a workshop seat was reserved").waitFor();
@@ -185,6 +198,8 @@ try {
         );
       });
       assert.match(await page.locator('button[aria-current="step"]').innerText(), /inspect/i);
+      assert.deepEqual(await colors(inspect), activeColors);
+      assert.deepEqual(await colors(checkout), idleColors);
       await slider.press("Home");
       assert.equal(await page.locator('button[aria-current="step"]').count(), 0);
       await slider.press("ArrowRight");
