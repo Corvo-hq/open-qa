@@ -2,6 +2,14 @@
 import { useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { Copy, Play } from "lucide-react";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/ui/components/dialog";
 import { Button } from "@/ui/components/button";
 import { CopyCommand } from "./copy-command";
 import { studioUrl } from "./urls";
@@ -45,6 +53,7 @@ export function FlowExecution({
   targets: Catalog["targets"];
 }) {
   const router = useRouter();
+  const [mode, setMode] = useState<"run" | "copy">();
   const [target, setTarget] = useState(""),
     [review, setReview] = useState<Review>(),
     [accepted, setAccepted] = useState(false),
@@ -93,102 +102,138 @@ export function FlowExecution({
       setPending(false);
     }
   }
+  const opener = useRef<HTMLButtonElement>(null);
+  const canRun = mode === "run" && enabled;
+  function open(mode: "run" | "copy", button: HTMLButtonElement) {
+    opener.current = button;
+    setMode(mode);
+    setReview(undefined);
+    setMessage(expired ? "Session expired. Reopen Studio from the CLI." : "");
+    setConflict("");
+  }
   return (
-    <details className="border-hairline mb-6 rounded-md border p-4">
-      <summary className="min-h-11 cursor-pointer font-medium">
-        {enabled ? "Run flow" : "Copy run command"}
-      </summary>
-      <div className="grid gap-3">
-        <label>
-          Test environment{" "}
-          <select
-            aria-label="Test environment"
-            className="bg-surface-1 min-h-11"
-            value={target}
-            disabled={pending || expired}
-            onChange={(e) => {
-              setTarget(e.target.value);
-              setReview(undefined);
-              setMessage("");
-              setConflict("");
-            }}
-          >
-            <option value="">Choose an environment</option>
-            {targets.map((t) => (
-              <option key={t.name} value={t.name}>
-                {t.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        {!enabled && (
-          <p>
-            To start runs here, reopen Studio with <code>open-qa studio --allow-run</code>.
-          </p>
-        )}
-        {protectedTarget && <p>Protected environments require the CLI.</p>}
-        {target && (
-          <CopyCommand
-            args={["open-qa", "run", root + "/" + source, "--root", root, "--target", target]}
-          />
-        )}
-        {enabled && target && !protectedTarget && !review && (
-          <Button
-            className="min-h-11 w-fit"
-            disabled={pending || expired}
-            onClick={() => void submit(false)}
-          >
-            Review run
-          </Button>
-        )}
-        {review && (
-          <section className="grid gap-2" aria-label="Run confirmation">
-            <h2 className="font-semibold">
-              {review.flow} on {review.target}
-            </h2>
-            <p>{review.url}</p>
-            <p>{review.runtime}</p>
-            <p>
-              Budget:{" "}
-              {Object.entries(review.budget ?? {})
-                .map(([k, v]) => v + " " + k)
-                .join(", ") || "No explicit limit"}
-            </p>
-            <p>
-              Recording:{" "}
-              {Array.isArray(review.recording) && review.recording.length
-                ? review.recording.join(", ")
-                : "None requested"}{" "}
-            </p>
-            <p>Flow production safety: {review.policy}</p>
-            <p>Environment policy: Unprotected</p>
-            {review.estimate.map((line) => (
-              <p key={line}>{line}</p>
-            ))}
-            {review.prompt && (
-              <label>
-                <input
-                  type="checkbox"
-                  checked={accepted}
-                  onChange={(e) => setAccepted(e.target.checked)}
-                />{" "}
-                {review.prompt.replace(/Continue\?.*$/, "")} I accept this estimate for this run.
-              </label>
+    <>
+      <Button
+        variant="secondary"
+        className="min-h-11"
+        onClick={(e) => open("copy", e.currentTarget)}
+      >
+        <Copy /> Copy run command
+      </Button>
+      <Button className="min-h-11" onClick={(e) => open("run", e.currentTarget)}>
+        <Play /> Run
+      </Button>
+      <Dialog open={Boolean(mode)} onOpenChange={(open) => !open && !pending && setMode(undefined)}>
+        <DialogContent
+          className="min-w-0 wrap-anywhere"
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            opener.current?.focus();
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle>{mode === "copy" ? "Copy run command" : "Run flow"}</DialogTitle>
+            <DialogDescription>
+              {mode === "run" && !enabled ? (
+                <>
+                  To start runs here, reopen Studio with <code>open-qa studio --allow-run</code>.
+                </>
+              ) : (
+                "Choose a test environment."
+              )}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-3">
+            <label>
+              Test environment{" "}
+              <select
+                aria-label="Test environment"
+                className="bg-surface-1 min-h-11"
+                value={target}
+                disabled={pending || expired}
+                onChange={(e) => {
+                  setTarget(e.target.value);
+                  setReview(undefined);
+                  setMessage("");
+                  setConflict("");
+                }}
+              >
+                <option value="">Choose an environment</option>
+                {targets.map((t) => (
+                  <option key={t.name} value={t.name}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {protectedTarget && <p>Protected environments require the CLI.</p>}
+            {target && (!canRun || protectedTarget) && (
+              <CopyCommand
+                args={["open-qa", "run", root + "/" + source, "--root", root, "--target", target]}
+              />
             )}
-            <Button
-              className="min-h-11 w-fit"
-              disabled={pending || expired || Boolean(review.prompt && !accepted)}
-              onClick={() => void submit(true)}
-            >
-              Start run
-            </Button>
-          </section>
-        )}
-        <div role="status">
-          {message}{" "}
-          {conflict && <Link href={studioUrl(projectId, "runs", conflict)}>Open active run</Link>}
-        </div>
-      </div>
-    </details>
+            {canRun && target && !protectedTarget && !review && (
+              <Button
+                className="min-h-11 w-fit"
+                disabled={pending || expired}
+                onClick={() => void submit(false)}
+              >
+                Review run
+              </Button>
+            )}
+            {review && (
+              <section className="grid gap-2" aria-label="Run confirmation">
+                <h2 className="font-semibold">
+                  {review.flow} on {review.target}
+                </h2>
+                <p>{review.url}</p>
+                <p>{review.runtime}</p>
+                <p>
+                  Budget:{" "}
+                  {Object.entries(review.budget ?? {})
+                    .map(([k, v]) => v + " " + k)
+                    .join(", ") || "No explicit limit"}
+                </p>
+                <p>
+                  Recording:{" "}
+                  {Array.isArray(review.recording) && review.recording.length
+                    ? review.recording.join(", ")
+                    : "None requested"}{" "}
+                </p>
+                <p>Flow production safety: {review.policy}</p>
+                <p>Environment policy: Unprotected</p>
+                {review.estimate.map((line) => (
+                  <p key={line}>{line}</p>
+                ))}
+                {review.prompt && (
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={accepted}
+                      onChange={(e) => setAccepted(e.target.checked)}
+                    />{" "}
+                    {review.prompt.replace(/Continue\?.*$/, "")} I accept this estimate for this
+                    run.
+                  </label>
+                )}
+                <Button
+                  className="min-h-11 w-fit"
+                  disabled={pending || expired || Boolean(review.prompt && !accepted)}
+                  onClick={() => void submit(true)}
+                >
+                  Start run
+                </Button>
+              </section>
+            )}
+            <div role="status">
+              {message}{" "}
+              {conflict && (
+                <Link href={studioUrl(projectId, "runs", conflict)}>Open active run</Link>
+              )}
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }

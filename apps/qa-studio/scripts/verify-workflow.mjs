@@ -150,7 +150,15 @@ try {
         await page.getByRole("combobox", { name: "Test environment", exact: true }).waitFor();
       await capture("config");
       await page.goto(base + "/flows/" + flowId);
-      await page.getByText("Run flow", { exact: true }).click();
+      const run = page.getByRole("button", { name: "Run", exact: true });
+      await page.getByRole("button", { name: "Copy run command" }).click();
+      await page.getByLabel("Test environment", { exact: true }).selectOption("local");
+      await page.getByRole("button", { name: "Copy command", exact: true }).waitFor();
+      await page.keyboard.press("Escape");
+      await run.click();
+      await page.getByLabel("Test environment", { exact: true }).selectOption("prod");
+      await page.getByText("Protected environments require the CLI.").waitFor();
+      assert.equal(await page.getByRole("button", { name: "Review run" }).count(), 0);
       await page.getByLabel("Test environment", { exact: true }).selectOption("local");
       await page.getByRole("button", { name: "Review run" }).click();
       await page.getByRole("button", { name: "Start run" }).waitFor();
@@ -392,7 +400,7 @@ try {
   await page.waitForTimeout(1800);
   assert.equal(orphanPolls, stoppedAt);
   await page.goto(base + "/flows/" + flowId);
-  await page.getByText("Run flow", { exact: true }).click();
+  await page.getByRole("button", { name: "Run", exact: true }).click();
   await page.getByLabel("Test environment", { exact: true }).selectOption("local");
   await page.getByRole("button", { name: "Review run" }).click();
   await page.getByRole("button", { name: "Start run" }).click();

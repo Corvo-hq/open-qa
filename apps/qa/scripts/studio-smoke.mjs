@@ -2,9 +2,22 @@ import { setTimeout } from "node:timers";
 import process from "node:process";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { writeFile } from "node:fs/promises";
 import { pathToFileURL, URL } from "node:url";
 import path from "node:path";
 export async function verifyStudio(launcher, project, chromium) {
+  const flow = "readonly-workshop";
+  await writeFile(
+    path.join(project, flow + ".flow.yaml"),
+    `key: ${flow}
+name: Workshop
+story: Reserve a workshop seat
+actors: {guest: {views: [page]}}
+views: {page: {surface: web}}
+steps: [{do: Reserve a place}]
+`
+  );
   const child = spawn(process.execPath, [launcher, "--root", project, "--no-open"], {
     stdio: ["pipe", "pipe", "pipe"],
   });
@@ -44,6 +57,14 @@ export async function verifyStudio(launcher, project, chromium) {
       assert.equal(executionStatus, 405, "A read-only Studio must reject execution requests");
       await page.getByText("Failed checkout · single view", { exact: false }).first().waitFor();
       assert.deepEqual(errors, []);
+      const flowId = createHash("sha256").update(flow).digest("hex");
+      await page.goto(page.url().replace(/\/runs$/, "/flows/" + flowId));
+      await page.getByRole("button", { name: "Run", exact: true }).click();
+      await page
+        .getByRole("dialog", { name: "Run flow" })
+        .getByText("open-qa studio --allow-run", { exact: true })
+        .waitFor();
+      assert.equal(await page.getByRole("button", { name: "Review run" }).count(), 0);
       await page.goto(new URL("/runs/demo-single", url).href);
       await page.getByText("Steps", { exact: true }).first().waitFor();
       assert.deepEqual(errors, []);

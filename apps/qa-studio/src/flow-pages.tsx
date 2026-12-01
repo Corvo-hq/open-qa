@@ -337,7 +337,22 @@ export function FlowDetail({
       <PageHeader
         title={<span className="wrap-anywhere">{flowTitle(flow)}</span>}
         back={{ href: back, label: "Flows" }}
-        actions={action}
+        actions={
+          <>
+            {action}
+            {definition && flow.source && (
+              <FlowExecution
+                key={flow.id}
+                flowId={flow.id}
+                projectId={projectId}
+                targets={catalog.targets}
+                source={flow.source}
+                root={root}
+                enabled={enabled}
+              />
+            )}
+          </>
+        }
         status={
           <span className="inline-flex flex-wrap items-center gap-x-4 gap-y-2">
             <span>Suite: {flow.suite}</span>
@@ -353,16 +368,6 @@ export function FlowDetail({
           </span>
         }
       />
-      {definition && flow.source && (
-        <FlowExecution
-          flowId={flow.id}
-          projectId={projectId}
-          targets={catalog.targets}
-          source={flow.source}
-          root={root}
-          enabled={enabled}
-        />
-      )}
       {definition && <LifecycleNotice source={catalog.lifecycle} />}
       <Tabs
         value={query.tab === "runs" ? "runs" : "definition"}
