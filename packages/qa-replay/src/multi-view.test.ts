@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { replayCursorPoints, type ReplayView } from "./index";
 import { actorRows, cursorAt, ReplayGroup, viewTimeline } from "./multi-view";
 it("keeps actors together and observers last", () => {
   expect(actorRows([{ actor: null }, { actor: "a" }, { actor: "b" }, { actor: "a" }])).toEqual([
@@ -12,11 +13,60 @@ it("interpolates cursor positions deterministically on backward seek and restore
     { t: 100, x: 20, y: 40, click: true },
     { t: 1100, x: 220, y: 240, click: true },
   ];
-  expect(cursorAt(points, 50)).toBeNull();
+  expect(cursorAt([], 0)).toEqual({ x: 12, y: 12, click: false });
+  expect(cursorAt(points, 50)).toEqual({ x: 20, y: 40, click: false });
   expect(cursorAt(points, 600)).toEqual({ x: 20, y: 40, click: false });
   expect(cursorAt(points, 1040)).toEqual({ x: 120, y: 140, click: false });
   expect(cursorAt(points, 1200)).toEqual({ x: 220, y: 240, click: true });
   expect(cursorAt(points, 100)).toEqual({ x: 20, y: 40, click: true });
+});
+it("holds the prior native position across blocks and keeps targeted type and scroll coordinates", () => {
+  const view: ReplayView = {
+    offset: 0,
+    viewport: { width: 300, height: 300 },
+    index: { schemaVersion: 1, view: "v", blocks: [], checkpoints: [], calibrations: [] },
+    timeline: {
+      actor: "a",
+      type: "page",
+      openedAt: 0,
+      closedAt: null,
+      cursors: [
+        { t: 600, x: 100, y: 100, click: false },
+        { t: 800, x: 200, y: 120, click: false },
+      ],
+    },
+    blocks: {
+      block: [
+        {
+          t: 500,
+          seq: 1,
+          view: "v",
+          event: { timestamp: 500, type: 3, data: { source: 2, x: 0, y: 0, type: 5 } },
+        },
+        {
+          t: 700,
+          seq: 2,
+          view: "v",
+          event: { timestamp: 700, type: 3, data: { source: 3, x: 0, y: 150 } },
+        },
+        {
+          t: 1000,
+          seq: 3,
+          view: "v",
+          event: {
+            timestamp: 1000,
+            type: 3,
+            data: { source: 6, positions: [{ x: 75, y: 60, timeOffset: -20 }] },
+          },
+        },
+      ],
+    },
+  };
+  const points = replayCursorPoints(view, { t: 100, x: 30, y: 40, click: false });
+  expect(cursorAt(points, 420)).toEqual({ x: 30, y: 40, click: false });
+  expect(cursorAt(points, 600)).toEqual({ x: 100, y: 100, click: false });
+  expect(cursorAt(points, 800)).toEqual({ x: 200, y: 120, click: false });
+  expect(cursorAt(points, 980)).toEqual({ x: 75, y: 60, click: false });
 });
 it("projects only viewport coordinates and converts pixel image coordinates", () => {
   expect(

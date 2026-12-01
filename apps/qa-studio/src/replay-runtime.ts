@@ -23,6 +23,7 @@ window.addEventListener("message", (event: MessageEvent) => {
   const data = event.data;
   try {
     if (data.kind === "load") {
+      const previousCursor = player?.cursorBefore(data.t);
       release();
       const view = data.view as ReplayView;
       for (const [path, rows] of Object.entries(view.blocks)) {
@@ -34,7 +35,8 @@ window.addEventListener("message", (event: MessageEvent) => {
         root,
         view,
         (width, height) => parent.postMessage({ nonce, kind: "viewport", width, height }, "*"),
-        (point) => parent.postMessage({ nonce, kind: "cursor", point }, "*")
+        (point) => parent.postMessage({ nonce, kind: "cursor", point }, "*"),
+        previousCursor
       );
       player.setSpeed(data.speed);
       inIsolatedSurface(() => player!.seek(data.t, data.playing));

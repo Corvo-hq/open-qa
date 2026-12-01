@@ -4,7 +4,14 @@
 import { Replayer } from "@rrweb/replay";
 import "@rrweb/replay/dist/style.css";
 import "./cursor.css";
-import { replayWindow, runTime, cursorAt, CURSOR_PATH, type CursorPoint, type ReplayView } from "./index";
+import {
+  replayWindow,
+  replayCursorPoints,
+  cursorAt,
+  CURSOR_PATH,
+  type CursorPoint,
+  type ReplayView,
+} from "./index";
 
 export class ViewPlayer {
   private player?: Replayer;
@@ -20,40 +27,17 @@ export class ViewPlayer {
   private closed = false;
   private readonly points: CursorPoint[];
   private animation = 0;
+  private cursorTime = 0;
+  private cursorAtWallTime = 0;
   private cursor?: HTMLElement;
   constructor(
     private readonly root: HTMLElement,
     private readonly view: ReplayView,
     private readonly onViewport?: (width: number, height: number) => void,
-    private readonly onCursor?: (point: Omit<CursorPoint, "t"> | null) => void
+    private readonly onCursor?: (point: Omit<CursorPoint, "t">) => void,
+    previousCursor?: CursorPoint
   ) {
-    const native = Object.values(view.blocks)
-      .flat()
-      .flatMap((row): CursorPoint[] => {
-        const d = row.event.data;
-        if (row.event.type !== 3 || !d || typeof d !== "object" || Array.isArray(d)) return [];
-        if (d.source === 1 && Array.isArray(d.positions))
-          return d.positions.flatMap((p) =>
-            p &&
-            typeof p === "object" &&
-            !Array.isArray(p) &&
-            typeof p.x === "number" &&
-            typeof p.y === "number" &&
-            typeof p.timeOffset === "number"
-              ? [{ t: runTime(view, row) + p.timeOffset, x: p.x, y: p.y, click: false }]
-              : []
-          );
-        if (d.source === 2 && typeof d.x === "number" && typeof d.y === "number")
-          return [{ t: runTime(view, row), x: d.x, y: d.y, click: d.type === 2 }];
-        return [];
-      })
-      .sort((a, b) => a.t - b.t);
-    this.points = [
-      ...native,
-      ...(view.timeline?.cursors ?? []).filter(
-        (p, i, points) => !native.some((n) => n.t >= (points[i - 1]?.t ?? p.t - 250) && n.t <= p.t)
-      ),
-    ].sort((a, b) => a.t - b.t);
+    this.points = replayCursorPoints(view, previousCursor);
     if (!onViewport) {
       this.resize = new ResizeObserver(() => this.fit());
       this.resize.observe(root);
@@ -157,11 +141,14 @@ export class ViewPlayer {
         this.cursor.setAttribute("aria-hidden", "true");
         wrapper.append(this.cursor);
       }
+      this.updateCursorTime(t);
       this.drawCursor(t);
-      if (playing && this.points.length) {
+      if (playing) {
         const draw = () => {
           if (!this.player) return;
-          this.drawCursor(this.firstTime + this.player.getCurrentTime());
+          this.drawCursor(
+            this.cursorTime + (performance.now() - this.cursorAtWallTime) * this.speed
+          );
           this.animation = requestAnimationFrame(draw);
         };
         this.animation = requestAnimationFrame(draw);
@@ -185,21 +172,26 @@ export class ViewPlayer {
       this.seek(t, true);
       return;
     }
+    this.updateCursorTime(t);
     // When rrweb finishes a chunk its clock stops. The run clock can continue quietly.
     const target = Math.min(t, this.lastTime);
     const rendered = Math.min(this.firstTime + this.player.getCurrentTime(), this.lastTime);
     if (Math.abs(rendered - target) > 100) this.player.play(Math.max(0, target - this.firstTime));
   }
+  cursorBefore(t: number) {
+    return this.points.findLast((point) => point.t <= t);
+  }
+  private updateCursorTime(t: number) {
+    this.cursorTime = t;
+    this.cursorAtWallTime = performance.now();
+  }
   private drawCursor(t: number) {
     const point = cursorAt(this.points, t);
     this.onCursor?.(point);
     if (!this.cursor) return;
-    this.cursor.hidden = !point;
-    if (point) {
-      this.cursor.style.left = `${point.x}px`;
-      this.cursor.style.top = `${point.y}px`;
-      this.cursor.dataset.click = String(point.click);
-    }
+    this.cursor.style.left = `${point.x}px`;
+    this.cursor.style.top = `${point.y}px`;
+    this.cursor.dataset.click = String(point.click);
   }
   setSpeed(speed: number) {
     this.speed = speed;

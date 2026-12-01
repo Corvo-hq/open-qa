@@ -1,5 +1,5 @@
 import type { ReplayEvent, ReplayIndex, ReplayManifest } from "@corvo/qa-engine/protocol";
-import type { ViewTimeline } from "./multi-view";
+import type { CursorPoint, ViewTimeline } from "./multi-view";
 export * from "./multi-view";
 
 export interface ReplayView {
@@ -21,6 +21,54 @@ export function runTime(view: ReplayView, row: ReplayEvent): number {
     view.offset +
     (calibration ? row.event.timestamp - calibration.browserTime + calibration.t : row.t)
   );
+}
+
+export function replayCursorPoints(view: ReplayView, previous?: CursorPoint): CursorPoint[] {
+  const native = Object.values(view.blocks)
+    .flat()
+    .flatMap((row): CursorPoint[] => {
+      const data = row.event.data;
+      if (row.event.type !== 3 || !data || typeof data !== "object" || Array.isArray(data))
+        return [];
+      const t = runTime(view, row);
+      // rrweb records mouse, touch and drag positions in timestamped batches.
+      if ([1, 6, 12].some((source) => source === data.source) && Array.isArray(data.positions))
+        return data.positions.flatMap((p) =>
+          p &&
+          typeof p === "object" &&
+          !Array.isArray(p) &&
+          typeof p.x === "number" &&
+          typeof p.y === "number" &&
+          typeof p.timeOffset === "number"
+            ? [{ t: t + p.timeOffset, x: p.x, y: p.y, click: false }]
+            : []
+        );
+      // Focus and blur have synthetic coordinates. Scroll events contain scroll offsets.
+      if (
+        data.source === 2 &&
+        [0, 1, 2, 3, 4, 7, 9].some((type) => type === data.type) &&
+        typeof data.x === "number" &&
+        typeof data.y === "number"
+      )
+        return [
+          {
+            t,
+            x: data.x,
+            y: data.y,
+            click: data.type === 2 || data.type === 4 || data.type === 7,
+          },
+        ];
+      return [];
+    })
+    .sort((a, b) => a.t - b.t);
+  let nearby = 0;
+  const semantic = [...(view.timeline?.cursors ?? [])]
+    .sort((a, b) => a.t - b.t)
+    .filter((p) => {
+      while (nearby < native.length && native[nearby].t < p.t - 250) nearby++;
+      return !p.click || nearby === native.length || native[nearby].t > p.t;
+    });
+  return [...(previous ? [previous] : []), ...semantic, ...native].sort((a, b) => a.t - b.t);
 }
 
 export function replayWindow(view: ReplayView, t: number, playing = false) {
