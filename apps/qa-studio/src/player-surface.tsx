@@ -8,6 +8,7 @@ import styles from "./player-surface.module.css";
 interface Props {
   children: ReactNode;
   options: ReactNode;
+  caption: ReactNode;
   live: boolean;
   playing: boolean;
   fullscreen: boolean;
@@ -28,6 +29,7 @@ interface Props {
 export function PlayerSurface({
   children,
   options,
+  caption,
   live,
   playing,
   fullscreen,
@@ -209,6 +211,9 @@ export function PlayerSurface({
           </button>
         </div>
       </section>
+      <div className={styles.caption} aria-label="Replay caption">
+        {caption}
+      </div>
     </div>
   );
 }

@@ -15,6 +15,15 @@
   background: inherit;
   transition: opacity 0.18s;
 }
+.caption {
+  flex: none;
+  min-width: 0;
+  padding: 6px 12px 9px;
+  border-top: 1px solid color-mix(in srgb, var(--player-fg) 20%, transparent);
+  color: var(--player-fg);
+  font-size: var(--text-small);
+  line-height: var(--text-small--line-height);
+}
 .surface:has([data-replay-stage]) {
   min-height: 0;
 }

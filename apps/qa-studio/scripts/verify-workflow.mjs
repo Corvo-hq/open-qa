@@ -29,9 +29,12 @@ await writeFile(
   join(root, "checkout.flow.yaml"),
   "key: checkout\nname: Checkout\nstory: Confirm a workshop reservation\nactors: { guest: {views: [page]} }\nviews: {page: {surface: web}}\nsteps: [{do: Reserve a place}]\n"
 );
+const longDetails = "https://fixture.invalid/" + encodeURIComponent("工作坊".repeat(20));
 await writeFile(
   join(root, "reservation.flow.yaml"),
-  "key: Checkout confirmation\nname: Reservation confirmation\nstory: Confirm that a workshop seat was reserved\nactors: {visitor: {views: [web]}}\nviews: {web: {surface: web}}\nsteps: [{id: checkout, do: Reserve a workshop seat}, {id: inspect, do: Inspect the confirmation}]\n"
+  "key: Checkout confirmation\nname: Reservation confirmation\nstory: Confirm that a workshop seat was reserved\nactors: {visitor: {views: [web]}}\nviews: {web: {surface: web}}\nsteps: [{id: checkout, do: Reserve a workshop seat at " +
+    longDetails +
+    "}, {id: inspect, do: Inspect the confirmation}]\n"
 );
 await runFixture(root, "example");
 await multiViewFixture(root);
@@ -93,6 +96,7 @@ try {
   await context.route(/^https?:/, (route) =>
     new URL(route.request().url()).origin === origin ? route.continue() : route.abort()
   );
+  await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin });
   const page = await context.newPage();
   await page.goto(url);
   await page.waitForURL(base + "/runs");
@@ -124,7 +128,7 @@ try {
       await context.addCookies([{ url: origin, name: "cv-theme", value: theme }]);
       await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
       async function capture(name) {
-        await page.getByRole("heading", { level: 1 }).waitFor();
+        await page.locator("h1").waitFor();
         assert.equal(await page.locator("html").getAttribute("data-theme"), theme);
         assert.ok(
           await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
@@ -187,6 +191,20 @@ try {
       assert.match(await checkout.innerText(), /“Order confirmed” is visible/);
       await page.getByText("Confirm that a workshop seat was reserved").waitFor();
       await capture("case");
+      const testCase = page.locator('aside[aria-label="Run steps"] details').first();
+      await testCase.locator("summary").click();
+      assert.equal(await testCase.getAttribute("open"), null);
+      await testCase.locator("summary").click();
+      const instruction = checkout.getByText(/Reserve a workshop seat at/);
+      assert.match(await instruction.textContent(), /工作坊/);
+      assert.ok(await instruction.evaluate((el) => el.scrollWidth > el.clientWidth));
+      const details = checkout.locator("..").locator("details");
+      await details.locator("summary").click();
+      await details.getByRole("button", { name: "Copy step details" }).click();
+      await details.getByText("Copied", { exact: true }).waitFor();
+      assert.match(await page.evaluate(() => navigator.clipboard.readText()), /%E5%B7%A5/);
+      await capture("step-details");
+      await details.locator("summary").click();
       await slider.press("ArrowRight");
       assert.match(await page.getByLabel("Replay caption").innerText(), /Click “Reserve”/);
       const recordingFrame = page.frames().find((frame) => frame.url() === "about:srcdoc");

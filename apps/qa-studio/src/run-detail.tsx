@@ -32,6 +32,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/ui/kit/tabs";
 import { formatZoned } from "@/ui/lib/format-time";
 import { actorRows } from "@corvo/qa-replay";
 import { PlayerSurface } from "./player-surface";
+import { readableStepText, RunStepsPanel } from "./run-steps-panel";
 import { ReplayViewPanel, readJson } from "./replay-view";
 import { parseTime, timeLabel, stepAt } from "./run-time";
 import { studioUrl, validId, type LinkQuery } from "./urls";
@@ -396,22 +397,10 @@ export function RunDetailView({
     return () => document.removeEventListener("fullscreenchange", changed);
   }, []);
   const currentIndex = data.steps.findIndex((s) => s.id === step);
-  const previousStep = data.steps[currentIndex - 1],
-    nextStep = data.steps[currentIndex + 1];
   const current = data.steps[currentIndex];
   const action = current?.actions?.findLast(
     (cue) => cue.t <= t && (!cue.view || cue.view === activeView)
   );
-  const stepList = useRef<HTMLOListElement>(null);
-  useEffect(() => {
-    const list = stepList.current;
-    const item = list?.children[currentIndex];
-    if (!playing || !list || !item) return;
-    const bounds = list.getBoundingClientRect(),
-      row = item.getBoundingClientRect();
-    if (row.top < bounds.top || row.height > bounds.height) list.scrollTop += row.top - bounds.top;
-    else if (row.bottom > bounds.bottom) list.scrollTop += row.bottom - bounds.bottom;
-  }, [currentIndex, playing]);
   function seekStep(target: RunDetail["steps"][number]) {
     const view =
       actor === target.actor
@@ -621,6 +610,28 @@ export function RunDetailView({
                 seek={seek}
                 time={t}
                 duration={duration}
+                caption={
+                  <>
+                    <p
+                      className="truncate font-medium"
+                      title={current && readableStepText(current.name)}
+                    >
+                      {current
+                        ? currentIndex + 1 + ". " + readableStepText(current.name)
+                        : "No step at this time"}
+                    </p>
+                    <p
+                      className="truncate opacity-80"
+                      title={action && readableStepText(action.label)}
+                    >
+                      {action
+                        ? readableStepText(action.label)
+                        : current
+                          ? "No action recorded"
+                          : "Waiting for a step"}
+                    </p>
+                  </>
+                }
                 options={
                   <ActionSheet label="More" title="Playback options">
                     <SheetDescription>Navigate this recording.</SheetDescription>
@@ -688,117 +699,14 @@ export function RunDetailView({
                 )}
               </PlayerSurface>
             </TabsContent>
-            <div className="min-w-0 text-small" aria-label="Replay caption">
-              <p className="truncate font-medium" title={current?.name}>
-                {current ? currentIndex + 1 + ". " + current.name : "No step at this time"}
-              </p>
-              <p className="text-fg-2 truncate" title={action?.label}>
-                {action?.label ?? (current ? "No action recorded" : "Waiting for a step")}
-              </p>
-            </div>
           </section>
         </Tabs>
-        <aside className="min-w-0 space-y-5">
-          <section
-            aria-labelledby="case-title"
-            className="border-hairline space-y-2 rounded-lg border p-4"
-          >
-            <h2 id="case-title" className="text-title-s font-semibold">
-              Test case
-            </h2>
-            <p className="text-caption text-fg-2 flex flex-wrap gap-x-3 wrap-anywhere">
-              <code>{data.title}</code>
-              <span>{data.testCase?.revision ?? "Definition unavailable"}</span>
-            </p>
-            {data.testCase && (
-              <>
-                <h3 className="text-body font-medium">{data.testCase.name}</h3>
-                <p className="text-small wrap-anywhere">{data.testCase.story}</p>
-              </>
-            )}
-            <dl className="text-small grid gap-2">
-              <div>
-                <dt className="text-fg-2">Prerequisites</dt>
-                <dd className="wrap-anywhere">
-                  {data.testCase
-                    ? data.testCase.prerequisites.join(", ") || "None declared"
-                    : "Not recorded"}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-fg-2">Actors</dt>
-                <dd className="wrap-anywhere">
-                  {(data.testCase?.actors ?? [...new Set(data.steps.map((s) => s.actor))]).join(
-                    ", "
-                  ) || "Not recorded"}
-                </dd>
-              </div>
-            </dl>
-          </section>
-          <section aria-labelledby="steps-title" className="min-w-0">
-            <div className="flex flex-wrap gap-1">
-              <Button
-                variant="ghost"
-                className="min-h-11"
-                disabled={!previousStep}
-                onClick={() => previousStep && seekStep(previousStep)}
-              >
-                Previous step
-              </Button>
-              <Button
-                variant="ghost"
-                className="min-h-11"
-                disabled={!nextStep}
-                onClick={() => nextStep && seekStep(nextStep)}
-              >
-                Next step
-              </Button>
-            </div>
-            <h2 id="steps-title" className="text-title-s mb-3 font-semibold">
-              Steps
-            </h2>
-            {!data.steps.length && <p className="text-small text-fg-2">No steps recorded.</p>}
-            <ol
-              ref={stepList}
-              className="max-h-[60svh] space-y-1 overflow-y-auto overscroll-contain p-1"
-            >
-              {data.steps.map((s, i) => (
-                <li key={s.id}>
-                  <button
-                    className="hover:bg-surface-1 aria-[current=step]:bg-surface-1 aria-[current=step]:border-fg-2 flex min-h-11 w-full min-w-0 flex-col gap-1 rounded-md border border-transparent p-3 text-left"
-                    onClick={() => seekStep(s)}
-                    aria-current={step === s.id ? "step" : undefined}
-                  >
-                    <span className="text-body flex w-full items-baseline gap-2 font-medium">
-                      <span className="text-fg-2 tabular-nums">{i + 1}.</span>
-                      <span className="min-w-0 flex-1 wrap-anywhere" title={s.name}>
-                        {s.name}
-                      </span>
-                      <span className="text-small tabular-nums">{timeLabel(s.seek)}</span>
-                    </span>
-                    <span className="text-small wrap-anywhere">
-                      {s.instruction ?? "Instruction unavailable"}
-                    </span>
-                    {s.checks?.length ? (
-                      s.checks.map((check) => (
-                        <span key={check} className="text-small text-fg-2 wrap-anywhere">
-                          Verify: {check}
-                        </span>
-                      ))
-                    ) : (
-                      <span className="text-small text-fg-2">No assertion recorded</span>
-                    )}
-                    <span className="text-caption text-fg-2 flex flex-wrap gap-x-3 wrap-anywhere">
-                      <span>{s.actor}</span>
-                      <span>{s.status}</span>
-                      {s.reason && <span>{s.reason}</span>}
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ol>
-          </section>
-        </aside>
+        <RunStepsPanel
+          data={data}
+          currentIndex={currentIndex}
+          playing={playing}
+          seekStep={seekStep}
+        />
       </div>
       <details className="border-hairline border-t pt-3">
         <summary className="text-body cursor-pointer py-2 font-medium">Run diagnostics</summary>
