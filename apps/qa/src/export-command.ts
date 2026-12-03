@@ -33,6 +33,11 @@ export async function exportCommand(
   }
   const attempts = selectReportAttempts(candidates, id, batch);
   if (!attempts.length) throw new Error(`${batch ? "Batch" : "Run"} not found: ${id}`);
-  console.log(JSON.stringify(buildCtrfReport(attempts, { id, project }), null, 2));
+  const report = buildCtrfReport(attempts, {
+    id,
+    project,
+    ...(!batch && { relatedAttempts: candidates }),
+  });
+  console.log(JSON.stringify(report, null, 2));
   return 0;
 }

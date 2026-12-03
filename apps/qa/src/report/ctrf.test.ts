@@ -47,16 +47,23 @@ function row(input: {
   targetRevision?: string;
   trial?: number;
   started?: boolean;
+  caseId?: string;
+  batchId?: string;
+  projectId?: string;
 }): ReportAttempt {
   const resultTrace = buildResultTrace({
-    projectId: "store",
+    projectId: input.projectId ?? "store",
     attemptId: input.id,
     flow: input.flow,
-    plan: { acceptance, covers: flows[input.flow], traceability: { owner: "QA", risk: "high" } },
+    plan: {
+      acceptance,
+      covers: flows[input.flow],
+      traceability: { owner: "QA", risk: "high", caseId: input.caseId },
+    },
     caseRevision: digest,
     parameters: { device: input.device },
     context,
-    batchId: "batch-42",
+    batchId: input.batchId ?? "batch-42",
     retryOf: input.retryOf,
     trial: input.trial ? { groupId: "trial:batch-42", index: input.trial, count: 2 } : null,
     target: input.target,
@@ -104,6 +111,67 @@ function row(input: {
 }
 
 describe("CTRF 0.3.0", () => {
+  it("resolves pre-worker case IDs using only unambiguous definitions from the same project, batch and flow", () => {
+    const queued: ReportAttempt = {
+      run: {
+        id: "queued",
+        flow: "billing",
+        startedAt: 1_000,
+        metadata: {
+          resultTrace: buildResultTrace({
+            projectId: "store",
+            flow: "billing",
+            attemptId: "queued",
+            batchId: "batch-42",
+            started: false,
+            parameters: {},
+          }),
+        },
+      },
+      result: { verdict: "canceled", reason: "Stopped before preparation", finishedAt: 1_500 },
+    };
+    const prepared = row({
+      id: "ready",
+      flow: "billing",
+      caseId: "charge-card",
+      verdict: "passed",
+    });
+    const batch = buildCtrfReport([queued, prepared], { id: "batch-42" });
+    expect(batch.results.summary.extra.openQa.uniqueCases).toBe(1);
+    expect(batch.results.tests.map(({ testId }) => testId)).toEqual([
+      "case:store:charge-card",
+      "case:store:charge-card",
+    ]);
+
+    const single = (relatedAttempts: ReportAttempt[]) =>
+      buildCtrfReport([queued], { id: "queued", relatedAttempts }).results.tests;
+    expect(single([prepared])).toMatchObject([
+      {
+        testId: "case:store:charge-card",
+        status: "pending",
+        extra: {
+          openQa: {
+            caseId: "case:store:charge-card",
+            caseRevision: null,
+            acceptanceSuite: null,
+            rawVerdict: "canceled",
+            outcome: "not-run",
+          },
+        },
+      },
+    ]);
+    expect(
+      single([
+        row({ id: "old", flow: "billing", caseId: "old", batchId: "batch-41" }),
+        row({ id: "foreign", flow: "billing", caseId: "foreign", projectId: "other" }),
+        row({ id: "different", flow: "export", caseId: "different" }),
+      ])[0].testId
+    ).toBe("case:store:billing");
+    expect(single([prepared, row({ id: "conflict", flow: "billing" })])[0].testId).toBe(
+      "case:store:billing"
+    );
+  });
+
   it("validates a deterministic batch and preserves the first attempt across devices, targets and retries", () => {
     const runs = [
       row({

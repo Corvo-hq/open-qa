@@ -48,6 +48,39 @@ function identity(item: ReportAttempt) {
   };
 }
 
+function caseScope(item: ReportAttempt, trace: ResultTrace | undefined, batchId: string | null) {
+  return trace && batchId ? JSON.stringify([trace.projectId, batchId, item.run.flow]) : undefined;
+}
+
+function hasCaseDefinition(trace: ResultTrace) {
+  return (
+    trace.started ||
+    trace.caseRevision !== null ||
+    trace.acceptance !== undefined ||
+    trace.traceability !== undefined
+  );
+}
+
+function queuedCaseIds(input: readonly ReportAttempt[], related: readonly ReportAttempt[]) {
+  const scopes = new Set<string>();
+  const candidates = new Map<string, string | null>();
+  for (const item of input) {
+    const { trace, batchId } = identity(item);
+    const scope = caseScope(item, trace, batchId);
+    if (trace && scope && !hasCaseDefinition(trace)) scopes.add(scope);
+  }
+  if (!scopes.size) return candidates;
+
+  for (const item of [...input, ...related]) {
+    const { trace, batchId } = identity(item);
+    const scope = caseScope(item, trace, batchId);
+    if (!trace || !scope || !scopes.has(scope) || !hasCaseDefinition(trace)) continue;
+    const known = candidates.get(scope);
+    candidates.set(scope, known === undefined || known === trace.caseId ? trace.caseId : null);
+  }
+  return candidates;
+}
+
 export function selectReportAttempts(
   runs: readonly ReportAttempt[],
   id: string,
@@ -98,13 +131,21 @@ function attachments(item: ReportAttempt, trace: ResultTrace | undefined) {
     }));
 }
 
-function projectAttempt(item: ReportAttempt, project: string | undefined) {
+function projectAttempt(
+  item: ReportAttempt,
+  project: string | undefined,
+  caseIds: ReadonlyMap<string, string | null>
+) {
   const { run, result } = item;
   const { trace, readStatus, schemaVersion, retryOf, batchId } = identity(item);
   const read = readExecutionSnapshot(run.metadata?.executionSnapshot);
   const snapshot = read.status === "recorded" ? read.snapshot : undefined;
   const projectId = trace?.projectId ?? snapshot?.projectId ?? project ?? null;
-  const testId = trace?.caseId ?? (projectId ? resultCaseId(projectId, run.flow) : null);
+  const scope = trace && !hasCaseDefinition(trace) ? caseScope(item, trace, batchId) : undefined;
+  const testId =
+    (scope ? caseIds.get(scope) : undefined) ??
+    trace?.caseId ??
+    (projectId ? resultCaseId(projectId, run.flow) : null);
   const outcome = resultOutcome(result?.verdict, trace?.outcome, trace?.started);
   const status: Status =
     outcome === "passed" || outcome === "failed" || outcome === "skipped"
@@ -205,10 +246,11 @@ function projectAttempt(item: ReportAttempt, project: string | undefined) {
 /** Build a CTRF 0.3 report from stored attempts. The inputs are safe to reuse from webhooks. */
 export function buildCtrfReport(
   input: readonly ReportAttempt[],
-  options: { id: string; project?: string }
+  options: { id: string; project?: string; relatedAttempts?: readonly ReportAttempt[] }
 ) {
   const records = new Map(input.map((item) => [item.run.id, item]));
   if (records.size !== input.length) throw new Error("Duplicate attempt in QA report");
+  const caseIds = queuedCaseIds(input, options.relatedAttempts ?? []);
   const children = new Map<string, ReportAttempt>();
   const roots = new Map<string, ReportAttempt>();
   for (const item of input) {
@@ -234,7 +276,7 @@ export function buildCtrfReport(
         const { trace, batchId } = identity(item);
         if (trace && !missingPredecessor && trace.executionId !== executionId)
           throw new Error(`Retry changes QA execution ID for ${root}`);
-        const attempt = projectAttempt(item, options.project);
+        const attempt = projectAttempt(item, options.project, caseIds);
         if (batchId) batches.add(batchId);
         if (attempt.extra.openQa.projectId) projects.add(attempt.extra.openQa.projectId);
         const ordinal = history.length + (missingPredecessor ? 2 : 1);
