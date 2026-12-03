@@ -1,6 +1,6 @@
 {
   "scope": "@open-qa",
-  "version": "0.1.0-alpha.3",
+  "version": "0.1.0-alpha.4",
   "bin": "open-qa",
   "repository": "Corvo-hq/open-qa",
   "approved": true,
@@ -15,7 +15,7 @@
   },
   "distTag": "next",
   "firstOidcVersion": "0.1.0-alpha.3",
-  "firstOidcPending": true,
+  "firstOidcPending": false,
   "platform": {
     "os": ["linux"],
     "cpu": ["x64"],

@@ -19,13 +19,18 @@ for (const workspace of workspaces) {
     run(cwd, ["eslint", "."]);
     run(cwd, ["tsc", "--noEmit"]);
   } else {
-    const args = ["vitest", "run"];
-    run(cwd, args);
+    run(cwd, ["vitest", "run", "--maxWorkers=2"]);
     const scripts = await readdir(path.join(cwd, "scripts")).catch((error) => {
       if (error.code === "ENOENT") return [];
       throw error;
     });
     const tests = scripts.filter((name) => name.endsWith(".test.mjs"));
-    if (tests.length) run(cwd, ["node", "--test", ...tests.map((name) => `scripts/${name}`)]);
+    if (tests.length)
+      run(cwd, [
+        "node",
+        "--test",
+        "--test-concurrency=2",
+        ...tests.map((name) => `scripts/${name}`),
+      ]);
   }
 }
