@@ -91,10 +91,15 @@ and use it in `prepare` when validating with `parseFlow` and compiling with
 `protected: true` for protected targets. Use `actorPermissions(plan, providers)` on
 the local stage's page policy. For a custom access policy, call
 `resolveAccessBinding(providers, access, targetName, targetUrl, credentials)` from
-`@corvo/qa/worker`. Pass `accessHeaders` in `stage.page` and `secrets` in
-`stage.redactions`. Supply the same `stage` object to worker options and
-`new LocalHostExecutor(stage)`. Missing capabilities, incompatible versions and
-incompatible target policies fail before the worker starts its engine.
+`@corvo/qa/worker`. In `prepare`, set `stage.page.accessHeaders` to the returned
+`accessHeaders` and include every value from the returned `secrets` in
+`stage.redactions`. This is required for redaction in both the worker and stage.
+The stage also masks complete header values automatically. A raw credential can
+appear by itself in page content or logs, so it needs its own redaction entry
+even when it is already part of a header value. Supply the same `stage` object
+to worker options and `new LocalHostExecutor(stage)`. Missing capabilities,
+incompatible versions and incompatible target policies fail before the worker
+starts its engine.
 
 Policies name the allowed targets and the environment keys they consume. The CLI
 can read those keys from `.env.local` or the deployment environment. Header values
