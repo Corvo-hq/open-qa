@@ -63,6 +63,15 @@ jobs:
       - run: node apps/qa/scripts/synthetic-fixtures.mjs --check
       - name: Build, pack and clean-install the final release train without publishing
         run: node apps/qa/scripts/release-train.mjs dry-run "$RUNNER_TEMP/train"
+      - run: pnpm --dir apps/qa-studio build
+      - name: Verify Studio workflow and capture synthetic screenshots
+        run: node apps/qa-studio/scripts/verify-workflow.mjs "$RUNNER_TEMP/studio-workflow"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: studio-workflow-screenshots
+          path: ${{ runner.temp }}/studio-workflow/*.png
+          if-no-files-found: error
+          retention-days: 7
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-dry-run

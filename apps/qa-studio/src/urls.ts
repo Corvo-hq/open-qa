@@ -14,6 +14,7 @@ export type LinkQuery = {
   q?: string;
   flow?: string;
   target?: string;
+  missingTarget?: string;
   result?: string;
   date?: string;
   suite?: string;
@@ -55,6 +56,7 @@ function legalQuery(params: URLSearchParams): LinkQuery {
     "q",
     "flow",
     "target",
+    "missingTarget",
     "result",
     "date",
     "suite",

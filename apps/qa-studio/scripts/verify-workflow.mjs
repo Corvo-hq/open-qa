@@ -1,0 +1,508 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { createServer } from "node:http";
+import { once } from "node:events";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright";
+import { multiViewFixture } from "./multi-view-fixture.mjs";
+import { runFixture } from "./run-fixture.mjs";
+
+const output = resolve(process.argv[2]),
+  root = await mkdtemp(join(tmpdir(), "studio-workflow-"));
+await mkdir(output, { recursive: true });
+const target = createServer((_req, res) => res.end("<h1>Workshop</h1>"));
+await new Promise((ready) => target.listen(0, "127.0.0.1", ready));
+const bin = join(root, "bin"),
+  home = join(root, "home");
+await mkdir(bin);
+await mkdir(home);
+await writeFile(join(bin, "claude"), "#!/bin/sh\nexec /bin/sleep 60\n", { mode: 0o700 });
+await writeFile(
+  join(root, "config.yaml"),
+  `projectId: workshop\ntargets:\n  local: {url: 'http://127.0.0.1:${target.address().port}', allow: [127.0.0.1]}\n  prod: {url: 'https://example.test', allow: [example.test]}\n`
+);
+await writeFile(
+  join(root, "checkout.flow.yaml"),
+  "key: checkout\nname: Checkout\nstory: Confirm a workshop reservation\nactors: { guest: {views: [page]} }\nviews: {page: {surface: web}}\nsteps: [{do: Reserve a place}]\n"
+);
+const longDetails = "https://fixture.invalid/" + encodeURIComponent("工作坊".repeat(20));
+await writeFile(
+  join(root, "reservation.flow.yaml"),
+  "key: Checkout confirmation\nname: Reservation confirmation\nstory: Confirm that a workshop seat was reserved\nactors: {visitor: {views: [web]}}\nviews: {web: {surface: web}}\nsteps: [{id: checkout, do: Reserve a workshop seat at " +
+    longDetails +
+    "}, {id: inspect, do: Inspect the confirmation}]\n"
+);
+await runFixture(root, "example");
+await multiViewFixture(root);
+const child = spawn(
+  process.execPath,
+  [
+    fileURLToPath(new URL("../../qa/src/cli.ts", import.meta.url)),
+    "studio",
+    "--root",
+    root,
+    "--allow-run",
+    "--no-open",
+  ],
+  {
+    stdio: ["ignore", "pipe", "pipe"],
+    env: {
+      HOME: home,
+      PATH: [bin, dirname(process.execPath), "/usr/bin", "/bin"].join(":"),
+      PLAYWRIGHT_BROWSERS_PATH: resolve(chromium.executablePath(), "../../.."),
+      LANG: "en_US.UTF-8",
+      TZ: "UTC",
+    },
+  }
+);
+async function checkScreenCursor(page) {
+  await page.waitForFunction(
+    () => {
+      const svg = document.querySelector(".open-qa-cursor:not([hidden]) svg");
+      if (!svg) return false;
+      const width = svg.getBoundingClientRect().width;
+      return width >= 28 - 0.1 && width <= 32 + 0.1;
+    },
+    undefined,
+    { timeout: 3000 }
+  );
+}
+let browser;
+try {
+  const url = await new Promise((res, rej) => {
+    const timer = setTimeout(() => rej(new Error("Studio startup timed out")), 40000);
+    let buf = "";
+    child.stdout.on("data", (chunk) => {
+      buf += chunk;
+      const match = buf.match(/http:\/\/127\.0\.0\.1:\d+\/session#[a-f0-9]+/);
+      if (match) {
+        clearTimeout(timer);
+        res(match[0]);
+      }
+    });
+    child.once("exit", () => {
+      clearTimeout(timer);
+      rej(new Error("CLI exited before startup"));
+    });
+  });
+  const origin = new URL(url).origin,
+    base = origin + "/projects/workshop";
+  browser = await chromium.launch();
+  const context = await browser.newContext({ serviceWorkers: "block", reducedMotion: "reduce" });
+  await context.route(/^https?:/, (route) =>
+    new URL(route.request().url()).origin === origin ? route.continue() : route.abort()
+  );
+  await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin });
+  const page = await context.newPage();
+  await page.goto(url);
+  await page.waitForURL(base + "/runs");
+  const flowId = createHash("sha256").update("checkout").digest("hex");
+  const request = (body) =>
+    page.evaluate(async (input) => {
+      const r = await fetch("/api/projects/workshop/execution", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      });
+      return { status: r.status, data: await r.json() };
+    }, body);
+  assert.equal((await request({ action: "review", flowId, target: "prod" })).status, 403);
+  assert.equal(
+    (await request({ action: "review", flowId, target: "local", source: "other.flow.yaml" }))
+      .status,
+    400
+  );
+  const stream = await context.request.get(origin + "/api/projects/workshop/runs/example/stream", {
+    headers: { "Last-Event-ID": "1" },
+  });
+  assert.equal(stream.status(), 200);
+  const sse = await stream.text();
+  assert.match(sse, /event: committed/);
+  assert.doesNotMatch(sse, /^id: 1$/m);
+  for (const width of [1440, 390])
+    for (const theme of ["light", "dark"]) {
+      await context.addCookies([{ url: origin, name: "cv-theme", value: theme }]);
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
+      async function capture(name) {
+        await page.locator("h1").waitFor();
+        assert.equal(await page.locator("html").getAttribute("data-theme"), theme);
+        assert.ok(
+          await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+          name + " overflows at " + width
+        );
+        await page.screenshot({ path: join(output, `${name}-${width}-${theme}.png`) });
+      }
+      await page.goto(base + "/runs");
+      await page
+        .getByText("Checkout confirmation", { exact: true })
+        .filter({ visible: true })
+        .first()
+        .waitFor();
+      await capture("runs");
+      await page.goto(base + "/settings");
+      await page.waitForURL(base + "/settings/config");
+      if (width === 390)
+        await page.getByRole("combobox", { name: "Test environment", exact: true }).waitFor();
+      await capture("config");
+      await page.goto(base + "/flows/" + flowId);
+      const run = page.getByRole("button", { name: "Run", exact: true });
+      await page.getByRole("button", { name: "Copy run command" }).click();
+      await page.getByLabel("Test environment", { exact: true }).selectOption("local");
+      await page.getByRole("button", { name: "Copy command", exact: true }).waitFor();
+      await page.keyboard.press("Escape");
+      await run.click();
+      await page.getByLabel("Test environment", { exact: true }).selectOption("prod");
+      await page.getByText("Protected environments require the CLI.").waitFor();
+      assert.equal(await page.getByRole("button", { name: "Review run" }).count(), 0);
+      await page.getByLabel("Test environment", { exact: true }).selectOption("local");
+      await page.getByRole("button", { name: "Review run" }).click();
+      await page.getByRole("button", { name: "Start run" }).waitFor();
+      await capture("review");
+      await page.goto(base + "/runs/example");
+      const slider = page.getByRole("slider", { name: "Playback position" });
+      await slider.waitFor();
+      await page
+        .getByText("Recording ready", { exact: true })
+        .first()
+        .waitFor({ state: "attached" });
+      const checkout = page
+        .locator("#steps-title")
+        .locator("..")
+        .getByRole("button", { name: /Reserve a workshop seat/ });
+      const steps = checkout.locator("xpath=ancestor::ol");
+      const inspect = steps.getByRole("button", { name: /Inspect the confirmation/ });
+      const colors = (row) =>
+        row.evaluate((el) => {
+          const style = getComputedStyle(el);
+          return [style.backgroundColor, style.borderTopColor];
+        });
+      await checkout.click();
+      await page.mouse.move(0, 0);
+      const activeColors = await colors(checkout);
+      const idleColors = await colors(inspect);
+      assert.notEqual(activeColors[0], idleColors[0], "current step needs a distinct background");
+      assert.notEqual(activeColors[1], idleColors[1], "current step needs a distinct border");
+      await steps.screenshot({ path: join(output, `active-step-${width}-${theme}.png`) });
+      assert.equal(await slider.inputValue(), "1000");
+      assert.match(await checkout.innerText(), /“Order confirmed” is visible/);
+      await page.getByText("Confirm that a workshop seat was reserved").waitFor();
+      await capture("case");
+      const testCase = page.locator('aside[aria-label="Run steps"] details').first();
+      await testCase.locator("summary").click();
+      assert.equal(await testCase.getAttribute("open"), null);
+      await testCase.locator("summary").click();
+      const instruction = checkout.getByText(/Reserve a workshop seat at/);
+      assert.match(await instruction.textContent(), /工作坊/);
+      assert.ok(await instruction.evaluate((el) => el.scrollWidth > el.clientWidth));
+      const details = checkout.locator("..").locator("details");
+      await details.locator("summary").click();
+      await details.getByRole("button", { name: "Copy step details" }).click();
+      await details.getByText("Copied", { exact: true }).waitFor();
+      assert.match(await page.evaluate(() => navigator.clipboard.readText()), /%E5%B7%A5/);
+      await capture("step-details");
+      await details.locator("summary").click();
+      await slider.press("ArrowRight");
+      assert.match(await page.getByLabel("Replay caption").innerText(), /Click “Reserve”/);
+      const recordingFrame = page.frames().find((frame) => frame.url() === "about:srcdoc");
+      await slider.press("End");
+      await recordingFrame.waitForFunction(() => innerWidth === 390 && innerHeight === 844);
+      await page.waitForFunction(() => {
+        const stage = document.querySelector("[data-replay-stage]");
+        const media = stage?.querySelector("iframe")?.getBoundingClientRect();
+        const bounds = stage?.parentElement?.parentElement?.getBoundingClientRect();
+        return (
+          media && bounds && Math.abs(media.x + media.width / 2 - bounds.x - bounds.width / 2) < 2
+        );
+      });
+      assert.match(await page.locator('button[aria-current="step"]').innerText(), /inspect/i);
+      assert.deepEqual(await colors(inspect), activeColors);
+      assert.deepEqual(await colors(checkout), idleColors);
+      await slider.press("Home");
+      assert.equal(await page.locator('button[aria-current="step"]').count(), 0);
+      await slider.press("ArrowRight");
+      assert.equal(await slider.inputValue(), "5000");
+      if (width === 1440 && theme === "light") {
+        await slider.press("Home");
+        await slider.evaluate(async (input) => {
+          const key = (key) =>
+            input.dispatchEvent(
+              new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })
+            );
+          key(" ");
+          await new Promise((resolve) => setTimeout(resolve, 75));
+          key("ArrowRight");
+        });
+        assert.ok(
+          Number(await slider.inputValue()) >= 5060,
+          "slider seeks from the playing clock between renders"
+        );
+      }
+      assert.match(await page.locator('button[aria-current="step"]').innerText(), /checkout/i);
+      await page.getByRole("button", { name: "Jump to failure" }).click();
+      await page.getByRole("button", { name: "Share", exact: true }).click();
+      await page.getByText(/on this machine only/).waitFor();
+      await capture("share");
+      await page.keyboard.press("Escape");
+      assert.equal(await page.getByRole("tablist", { name: "Recording views" }).count(), 0);
+      await recordingFrame.waitForFunction(() => innerWidth === 1000 && innerHeight === 560);
+      await recordingFrame.waitForFunction(() => {
+        const panel = document
+          .querySelector("[data-rrweb-surface]")
+          ?.shadowRoot?.querySelector("#state");
+        const heading = panel?.getRootNode().querySelector("h1");
+        return (
+          panel &&
+          heading &&
+          [panel, heading].every((node) => Number(getComputedStyle(node).opacity) > 0.99)
+        );
+      });
+      const player = page.getByLabel("Run player", { exact: true });
+      const pausedBar = await player
+        .getByRole("region", { name: "Playback controls" })
+        .boundingBox();
+      const pausedStage = await player.locator("[data-replay-stage]").boundingBox();
+      assert.ok(
+        pausedBar.y >= pausedStage.y + pausedStage.height - 1,
+        "paused controls cover the recording"
+      );
+      await player.focus();
+      const pauseTime = Number(await slider.inputValue());
+      await player.press("ArrowLeft");
+      assert.equal(Number(await slider.inputValue()), pauseTime - 5000);
+      await player.press("ArrowRight");
+      assert.equal(Number(await slider.inputValue()), pauseTime);
+      await slider.scrollIntoViewIfNeeded();
+      const railBounds = await slider.boundingBox();
+      const markerX =
+        railBounds.x + (railBounds.width * 32000) / Number(await slider.getAttribute("max"));
+      await page.mouse.move(markerX, railBounds.y + railBounds.height / 2);
+      await player.locator("output").filter({ hasText: "inspect" }).waitFor();
+      await slider.hover();
+      assert.match(await player.locator("output").innerText(), /^\d+:\d+$/);
+      await page.mouse.move(markerX, railBounds.y + railBounds.height / 2);
+      await player.locator("output").filter({ hasText: "inspect" }).waitFor();
+      await player.scrollIntoViewIfNeeded();
+      await checkScreenCursor(page);
+      await capture("player");
+      const contentPositions = () =>
+        page.evaluate(() =>
+          ['[aria-label="Replay caption"]', "#steps-title"].map(
+            (selector) => document.querySelector(selector).getBoundingClientRect().top + scrollY
+          )
+        );
+      const pausedPositions = await contentPositions();
+      await player.getByRole("button", { name: "Play", exact: true }).click();
+      assert.deepEqual(await contentPositions(), pausedPositions, "content moved on play");
+      await capture("player-playing");
+      await player.getByRole("button", { name: "Pause", exact: true }).click();
+      assert.deepEqual(await contentPositions(), pausedPositions, "content moved on pause");
+      await slider.press("End");
+      await recordingFrame.waitForFunction(() => innerWidth === 390 && innerHeight === 844);
+      await player.getByRole("button", { name: "Full screen", exact: true }).click();
+      await page.waitForFunction(() => document.fullscreenElement);
+      const fullscreenBounds = await player.evaluate((root) => {
+        const bar = root.querySelector('[aria-label="Playback controls"]').getBoundingClientRect();
+        const caption = root.querySelector('[aria-label="Replay caption"]').getBoundingClientRect();
+        const stage = root.querySelector("[data-replay-stage]").getBoundingClientRect();
+        return {
+          stageHeight: stage.height,
+          stageBottom: stage.bottom,
+          barTop: bar.top,
+          barBottom: bar.bottom,
+          captionBottom: caption.bottom,
+          height: root.clientHeight,
+          scrollHeight: root.scrollHeight,
+        };
+      });
+      assert.ok(
+        fullscreenBounds.stageHeight > fullscreenBounds.height / 2 &&
+          Math.abs(fullscreenBounds.stageBottom - fullscreenBounds.barTop) <= 1 &&
+          fullscreenBounds.barTop >= 0 &&
+          fullscreenBounds.barBottom <= fullscreenBounds.height &&
+          fullscreenBounds.captionBottom <= fullscreenBounds.height + 1 &&
+          fullscreenBounds.scrollHeight === fullscreenBounds.height,
+        "fullscreen recording, controls and caption must fit: " + JSON.stringify(fullscreenBounds)
+      );
+      await checkScreenCursor(page);
+      await capture("player-fullscreen");
+      await player.getByRole("button", { name: "Exit full screen", exact: true }).click();
+      await page.waitForFunction(() => !document.fullscreenElement);
+      if (width === 1440 && theme === "light") {
+        await slider.press("Home");
+        await player.getByRole("button", { name: "Play", exact: true }).click();
+        const smooth = await slider.evaluate(async (input) => {
+          const rail = input.parentElement;
+          const thumb = rail.querySelector(":scope > span");
+          const fill = rail.querySelector(":scope > div > span");
+          const samples = [];
+          for (let i = 0; i < 24; i++) {
+            await new Promise(requestAnimationFrame);
+            samples.push([
+              input.value,
+              thumb.getBoundingClientRect().x,
+              fill.getBoundingClientRect().width,
+            ]);
+          }
+          return samples.some(
+            ([time, x, width], i) =>
+              i > 0 &&
+              time === samples[i - 1][0] &&
+              x > samples[i - 1][1] &&
+              width > samples[i - 1][2]
+          );
+        });
+        assert.ok(smooth, "both playhead and fill advance between run-detail clock updates");
+        await page.waitForFunction(
+          () => Number(document.querySelector("#playback-position").value) >= 30000
+        );
+        const frame = await player.locator("iframe").boundingBox();
+        const bar = await player.getByRole("region", { name: "Playback controls" }).boundingBox();
+        assert.ok(Math.abs(frame.y + frame.height - bar.y) <= 1, "controls touch playing frame");
+        await player.hover();
+        await player.getByRole("button", { name: "Pause", exact: true }).click();
+        await player.focus();
+        await player.press("Space");
+        await player.getByRole("button", { name: "Pause", exact: true }).waitFor();
+        await player.press("Space");
+      }
+      await page.locator("summary").filter({ hasText: "Run diagnostics" }).click();
+      await page.getByRole("tab", { name: "Cost", exact: true }).click();
+      await page.getByRole("tabpanel", { name: "Cost" }).waitFor();
+      await capture("cost");
+      await page.goto(base + "/runs/multi?t=4100");
+      const views = page.getByRole("tablist", { name: "Recording views" });
+      await views.getByRole("tab", { name: "alice.email", exact: true }).click();
+      if (width === 1440) await page.getByRole("button", { name: "Compare views" }).click();
+      await page.waitForFunction(
+        (count) =>
+          [...document.querySelectorAll('[role="status"]')].filter(
+            (node) => node.textContent === "Recording ready"
+          ).length === count,
+        width === 1440 ? 4 : 1
+      );
+      await views.scrollIntoViewIfNeeded();
+      await capture("views");
+      if (width === 1440 && theme === "light") {
+        await page.goto(base + "/runs/multi?t=4200");
+        await page
+          .getByText("Recording ready", { exact: true })
+          .first()
+          .waitFor({ state: "attached" });
+        const replay = page.frames().find((frame) => frame.url() === "about:srcdoc");
+        await replay.evaluate(() => {
+          const root = document.querySelector("#replay");
+          window.handoff = { staged: false, lost: false, frames: 0 };
+          const active = () =>
+            root.querySelector(":scope > :not([data-staging]) [data-rrweb-surface]");
+          const checkStage = () => {
+            const staging = root.querySelector(":scope > [data-staging]");
+            if (staging && active()?.shadowRoot?.querySelector("h1")) {
+              window.handoff.staged ||= getComputedStyle(staging).opacity === "0";
+            }
+          };
+          new MutationObserver(checkStage).observe(root, { childList: true });
+          const watch = () => {
+            window.handoff.frames++;
+            if (!active()?.shadowRoot?.querySelector("h1")) window.handoff.lost = true;
+            requestAnimationFrame(watch);
+          };
+          watch();
+        });
+        await page.getByRole("button", { name: "Play", exact: true }).click();
+        await replay.waitForFunction(() => {
+          const current = document.querySelector(
+            "#replay > :not([data-staging]) [data-rrweb-surface]"
+          );
+          return Number(current?.shadowRoot?.querySelector("#clock")?.textContent) >= 5200;
+        });
+        const handoff = await replay.evaluate(() => window.handoff);
+        assert.ok(handoff.staged && !handoff.lost && handoff.frames > 10, JSON.stringify(handoff));
+        await checkScreenCursor(page);
+        await capture("checkpoint");
+      }
+    }
+  await page.goto(base + "/settings/environment");
+  await page
+    .locator("code")
+    .filter({ hasText: /^open-qa doctor --save / })
+    .waitFor();
+  const orphanId = "run_00000000-0000-4000-8000-000000000001";
+  const orphan = await runFixture(root, orphanId);
+  const metadataPath = join(orphan.directory, "run.json");
+  const metadata = JSON.parse(await readFile(metadataPath, "utf8"));
+  delete metadata.result;
+  const logPath = join(orphan.directory, "events.ndjson");
+  const firstEvent = (await readFile(logPath, "utf8")).split("\n", 1)[0] + "\n";
+  await writeFile(logPath, firstEvent);
+  metadata.eventIndex = { bytes: Buffer.byteLength(firstEvent), count: 1, lastSeq: 1, lastT: 0 };
+  await writeFile(metadataPath, JSON.stringify(metadata));
+  let orphanPolls = 0;
+  page.on("request", (req) => {
+    if (new URL(req.url()).pathname.endsWith("/" + orphanId + "/stream")) orphanPolls++;
+  });
+  await page.goto(base + "/runs/" + orphanId);
+  await page.getByText(/Not running in this Studio session/).waitFor();
+  assert.equal(await page.getByRole("button", { name: "Go live" }).count(), 0);
+  const stoppedAt = orphanPolls;
+  await page.waitForTimeout(1800);
+  assert.equal(orphanPolls, stoppedAt);
+  await page.goto(base + "/flows/" + flowId);
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await page.getByLabel("Test environment", { exact: true }).selectOption("local");
+  await page.getByRole("button", { name: "Review run" }).click();
+  await page.getByRole("button", { name: "Start run" }).click();
+  await page.waitForURL(/\/runs\/run_[a-f0-9-]+$/);
+  const activeId = new URL(page.url()).pathname.split("/").at(-1);
+  await page.getByRole("heading", { level: 1, name: "Checkout" }).waitFor();
+  await page.getByRole("button", { name: "Stop run" }).click();
+  const deadline = Date.now() + 25000;
+  let phase;
+  do {
+    const status = await request({ action: "status", runId: activeId });
+    assert.equal(status.status, 200);
+    phase = status.data.state;
+    if (!["starting", "running", "stopping"].includes(phase)) break;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  } while (Date.now() < deadline);
+  assert.equal(phase, "finished");
+  const saved = JSON.parse(await readFile(join(root, "runs", activeId, "run.json"), "utf8"));
+  assert.equal(saved.result.verdict, "canceled");
+  const final = await context.request.get(
+    origin + "/api/projects/workshop/runs/" + activeId + "/stream"
+  );
+  assert.match(await final.text(), /"finished":true/);
+  const invalidFlow = (await readFile(join(root, "checkout.flow.yaml"), "utf8"))
+    .replace("key: checkout", "key: unsupported")
+    .replace("surface: web", "surface: testapp");
+  await writeFile(join(root, "unsupported.flow.yaml"), invalidFlow);
+  const review = await request({
+    action: "review",
+    flowId: createHash("sha256").update("unsupported").digest("hex"),
+    target: "local",
+  });
+  assert.equal(review.status, 200);
+  const failed = await request({
+    action: "start",
+    ticket: review.data.ticket,
+    key: crypto.randomUUID(),
+    accepted: true,
+  });
+  assert.equal(failed.status, 200);
+  await page.goto(base + "/runs/" + failed.data.runId);
+  await page.getByText(/This flow uses an unsupported local view surface/).waitFor();
+  await context.clearCookies();
+  assert.equal((await request({ action: "status", runId: activeId })).status, 401);
+  console.log(
+    "Verified Studio session, production guard, confirmation, SSE resume and synthetic screenshots."
+  );
+} finally {
+  target.close();
+  await browser?.close();
+  child.kill("SIGTERM");
+  if (child.exitCode === null && child.signalCode === null) await once(child, "exit");
+  await rm(root, { force: true, recursive: true });
+}

@@ -11,7 +11,9 @@ const metadataSchema = z.object({
     id: z.string(),
     flow: z.string(),
     startedAt: number,
-    metadata: z.object({ executionSnapshot: z.unknown().optional() }).optional(),
+    metadata: z
+      .object({ target: z.unknown().optional(), executionSnapshot: z.unknown().optional() })
+      .optional(),
   }),
   eventIndex: z.object({
     bytes: number.int(),
@@ -52,11 +54,22 @@ export class FileRunReader {
       );
       if (stored.run.id !== id) throw new RunReadError();
       const { metadata, ...run } = stored.run;
+      const executionSnapshot = readExecutionSnapshot(metadata?.executionSnapshot);
+      const legacyTarget = metadata?.target;
+      const target =
+        executionSnapshot.status === "recorded"
+          ? executionSnapshot.snapshot.target.name
+          : executionSnapshot.status === "not-recorded" &&
+              typeof legacyTarget === "string" &&
+              /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(legacyTarget)
+            ? legacyTarget
+            : null;
       return {
+        target,
         run,
         eventIndex: stored.eventIndex,
         result: stored.result ?? null,
-        executionSnapshot: readExecutionSnapshot(metadata?.executionSnapshot),
+        executionSnapshot,
       };
     } catch {
       throw new RunReadError();

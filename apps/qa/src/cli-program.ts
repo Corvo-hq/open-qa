@@ -159,9 +159,10 @@ export function createCli(
     });
   cli
     .command("studio")
-    .description("Open the local read-only QA Studio")
+    .description("Open the local QA Studio")
     .option("--root <directory>", ".qa configuration directory")
     .option("--port <port>", "Loopback port (automatically selected by default)")
+    .option("--allow-run", "Allow confirmed local flow runs for this launcher session")
     .option("--ready-timeout <milliseconds>", "Ready handshake timeout", "30000")
     .option("--no-open", "Print the URL without opening a browser (default)")
     .action(async (options) => {

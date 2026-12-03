@@ -23,6 +23,7 @@ const schema = z.object({
   q: text,
   flow: text,
   target: text,
+  missingTarget: z.literal("1").optional(),
   result: z.enum(RUN_RESULTS).or(z.literal("")).default(""),
   date: z.enum(["1d", "7d", "30d", ""]).default(""),
   cursor: z.string().max(512).optional(),
@@ -47,6 +48,7 @@ export function parseRunsQuery(params: URLSearchParams): RunsQuery {
     for (const key of Object.keys(schema.shape))
       if (params.getAll(key).length > 1) throw new Error();
     const query = schema.parse(Object.fromEntries(params));
+    if (query.target && query.missingTarget) throw new Error();
     if (query.cursor !== undefined) decodeCursor(query.cursor);
     if (query.date && query.cursor && query.since === undefined) throw new Error();
     return query;

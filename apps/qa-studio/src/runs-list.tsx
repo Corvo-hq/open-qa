@@ -37,7 +37,7 @@ export function RunsList({
                 Result
               </th>
               <th scope="col" className="w-[16%] font-medium">
-                Target
+                Test environment
               </th>
               <th scope="col" className="w-[16%] text-right font-medium">
                 Started
@@ -70,9 +70,10 @@ export function RunsList({
                     )}
                   </div>
                   {row.evidenceUnavailable ? (
-                    <p className="text-small text-fg-2">Usage and heal evidence unavailable.</p>
+                    <p className="text-small text-fg-2">Cost and heal evidence unavailable.</p>
                   ) : (
                     <RunUsage
+                      compact
                       usage={row.usage}
                       access={row.modelAccess}
                       breakdown={row.usageBreakdown}
@@ -106,14 +107,15 @@ export function RunsList({
               meta={
                 <span className="flex flex-wrap gap-x-3 gap-y-1 whitespace-normal">
                   <span>{row.status.word}</span>
-                  <span>{row.target || "Target not recorded"}</span>
+                  <span>{row.target || "Test environment not recorded"}</span>
                   <span>{duration(row.duration)}</span>
                   {row.healed && <HealedBadge />}
                   <span className="w-full">
                     {row.evidenceUnavailable ? (
-                      "Usage and heal evidence unavailable."
+                      "Cost and heal evidence unavailable."
                     ) : (
                       <RunUsage
+                        compact
                         usage={row.usage}
                         access={row.modelAccess}
                         breakdown={row.usageBreakdown}

@@ -52,6 +52,7 @@ export class DiagnosticsAdapter {
       completeness: state === "unavailable" || state === "unsupported" ? "partial" : "complete",
       kind: "success",
       data: {
+        qaRoot: this.qaRoot,
         state,
         summary,
         presence: summary

@@ -12,11 +12,27 @@ it("validates selected artifacts and preserves results when replay is corrupt", 
   const root = await mkdtemp(join(process.cwd(), ".next-run-test-"));
   roots.push(root);
   await writeFile(join(root, "config.yaml"), "projectId: fixture\ntimeZone: Asia/Taipei\n");
+  await writeFile(
+    join(root, "reservation.flow.yaml"),
+    "key: Checkout confirmation\nname: Confirm reservation\nstory: Check that a seat is reserved\nactors: { visitor: {views: [web], lease: guest} }\nviews: {web: {surface: web}}\nsteps: [{id: checkout, do: Reserve a seat}]\n"
+  );
   const { stage, digest } = await runFixture(root, "r1");
   const adapter = new RunAdapter(root, "fixture"),
     context = { principal: "local-owner", projectId: "fixture" } as const;
   const query = new URLSearchParams({ view: "web", id: "0" });
   const detail = await adapter.detail(context, "r1");
+  expect(detail.kind === "success" && detail.data.testCase).toMatchObject({
+    name: "Confirm reservation",
+    revision: "Current project definition",
+    actors: ["visitor"],
+    prerequisites: ["visitor needs guest"],
+  });
+  expect(detail.kind === "success" && detail.data.steps[0]).toMatchObject({
+    instruction: "Reserve a seat",
+    checks: ["“Order confirmed” is visible"],
+    actions: expect.arrayContaining([{ t: 3750, view: "web", label: "Click “Reserve”" }]),
+  });
+  expect(JSON.stringify(detail)).not.toContain("ACTION_SENTINEL");
   expect(detail.kind === "success" && detail.data.steps[0].failureView).toBe("web");
   expect(detail.kind === "success" && detail.data.steps[1].failureView).toBeNull();
   expect(detail.kind === "success" && detail.data.initialTime).toBe(31125);

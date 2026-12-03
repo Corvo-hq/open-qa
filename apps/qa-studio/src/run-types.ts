@@ -2,16 +2,29 @@ import type { RunProjection } from "@corvo/qa-inspect";
 export type RunDetail = {
   id: string;
   title: string;
+  testCase?: {
+    name: string;
+    story: string;
+    revision: string;
+    prerequisites: string[];
+    actors: string[];
+  } | null;
   startedAt: number;
   timeZone: string;
   status: RunProjection["status"];
   reason: string | null;
   duration: number | null;
+  target: string | null;
+  runDuration: number | null;
   initialTime: number;
+  inactivity?: { start: number; end: number }[];
   steps: {
     id: string;
     name: string;
     actor: string;
+    instruction?: string | null;
+    checks?: string[];
+    actions?: { t: number; label: string; view?: string }[];
     seek: number;
     end: number | null;
     failure: number | null;
@@ -29,7 +42,11 @@ export type RunDetail = {
   usageBreakdown?: RunProjection["usageBreakdown"];
   events: { seq: number; t: number; kind: string; step?: string; actor?: string; text?: string }[];
   nextEvent: number | null;
-  recordings: (RunDetail["recording"] & { actor: string | null; type: string })[];
+  recordings: (RunDetail["recording"] & {
+    actor: string | null;
+    type: string;
+    interval?: { openedAt: number; closedAt: number | null };
+  })[];
   recording: {
     state: "available" | "missing" | "unavailable";
     view: string | null;

@@ -1,3 +1,4 @@
+import { isProtectedTarget } from "@corvo/qa-engine";
 import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { promisify } from "node:util";
@@ -84,7 +85,7 @@ export function captureExecutionSnapshot(input: {
       origin: new URL(target.url).origin,
       allow: target.allow,
       access: target.access ?? "none",
-      prodSafeOnly: targetName === "prod" || !!target.prodSafeOnly,
+      prodSafeOnly: isProtectedTarget(targetName, target),
     },
     effective: {
       prod: plan.prod,

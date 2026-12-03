@@ -1,28 +1,32 @@
 "use client";
-import { useCallback, useContext, useEffect, useTransition } from "react";
+import { LiveRun } from "../../../src/live-run";
+
+import { useCallback, useContext, useEffect, useState, useTransition } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Button } from "@/ui/components/button";
+
 import { PageHeader } from "@/ui/kit/page-header";
 import { RunDetailView } from "../../../src/run-detail";
 import { ReadBoundary } from "../../../src/read-boundary";
 import { studioUrl, validId, validViewId, type LinkQuery } from "../../../src/urls";
 import type { ReadResult } from "../../../src/port";
 import type { RunDetail } from "../../../src/run-types";
-import { DetailTitleContext, DetailActionsContext } from "./detail-context";
+import { DetailTitleContext } from "./detail-context";
 export function RunScreen({
   projectId,
   runId,
+  enabled,
   result,
 }: {
   projectId: string;
   runId: string;
+  enabled: boolean;
   result: ReadResult<RunDetail>;
 }) {
   const router = useRouter(),
     params = useSearchParams(),
-    setTitle = useContext(DetailTitleContext),
-    setActions = useContext(DetailActionsContext);
+    setTitle = useContext(DetailTitleContext);
   const [pending, start] = useTransition();
+  const [liveRun, setLiveRun] = useState<string | null>(null);
   const title = result.kind === "success" ? result.data.title : "Run";
   useEffect(() => setTitle(title), [title, setTitle]);
   const raw = params.get("t"),
@@ -34,37 +38,37 @@ export function RunScreen({
     ...(view && validViewId(view) ? { view } : {}),
   };
   const retry = useCallback(() => start(() => router.refresh()), [router]);
-  useEffect(() => {
-    setActions(
-      <Button variant="ghost" className="min-h-11" onClick={retry} disabled={pending}>
-        {pending ? "Refreshing…" : "Refresh"}
-      </Button>
-    );
-    return () => setActions(null);
-  }, [pending, retry, setActions]);
+
   return (
-    <ReadBoundary
-      result={result}
-      label="run"
-      pending={pending}
-      onRetry={retry}
-      heading={<PageHeader title="Run" />}
-    >
-      {(data) => (
-        <RunDetailView
-          data={data}
-          projectId={projectId}
-          query={query}
-          onQuery={(q) =>
-            window.history.replaceState(null, "", studioUrl(projectId, "runs", runId, q))
-          }
-          action={
-            <Button variant="ghost" className="min-h-11" onClick={retry} disabled={pending}>
-              {pending ? "Refreshing…" : "Refresh"}
-            </Button>
-          }
-        />
+    <>
+      {enabled && (result.kind === "error" || result.data.runDuration === null) && (
+        <LiveRun projectId={projectId} id={runId} refresh={retry} onLive={setLiveRun} />
       )}
-    </ReadBoundary>
+      <ReadBoundary
+        result={result}
+        label="run"
+        pending={pending}
+        onRetry={retry}
+        failureDetail="Check the run ID or retry while a new run starts."
+        heading={
+          <PageHeader
+            title="Run"
+            back={{ href: studioUrl(projectId, "runs"), label: "Back to Runs" }}
+          />
+        }
+      >
+        {(data) => (
+          <RunDetailView
+            live={enabled && liveRun === runId && data.runDuration === null}
+            data={data}
+            projectId={projectId}
+            query={query}
+            onQuery={(q) =>
+              window.history.replaceState(null, "", studioUrl(projectId, "runs", runId, q))
+            }
+          />
+        )}
+      </ReadBoundary>
+    </>
   );
 }

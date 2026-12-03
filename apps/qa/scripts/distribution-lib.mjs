@@ -98,7 +98,7 @@ export function publicManifest(pkg, names, version, catalog, bin) {
   }
   const exports = Object.fromEntries(
     Object.entries(pkg.exports).map(([key, entry]) => {
-      if (entry.endsWith(".json") || entry.endsWith(".mjs")) return [key, entry];
+      if (/\.(css|json|mjs)$/.test(entry)) return [key, entry];
       return [
         key,
         {

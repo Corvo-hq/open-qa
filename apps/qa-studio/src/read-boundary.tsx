@@ -39,7 +39,7 @@ export function ReadBoundary<T>({
         <>
           {heading}
           <LoadError
-            message={`Couldn't load ${label}. Studio is unavailable.`}
+            message={`Couldn't load ${label}.`}
             detail={
               failureDetail ?? "Check config.yaml and the local source files in the repository."
             }

@@ -23,7 +23,7 @@ export async function readRuns(
     cursor = page.nextCursor ?? undefined;
     if (cursor && records.length >= 10000) throw new Error("Run scan limit reached");
   } while (cursor);
-  const rows: RunRow[] = records.map(({ run, result, executionSnapshot }) => ({
+  const rows: RunRow[] = records.map(({ run, result, executionSnapshot, target }) => ({
     id: run.id,
     flow: run.flow || "Unnamed flow",
     startedAt: run.startedAt,
@@ -32,7 +32,7 @@ export async function readRuns(
         ? executionSnapshot.snapshot.timeZone.value
         : timeZone,
     status: projectStatus({ verdict: result?.verdict }),
-    target: executionSnapshot.status === "recorded" ? executionSnapshot.snapshot.target.name : null,
+    target,
     duration:
       result && result.finishedAt >= run.startedAt ? result.finishedAt - run.startedAt : null,
     usage: null,
@@ -40,8 +40,10 @@ export async function readRuns(
   const after = query.cursor ? decodeCursor(query.cursor) : null;
   const selected = rows.filter(
     (row) =>
-      (!query.q || row.flow.toLowerCase().includes(query.q.toLowerCase())) &&
+      (!query.q ||
+        [row.flow, row.id].some((value) => value.toLowerCase().includes(query.q.toLowerCase()))) &&
       (!query.flow || row.flow === query.flow) &&
+      (!query.missingTarget || row.target === null) &&
       (!query.target || row.target === query.target) &&
       (!query.result || row.status.status === query.result) &&
       (since === null || row.startedAt >= since) &&
@@ -76,6 +78,7 @@ export async function readRuns(
         : null,
     skipped,
     flows: [...new Set(rows.map((row) => row.flow))].sort(),
+    hasMissingTarget: rows.some((row) => row.target === null),
     targets: [...new Set(rows.flatMap((row) => (row.target ? [row.target] : [])))].sort(),
     timeZone,
     timeZoneFallback,

@@ -17,5 +17,9 @@ export default async function ProjectLayout({
     !verifyCookie(config, (await cookies()).get(cookieName(config))?.value)
   )
     notFound();
-  return <ProjectShell projectId={projectId}>{children}</ProjectShell>;
+  return (
+    <ProjectShell projectId={projectId} executionEnabled={Boolean(config.controlSocket)}>
+      {children}
+    </ProjectShell>
+  );
 }

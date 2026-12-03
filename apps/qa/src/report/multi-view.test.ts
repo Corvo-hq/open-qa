@@ -176,6 +176,10 @@ it("keeps recorded clocks within 200ms and restores scroll on backward seeks wit
           const before = read();
           group.advance(t);
           const corrected = players[1].player !== original, after = read();
+          const resumed = players[1].player;
+          resumed.pause(t - players[1].firstTime - 500);
+          group.advance(t);
+          if (players[1].player !== resumed) throw Error("Clock correction rebuilt a playing view");
           const virtualDomDisabled = players.every(p => p.player.config.useVirtualDom === false);
           const seek = players[0].seek.bind(players[0]);
           players[0].seek = () => { throw Error("Missing recording segment"); };

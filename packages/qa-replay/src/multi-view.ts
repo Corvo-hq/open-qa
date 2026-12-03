@@ -1,5 +1,7 @@
 import type { RunEvent } from "@corvo/qa-engine/protocol";
 
+export const CURSOR_PATH = "M2 2L25 18L15 19L19 28L14 30L10 21L4 27Z";
+
 export interface CursorPoint {
   t: number;
   x: number;
@@ -33,7 +35,9 @@ export function viewTimeline(events: readonly RunEvent[], view: string): ViewTim
               y: (target.y * target.viewport.height) / target.image.height,
             }
           : undefined);
-      return point ? [{ t: e.t, ...point, click: /click|tap|press/i.test(e.tool) }] : [];
+      return point
+        ? [{ t: e.t, ...point, click: /(?:^|_)(?:click|tap|dblclick)$/.test(e.tool) }]
+        : [];
     }),
   };
 }
@@ -47,15 +51,34 @@ export function actorRows<T extends { actor: string | null }>(views: readonly T[
 }
 
 export function cursorAt(points: readonly CursorPoint[], t: number) {
-  const i = points.findLastIndex((p) => p.t <= t);
-  if (i < 0) return null;
+  let lo = 0,
+    hi = points.length;
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (points[mid].t <= t) lo = mid + 1;
+    else hi = mid;
+  }
+  const i = lo - 1;
+  if (i < 0) {
+    const { x, y } = points[0] ?? { x: 12, y: 12 };
+    return { x, y, click: false };
+  }
   const previous = points[i],
     next = points[i + 1];
-  const fraction = next ? Math.min(1, Math.max(0, (t - previous.t) / (next.t - previous.t))) : 0;
+  // Sparse clicks supply destinations. Hold during thinking time, then approach the target.
+  const start = next ? Math.max(previous.t, next.t - 120) : previous.t;
+  const fraction = next ? Math.max(0, (t - start) / (next.t - start)) : 0;
+  let click = false;
+  for (let j = i; j >= 0 && t - points[j].t < 250; j--) {
+    if (points[j].click) {
+      click = true;
+      break;
+    }
+  }
   return {
     x: previous.x + ((next?.x ?? previous.x) - previous.x) * fraction,
     y: previous.y + ((next?.y ?? previous.y) - previous.y) * fraction,
-    click: previous.click && t - previous.t < 250,
+    click,
   };
 }
 

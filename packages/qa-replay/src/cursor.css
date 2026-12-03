@@ -1,8 +1,38 @@
+/* The point is the arrow tip, in recorded viewport coordinates. */
 .open-qa-cursor {
-  transition: none;
+  pointer-events: none;
+  position: absolute;
+  z-index: 1;
+  width: 32px;
+  height: 32px;
+  transform-origin: 2px 2px;
+  transform: translate(-2px, -2px) scale(calc(1 / var(--replay-display-scale, 1)));
+  color: white;
 }
-.open-qa-cursor.active::after {
-  animation: none;
-  opacity: 1;
-  transform: scale(1.2);
+.open-qa-cursor svg {
+  display: block;
+  overflow: visible;
+  transform-origin: 2px 2px;
+  filter: drop-shadow(0 1px 2px #0009);
+}
+.open-qa-cursor path {
+  fill: currentColor;
+  stroke: #202124;
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+.open-qa-cursor[data-click="true"] svg {
+  transform: scale(0.94);
+}
+.open-qa-cursor[data-click="true"]::before {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 2px;
+  width: 24px;
+  height: 24px;
+  border: 2px solid currentColor;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px #222;
+  transform: translate(-50%, -50%);
 }

@@ -288,3 +288,15 @@ it("shows database lifecycle states and says when the database is not connected"
   expect(statuses(unavailable)).toMatchObject({ home: "active" });
   expect(JSON.stringify(unavailable)).not.toContain("SECRET_SENTINEL");
 });
+
+it.each(["", ", prodSafeOnly: false"])(
+  "protects a prod environment even without opt-in %s",
+  async (flag) => {
+    const { adapter } = await fixture(
+      `projectId: demo\ntargets:\n  prod: { url: https://example.test, allow: [example.test]${flag} }\n`
+    );
+    for (const result of [await adapter.catalog(context), await adapter.configuration(context)]) {
+      expect(result).toMatchObject({ data: { targets: [{ name: "prod", prodSafeOnly: true }] } });
+    }
+  }
+);

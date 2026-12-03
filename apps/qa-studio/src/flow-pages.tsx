@@ -1,4 +1,5 @@
 "use client";
+import { FlowExecution } from "./flow-execution";
 import { useState, type ReactNode } from "react";
 import {
   Check,
@@ -107,7 +108,7 @@ export function FlowList({
       (!query.suite || flow.suite === query.suite) &&
       (!query.tag || flow.definition?.tags.includes(query.tag)) &&
       (!query.target ||
-        (Boolean(selectedTarget) &&
+        (Boolean(flow.definition && selectedTarget) &&
           (!selectedTarget!.prodSafeOnly || flow.definition?.prod === "safe")))
   );
   const update = (key: keyof CatalogQuery, value: string) =>
@@ -140,7 +141,7 @@ export function FlowList({
             onChange={(value) => update("tag", value)}
           />
           <Choice
-            label="Target"
+            label="Eligible environment"
             all="All targets"
             value={query.target ?? ""}
             options={catalog.targets.map((target) => target.name)}
@@ -298,6 +299,8 @@ export function FlowList({
 }
 
 export function FlowDetail({
+  root,
+  enabled,
   projectId,
   flow,
   catalog,
@@ -307,6 +310,8 @@ export function FlowDetail({
   action,
 }: {
   projectId: string;
+  root: string;
+  enabled: boolean;
   flow: CatalogFlow | undefined;
   catalog: Catalog;
   capturedAt: string;
@@ -332,10 +337,25 @@ export function FlowDetail({
       <PageHeader
         title={<span className="wrap-anywhere">{flowTitle(flow)}</span>}
         back={{ href: back, label: "Flows" }}
-        actions={action}
+        actions={
+          <>
+            {action}
+            {definition && flow.source && (
+              <FlowExecution
+                key={flow.id}
+                flowId={flow.id}
+                projectId={projectId}
+                targets={catalog.targets}
+                source={flow.source}
+                root={root}
+                enabled={enabled}
+              />
+            )}
+          </>
+        }
         status={
           <span className="inline-flex flex-wrap items-center gap-x-4 gap-y-2">
-            <span>{flow.suite}</span>
+            <span>Suite: {flow.suite}</span>
             <FlowStatus flow={flow} />
             {flow.history[0] && (
               <Link
@@ -373,11 +393,22 @@ export function FlowDetail({
           ) : (
             <>
               <p className="text-body mb-4 max-w-180 wrap-anywhere">{definition.story}</p>
+              {definition.tagSources.length > 0 && (
+                <p className="text-small text-fg-2">
+                  Tags from {definition.tagSources[0]}
+                  {definition.tagSources.length > 1 &&
+                    ". Replaces " + definition.tagSources.slice(1).join(", ")}
+                </p>
+              )}
               <div className="mb-8 flex flex-wrap gap-2">
                 {definition.tags.map((tag) => (
-                  <Tag key={tag} className="h-auto min-h-5 whitespace-normal wrap-anywhere">
-                    {tag}
-                  </Tag>
+                  <Link
+                    key={tag}
+                    href={studioUrl(projectId, "flows", undefined, { tag })}
+                    aria-label={`Show flows tagged ${tag}`}
+                  >
+                    <Tag className="h-auto min-h-5 whitespace-normal wrap-anywhere">{tag}</Tag>
+                  </Link>
                 ))}
               </div>
               <div className="grid gap-10 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
@@ -388,8 +419,8 @@ export function FlowDetail({
                   <>
                     {definition.kind === "program" && (
                       <p className="text-body text-fg-2">
-                        Program flow. Steps are recorded during execution; Studio does not execute
-                        the program.
+                        Program flow. Steps are recorded during execution. Browsing the definition
+                        reads its declarations.
                       </p>
                     )}
                     <ol className="divide-hairline divide-y">

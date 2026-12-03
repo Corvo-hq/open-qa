@@ -1,3 +1,5 @@
+import { RunSetupError } from "./run-setup-error";
+import { isProtectedTarget } from "@corvo/qa-engine";
 import { confirmRunEstimate, type BudgetPrompt } from "./budget-confirmation";
 import { writeWatchState, removeWatchState } from "./watch-state";
 import { e2bConfig } from "./adapters/e2b-client";
@@ -53,6 +55,15 @@ export interface RunOptions {
   repeat?: number;
 }
 export interface RunAdapters extends EngineAdapters, BudgetPrompt {
+  studio?: {
+    runId: string;
+    verify: (
+      config: Awaited<ReturnType<typeof loadConfig>>,
+      doc: Awaited<ReturnType<typeof loadFlowDocument>>
+    ) => void;
+    created: () => void;
+    saved: () => void;
+  };
   lifecycle?: FlowLifecycleStore;
   output?: (line: string) => void;
   signal?: AbortSignal;
@@ -136,6 +147,11 @@ export async function runCommand(
     trigger === "suite"
       ? await loadFlowDocuments(root, path)
       : [await loadFlowDocument(path, root)];
+  if (adapters.studio) {
+    if (trigger !== "manual" || isProtectedTarget(targetName, target) || flows.length !== 1)
+      throw new Error("Target unavailable in Studio");
+    adapters.studio.verify(config, flows[0]);
+  }
   if (options.tag) flows = flows.filter(({ flow }) => flow.tags?.includes(options.tag!));
   if (!flows.length) throw new Error("No flows match the selection");
   const loaded = flows;
@@ -169,12 +185,15 @@ export async function runCommand(
     )
   );
   for (const plan of plans) {
-    if ((targetName === "prod" || target.prodSafeOnly) && plan.prod !== "safe")
+    if (isProtectedTarget(targetName, target) && plan.prod !== "safe")
       throw new Error(`Flow ${plan.key} must declare prod: safe for target ${targetName}`);
     for (const view of Object.values(plan.views)) {
       if (!["web", "telegram", "discord", "email"].includes(view.surface))
-        throw new Error(`Unsupported local view surface: ${view.surface}`);
-      if (view.surface === "telegram" && (targetName === "prod" || target.prodSafeOnly))
+        throw new RunSetupError(
+          "unsupported-surface",
+          `Unsupported local view surface: ${view.surface}`
+        );
+      if (view.surface === "telegram" && isProtectedTarget(targetName, target))
         throw new Error("Telegram requires a non-production target");
     }
   }
@@ -189,23 +208,23 @@ export async function runCommand(
     attempts: (retries + 1) * repeat,
   });
   const env = await optionalEnv(root);
-  const stageTarget =
-    targetName === "prod" || target.prodSafeOnly
-      ? "prod"
-      : targetName === "local"
-        ? "dev"
-        : "staging";
+  const stageTarget = isProtectedTarget(targetName, target)
+    ? "prod"
+    : targetName === "local"
+      ? "dev"
+      : "staging";
   const systems = new Map(
     plans.map((plan) => [plan, resolveSystems(stageTarget, target.systems, env, plan)])
   );
   let access;
   if (target.access === "cloudflare") {
     if (!env.QA_CF_ACCESS_CLIENT_ID || !env.QA_CF_ACCESS_CLIENT_SECRET)
-      throw new Error(
+      throw new RunSetupError(
+        "access-credentials",
         `Cloudflare Access requires QA_CF_ACCESS_CLIENT_ID and QA_CF_ACCESS_CLIENT_SECRET in ${join(root, ".env.local")}`
       );
     if (new URL(target.url).protocol !== "https:")
-      throw new Error("Cloudflare Access requires an HTTPS target");
+      throw new RunSetupError("access-https", "Cloudflare Access requires an HTTPS target");
     access = {
       origin: new URL(target.url).origin,
       clientId: env.QA_CF_ACCESS_CLIENT_ID,
@@ -254,7 +273,7 @@ export async function runCommand(
     const flowStatus =
       adapters.flowStatus ?? (database ? new PgFlowStatus(database, config.projectId) : undefined);
     for (const plan of plans.flatMap((plan) => Array.from({ length: repeat }, () => plan))) {
-      if (signal.aborted) {
+      if (signal.aborted && !adapters.studio) {
         code = Math.max(code, 1);
         break;
       }
@@ -297,6 +316,7 @@ export async function runCommand(
               },
             })
           );
+          adapters.studio?.created();
           output(`  ${plan.key} · ${run.id}`);
         },
         appendEvents: async (id, events: readonly RunEvent[]) => {
@@ -320,6 +340,7 @@ export async function runCommand(
         finishRun: async (id, result) => {
           if (localStore) await removeWatchState(root, id);
           await store.finishRun(id, { ...result, executionObservation: { ...engine.observation } });
+          adapters.studio?.saved();
           if (localStore) {
             try {
               reports.set(id, await generateReport(root, id));
@@ -345,6 +366,7 @@ export async function runCommand(
         },
       };
       const engine = createEngine({
+        runId: adapters.studio?.runId,
         batchId,
         heal: config.heal,
         replay: options.repeat !== undefined ? "off" : options.replay,

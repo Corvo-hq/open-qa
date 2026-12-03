@@ -33,7 +33,7 @@ export function PageHeader({
             {back.label}
           </Link>
         )}
-        <h1 className="text-title text-fg max-md:in-data-[phone-bar=tabs]:text-large-title font-semibold max-md:in-data-[phone-bar=back]:sr-only max-md:in-data-[phone-bar=tabs]:font-bold max-md:in-data-[phone-bar=tabs]:tracking-[-0.01em]">
+        <h1 className="text-title text-fg max-md:in-data-[phone-bar=tabs]:text-large-title font-semibold wrap-anywhere max-md:in-data-[phone-bar=tabs]:font-bold max-md:in-data-[phone-bar=tabs]:tracking-[-0.01em]">
           {title}
         </h1>
         {status && <div className="text-small text-fg-2 tabular-nums">{status}</div>}

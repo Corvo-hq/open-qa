@@ -3,8 +3,19 @@ import { modelAccessLabel } from "@corvo/qa-inspect";
 import { RunUsage } from "./run-usage";
 import { RunHeals } from "./run-heals";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { Check, CircleCheck, CircleHelp, CircleX } from "lucide-react";
+import {
+  CircleCheck,
+  CircleHelp,
+  CircleX,
+  Share2,
+  Link2,
+  Download,
+  CalendarClock,
+  Timer,
+  Layers,
+} from "lucide-react";
 import { Button } from "@/ui/components/button";
+import { Popover } from "radix-ui";
 import { Input } from "@/ui/components/input";
 import {
   Sheet,
@@ -20,8 +31,10 @@ import { StatusPill } from "@/ui/kit/status-pill";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/ui/kit/tabs";
 import { formatZoned } from "@/ui/lib/format-time";
 import { actorRows } from "@corvo/qa-replay";
+import { PlayerSurface } from "./player-surface";
+import { readableStepText, RunStepsPanel } from "./run-steps-panel";
 import { ReplayViewPanel, readJson } from "./replay-view";
-import { parseTime, timeLabel } from "./run-time";
+import { parseTime, timeLabel, stepAt } from "./run-time";
 import { studioUrl, validId, type LinkQuery } from "./urls";
 import type { RunDetail } from "./run-types";
 
@@ -89,17 +102,17 @@ function ActionSheet({
   );
 }
 export function RunDetailView({
+  live = false,
   data,
   projectId,
   query,
   onQuery,
-  action,
 }: {
+  live?: boolean;
   data: RunDetail;
   projectId: string;
   query: LinkQuery;
   onQuery: (q: LinkQuery) => void;
-  action: ReactNode;
 }) {
   const duration = data.duration ?? 0;
   const selected = data.steps.find((s) => s.id === query.step);
@@ -108,16 +121,19 @@ export function RunDetailView({
     [playing, setPlaying] = useState(false),
     [speed, setSpeed] = useState(1),
     [version, setVersion] = useState(0),
-    [step, setStep] = useState(query.step),
-    [activeView, setActiveView] = useState(
-      query.view ??
-        data.steps.find((s) => s.status === "failed")?.failureView ??
-        data.recording.view
+    [chosenStep, setStep] = useState(
+      query.step ??
+        (query.t === undefined ? data.steps.find((s) => s.status === "failed")?.id : undefined)
     ),
-    [viewMenu, setViewMenu] = useState(false),
-    [focusView, setFocusView] = useState(false),
-    [phone, setPhone] = useState<boolean | null>(null),
-    [preview, setPreview] = useState<number | null>(null);
+    [chosenView, setActiveView] = useState(
+      [query.view, data.steps.find((s) => s.status === "failed")?.failureView].find(
+        (id) => id && data.recordings.some((r) => r.view === id)
+      ) ??
+        data.recordings[0]?.view ??
+        null
+    ),
+    [focusView, setFocusView] = useState(true),
+    [phone, setPhone] = useState<boolean | null>(null);
   const [copyError, setCopyError] = useState(""),
     [downloadError, setDownloadError] = useState(""),
     [notice, setNotice] = useState(""),
@@ -169,7 +185,12 @@ export function RunDetailView({
     return () => media.removeEventListener("change", update);
   }, []);
   const recordings = data.recordings;
-  const recording = recordings.find((r) => r.view === activeView) ?? {
+  const activeView = chosenView ?? recordings[0]?.view ?? null;
+  const selectedRecording = recordings.find((r) => r.view === activeView);
+  const actor = selectedRecording?.actor;
+  const step = chosenStep ?? stepAt(data.steps, t, actor);
+  const interval = selectedRecording?.interval;
+  const recording = selectedRecording ?? {
     ...data.recording,
     state: "unavailable" as const,
     view: null,
@@ -192,25 +213,33 @@ export function RunDetailView({
       ),
     [duration]
   );
-  const linkQuery = (time: number, stepId = step): LinkQuery => ({
+  const linkQuery = (
+    time: number,
+    stepId = chosenStep ?? stepAt(data.steps, time, actor)
+  ): LinkQuery => ({
     t: time,
     ...(stepId && validId(stepId) ? { step: stepId } : {}),
     ...(activeView ? { view: activeView } : {}),
   });
-  const seek = (time: number, stepId = step, viewId = activeView) => {
+  const seek = (time: number, stepId = stepAt(data.steps, time, actor), viewId = activeView) => {
     setActiveView(viewId);
     const value = Math.min(duration, Math.max(0, Math.floor(time)));
     clock.current = { ...clock.current, t: value, at: performance.now(), playing: false };
     setPlaying(false);
     setT(value);
-    setPreview(null);
     setStep(stepId);
     setVersion((v) => v + 1);
-    onQuery({ ...linkQuery(value, stepId), ...(viewId ? { view: viewId } : {}) });
+    onQuery({
+      t: value,
+      ...(stepId && validId(stepId) ? { step: stepId } : {}),
+      ...(viewId ? { view: viewId } : {}),
+    });
   };
+  const skip = (direction: -1 | 1) => seek(now() + direction * 5000);
   const toggle = () => {
-    const value = now(),
-      next = !clock.current.playing;
+    const next = !clock.current.playing,
+      value = next && now() >= duration ? 0 : now();
+    if (next) setStep(undefined);
     clock.current = { ...clock.current, t: value, at: performance.now(), playing: next };
     setT(value);
     setPlaying(next);
@@ -219,18 +248,27 @@ export function RunDetailView({
   useEffect(() => {
     if (!playing) return;
     const timer = setInterval(() => {
-      const value = now();
+      let value = now();
+      const gap = data.inactivity?.find((g) => g.start <= value && value < g.end);
+      if (gap) {
+        value = Math.min(duration, gap.end);
+        clock.current = { ...clock.current, t: value, at: performance.now() };
+        setVersion((v) => v + 1);
+      }
       setT(value);
       if (value >= duration) {
         clock.current = { ...clock.current, t: value, playing: false };
         setPlaying(false);
       }
-    }, 100);
+    }, 200);
     return () => clearInterval(timer);
-  }, [playing, now, duration]);
+  }, [playing, now, duration, data.inactivity]);
+  const [shareTime, setShareTime] = useState(false);
   const copy = async () => {
-    const href = new URL(studioUrl(projectId, "runs", data.id, linkQuery(now())), location.origin)
-      .href;
+    const href = new URL(
+      studioUrl(projectId, "runs", data.id, shareTime ? linkQuery(now()) : {}),
+      location.origin
+    ).href;
     try {
       await navigator.clipboard.writeText(href);
       setCopyError("");
@@ -271,458 +309,489 @@ export function RunDetailView({
     }
   };
   const sharing = (
-    <>
-      <Button variant="secondary" className="min-h-11" onClick={() => void copy()}>
-        Copy link at {timeLabel(t)}
-      </Button>
-      <Button
-        variant="secondary"
-        className="min-h-11"
-        disabled={downloading}
-        onClick={() => void download()}
-      >
-        {downloading ? "Downloading…" : "Download report"}
-      </Button>
-      {copyError && (
-        <div role="alert" className="space-y-2">
-          <p className="text-small">Couldn&apos;t copy link. Select and copy it below.</p>
-          <Input
-            aria-label="Share link"
-            readOnly
-            value={copyError}
-            onFocus={(e) => e.target.select()}
-            className="min-h-11"
-          />
-        </div>
-      )}
-      {downloadError && (
-        <div role="alert">
-          <p className="text-small">{downloadError}</p>
-          <a
-            className="text-small inline-flex min-h-11 items-center underline"
-            href={`${base}/report`}
-            target="_blank"
-            rel="noreferrer"
-          >
-            Open in browser
-          </a>
-        </div>
-      )}
-    </>
+    <Popover.Root
+      onOpenChange={() => {
+        setCopyError("");
+        setDownloadError("");
+        setNotice("");
+      }}
+    >
+      <Popover.Trigger asChild>
+        <Button variant="secondary" className="min-h-11">
+          <Share2 /> Share
+        </Button>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content
+          aria-label="Share run"
+          align="end"
+          collisionPadding={12}
+          sideOffset={6}
+          className="bg-surface-2 text-fg shadow-[var(--shadow-pop)] border-hairline z-50 grid w-72 max-w-[calc(100vw-2rem)] gap-2 rounded-lg border p-3"
+        >
+          <p className="text-small text-fg-2">This link opens in Studio on this machine only.</p>
+          <label className="text-small flex min-h-11 items-center gap-2">
+            <input
+              type="checkbox"
+              checked={shareTime}
+              onChange={(e) => {
+                setShareTime(e.target.checked);
+                setCopyError("");
+                setNotice("");
+              }}
+            />
+            Start at current time ({timeLabel(t)})
+          </label>
+          <Button variant="secondary" onClick={() => void copy()}>
+            <Link2 />
+            Copy link
+          </Button>
+          <Button variant="ghost" disabled={downloading} onClick={() => void download()}>
+            <Download />
+            {downloading ? "Downloading…" : "Download report"}
+          </Button>
+          {notice && (
+            <p className="text-small" role="status">
+              {notice}
+            </p>
+          )}
+          {copyError && (
+            <div role="alert" className="space-y-2">
+              <p className="text-small">Couldn&apos;t copy link. Select and copy it below.</p>
+              <Input
+                aria-label="Share link"
+                readOnly
+                value={copyError}
+                onFocus={(e) => e.target.select()}
+                className="min-h-11"
+              />
+            </div>
+          )}
+          {downloadError && (
+            <div role="alert">
+              <p className="text-small">{downloadError}</p>
+              <a
+                className="text-small inline-flex min-h-11 items-center underline"
+                href={`${base}/report`}
+                target="_blank"
+                rel="noreferrer"
+              >
+                Open in browser
+              </a>
+            </div>
+          )}
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
   );
   const failure = data.steps.find((s) => s.status === "failed");
-  const speedControl = (
-    <label className="text-small flex min-h-11 items-center justify-between gap-4">
-      Speed
-      <select
-        aria-label="Playback speed"
-        className="border-control-border bg-surface-2 min-h-11 rounded-md border px-3"
-        value={speed}
-        onChange={(e) => {
-          const value = now(),
-            next = Number(e.target.value);
-          clock.current = { ...clock.current, t: value, at: performance.now(), speed: next };
-          setT(value);
-          setSpeed(next);
-        }}
-      >
-        {[0.5, 1, 1.5, 2].map((n) => (
-          <option value={n} key={n}>
-            {n}×
-          </option>
-        ))}
-      </select>
-    </label>
+  const player = useRef<HTMLElement>(null);
+  const fullscreenButton = useRef<HTMLButtonElement>(null);
+  const [fullscreen, setFullscreen] = useState(false);
+  useEffect(() => {
+    const changed = () => {
+      setFullscreen(document.fullscreenElement === player.current);
+      if (!document.fullscreenElement) fullscreenButton.current?.focus();
+    };
+    document.addEventListener("fullscreenchange", changed);
+    return () => document.removeEventListener("fullscreenchange", changed);
+  }, []);
+  const currentIndex = data.steps.findIndex((s) => s.id === step);
+  const current = data.steps[currentIndex];
+  const action = current?.actions?.findLast(
+    (cue) => cue.t <= t && (!cue.view || cue.view === activeView)
   );
+  function seekStep(target: RunDetail["steps"][number]) {
+    const view =
+      actor === target.actor
+        ? activeView
+        : (recordings.find((r) => r.actor === target.actor)?.view ?? activeView);
+    seek(target.seek, target.id, view);
+  }
   return (
-    <div className="min-w-0 space-y-6 pb-6">
-      <div className="max-md:sr-only">
-        <PageHeader title={data.title} actions={<div className="max-md:hidden">{action}</div>} />
-      </div>
-      <section aria-label="Run result" className="space-y-3">
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-          <StatusPill
-            tone={data.status.tone}
-            icon={
-              data.status.status === "passed"
-                ? CircleCheck
-                : data.status.status === "failed"
-                  ? CircleX
-                  : CircleHelp
-            }
-            label={data.status.word}
-          />
-          <span className="text-small text-fg-2">
-            {formatZoned(data.startedAt, { timeZone: data.timeZone })}
-          </span>
-          <span className="text-small text-fg-2">
-            Duration {data.duration === null ? "Not recorded" : timeLabel(duration)}
-          </span>
-        </div>
-        {data.reason && <p className="text-body wrap-anywhere">{data.reason}</p>}
-        {data.status.status === "failed" && (
-          <div className="bg-surface-1 flex flex-wrap items-center justify-between gap-3 rounded-lg p-4">
-            <div className="min-w-0">
-              <p className="text-small text-fg-2">Failed step</p>
-              <p className="text-body wrap-anywhere">{failure?.name ?? "Not recorded"}</p>
-              {!failure && (
-                <p className="text-small text-fg-2">
-                  Failure time not recorded. Starting at 00:00.
-                </p>
-              )}
-              {failure && failure.failure === null && (
-                <p className="text-small text-fg-2">Failure time not recorded. Using step start.</p>
-              )}
-              <p className="text-caption text-fg-3">
-                Failure view: {failure?.failureView ?? "Not recorded"}
-              </p>
-            </div>
-            <Button
-              variant="secondary"
-              className="min-h-11"
-              disabled={!failure}
-              onClick={() =>
-                failure &&
-                seek(failure.failure ?? failure.seek, failure.id, failure.failureView ?? activeView)
+    <div className="min-w-0 space-y-6 pb-6 max-md:[&>header]:grid max-md:[&>header]:grid-cols-[minmax(0,1fr)_auto] max-md:[&>header]:items-start">
+      <PageHeader
+        back={{ href: studioUrl(projectId, "runs"), label: "Runs" }}
+        title={
+          <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span>{data.title}</span>
+            <StatusPill
+              tone={data.status.tone}
+              icon={
+                data.status.status === "passed"
+                  ? CircleCheck
+                  : data.status.status === "failed"
+                    ? CircleX
+                    : CircleHelp
               }
-            >
-              Go to failure
-            </Button>
+              label={data.status.word}
+            />
+          </span>
+        }
+        status={
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            <span className="inline-flex items-center gap-1.5">
+              <CalendarClock className="size-4" aria-hidden="true" />
+              <time dateTime={new Date(data.startedAt).toISOString()}>
+                {formatZoned(data.startedAt, { timeZone: data.timeZone })}
+              </time>
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <Timer className="size-4" aria-hidden="true" />
+              <span className="sr-only">Run duration </span>
+              {data.runDuration == null ? "Duration not recorded" : timeLabel(data.runDuration)}
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <Layers className="size-4" aria-hidden="true" />
+              <span className="sr-only">Test environment </span>
+              {data.target ?? "Environment not recorded"}
+            </span>
           </div>
-        )}
-      </section>
-      <div className="hidden flex-wrap items-center gap-3 md:flex">{sharing}</div>
-      {recordings.length > 0 && (
-        <div className="flex flex-wrap items-center gap-3">
-          <Sheet open={viewMenu} onOpenChange={setViewMenu}>
-            <SheetTrigger asChild>
+        }
+        actions={sharing}
+      />
+      {(data.reason || data.status.status === "failed") && (
+        <section aria-label="Run result" className="space-y-3">
+          {data.reason && <p className="text-body wrap-anywhere">{data.reason}</p>}
+          {data.status.status === "failed" && (
+            <div className="bg-surface-1 flex flex-wrap items-center justify-between gap-3 rounded-lg p-4">
+              <div className="min-w-0">
+                <p className="text-small text-fg-2">Failed step</p>
+                <p className="text-body wrap-anywhere">{failure?.name ?? "Not recorded"}</p>
+                {!failure && (
+                  <p className="text-small text-fg-2">
+                    Failure time not recorded. Starting at 00:00.
+                  </p>
+                )}
+                {failure && failure.failure === null && (
+                  <p className="text-small text-fg-2">
+                    Failure time not recorded. Using step start.
+                  </p>
+                )}
+                <p className="text-caption text-fg-3">
+                  Failure view: {failure?.failureView ?? "Not recorded"}
+                </p>
+              </div>
               <Button
                 variant="secondary"
-                className="min-h-11 max-w-full"
-                aria-label={`Recording view ${recordings.find((r) => r.view === activeView)?.actor ?? "Observers"}: ${recording.label}${activeView === failure?.failureView ? " Failure view" : ""}`}
-              >
-                <span className="truncate">
-                  {recordings.find((r) => r.view === activeView)?.actor ?? "Observers"}:{" "}
-                  {recording.label}
-                </span>{" "}
-                {activeView === failure?.failureView && (
-                  <span className="text-caption text-fg-2">Failure view</span>
-                )}
-              </Button>
-            </SheetTrigger>
-            <SheetContent side="bottom">
-              <SheetHeader>
-                <SheetTitle>Recording view</SheetTitle>
-                <SheetDescription>Switch views at the current time.</SheetDescription>
-              </SheetHeader>
-              <SheetBody>
-                {actorRows(recordings).map((row, i) => (
-                  <section key={i} className="space-y-2">
-                    <h3 className="text-small text-fg-2">{row[0].actor ?? "Observers"}</h3>
-                    {row.map((r) => (
-                      <Button
-                        key={r.view}
-                        variant="ghost"
-                        className="min-h-11 w-full justify-start"
-                        aria-pressed={r.view === activeView}
-                        onClick={() => {
-                          const value = now();
-                          setT(value);
-                          setActiveView(r.view);
-                          setViewMenu(false);
-                          onQuery({ ...linkQuery(value), ...(r.view ? { view: r.view } : {}) });
-                        }}
-                      >
-                        {r.view === activeView && <Check aria-hidden="true" className="size-4" />}
-                        <span className="min-w-0 truncate">{r.label}</span>
-                        <span className="text-caption text-fg-2">{r.type}</span>
-                        {r.view === failure?.failureView && (
-                          <span className="text-caption text-fg-2">Failure view</span>
-                        )}
-                      </Button>
-                    ))}
-                  </section>
-                ))}
-              </SheetBody>
-            </SheetContent>
-          </Sheet>
-          {phone === false && recordings.length > 1 && (
-            <Button
-              variant="secondary"
-              className="min-h-11"
-              aria-pressed={focusView}
-              onClick={() => setFocusView(!focusView)}
-            >
-              {focusView ? "Show all views" : "Focus view"}
-            </Button>
-          )}
-        </div>
-      )}
-      {phone === null ? (
-        <p role="status" className="text-small text-fg-2">
-          Loading recording…
-        </p>
-      ) : phone || focusView || recordings.length < 2 ? (
-        <ReplayViewPanel
-          key={recording.view ?? "unavailable"}
-          base={base}
-          recording={recording.view ? recording : activeView ? recording : data.recording}
-          t={t}
-          playing={playing}
-          speed={speed}
-          seekVersion={version}
-          onFailure={keepPlaying}
-        />
-      ) : (
-        <div className="grid min-w-0 gap-4 md:grid-cols-2">
-          {actorRows(recordings).map((row, i) => (
-            <section
-              key={i}
-              aria-label={row[0].actor ?? "Observers"}
-              className={row.length > 1 ? "min-w-0 space-y-3 md:col-span-2" : "min-w-0 space-y-3"}
-            >
-              <h2 className="text-small text-fg-2">{row[0].actor ?? "Observers"}</h2>
-              <div
-                className={
-                  row.length > 1 ? "grid min-w-0 gap-4 md:grid-cols-2" : "grid min-w-0 gap-4"
+                className="min-h-11"
+                disabled={!failure}
+                onClick={() =>
+                  failure &&
+                  seek(
+                    failure.failure ?? failure.seek,
+                    failure.id,
+                    failure.failureView ?? activeView
+                  )
                 }
               >
-                {row.map((r) => (
+                Jump to failure
+              </Button>
+            </div>
+          )}
+        </section>
+      )}
+      <div className="grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(14rem,22rem)]">
+        <Tabs
+          asChild
+          value={activeView ?? ""}
+          onValueChange={(view) => {
+            const value = now();
+            const actor = recordings.find((r) => r.view === view)?.actor;
+            setT(value);
+            setActiveView(view);
+            setStep(undefined);
+            const nextStep = stepAt(data.steps, value, actor);
+            onQuery({
+              t: value,
+              view,
+              ...(nextStep && validId(nextStep) ? { step: nextStep } : {}),
+            });
+          }}
+        >
+          <section
+            ref={player}
+            tabIndex={0}
+            aria-label="Run player"
+            onKeyDown={(event) => {
+              if (
+                (event.target === event.currentTarget ||
+                  (event.key !== " " &&
+                    event.target instanceof HTMLElement &&
+                    !event.target.closest(
+                      "input,select,textarea,[contenteditable=true],[role=dialog],[role=tablist]"
+                    ))) &&
+                [" ", "ArrowLeft", "ArrowRight"].includes(event.key) &&
+                duration > 0
+              ) {
+                event.preventDefault();
+                if (event.key === " ") toggle();
+                else skip(event.key === "ArrowRight" ? 1 : -1);
+              }
+            }}
+            className="bg-canvas min-w-0 space-y-2 [&:fullscreen]:flex [&:fullscreen]:flex-col"
+          >
+            {recordings.length > 1 && (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <TabsList
+                  aria-label="Recording views"
+                  className="bg-surface-1 border-hairline max-w-full gap-0.5 rounded-lg border p-1"
+                >
+                  {recordings.map(
+                    (r) =>
+                      r.view && (
+                        <TabsTrigger
+                          key={r.view}
+                          value={r.view}
+                          className="text-small data-[state=active]:bg-canvas min-h-10 max-w-full rounded-md px-3 whitespace-normal data-[state=active]:shadow-sm"
+                        >
+                          <span className="wrap-anywhere">
+                            {r.actor && !r.label.startsWith(r.actor + ".") && r.label !== r.actor
+                              ? r.actor + ": "
+                              : ""}
+                            {r.label}
+                          </span>
+                          {r.view === failure?.failureView && (
+                            <span className="sr-only">Failure view</span>
+                          )}
+                        </TabsTrigger>
+                      )
+                  )}
+                </TabsList>
+                {phone === false && recordings.length > 1 && (
+                  <Button
+                    variant="secondary"
+                    className="min-h-11"
+                    aria-pressed={focusView}
+                    onClick={() => setFocusView(!focusView)}
+                  >
+                    {focusView ? "Compare views" : "Focus view"}
+                  </Button>
+                )}
+              </div>
+            )}
+            <TabsContent
+              forceMount
+              value={activeView ?? ""}
+              role={recordings.length > 1 ? "tabpanel" : "presentation"}
+              tabIndex={-1}
+              className="contents"
+            >
+              <PlayerSurface
+                now={now}
+                skip={skip}
+                data={data}
+                interval={interval}
+                live={live}
+                playing={playing}
+                fullscreen={fullscreen}
+                fullscreenButton={fullscreenButton}
+                onFullscreen={async () => {
+                  try {
+                    if (document.fullscreenElement) await document.exitFullscreen();
+                    else await player.current?.requestFullscreen();
+                  } catch {
+                    setNotice("Full screen unavailable in this browser.");
+                  }
+                }}
+                speed={speed}
+                onSpeed={(next) => {
+                  const value = now();
+                  clock.current = {
+                    ...clock.current,
+                    t: value,
+                    at: performance.now(),
+                    speed: next,
+                  };
+                  setT(value);
+                  setSpeed(next);
+                }}
+                toggle={toggle}
+                seek={seek}
+                time={t}
+                duration={duration}
+                caption={
+                  <>
+                    <p
+                      className="truncate font-medium"
+                      title={current && readableStepText(current.name)}
+                    >
+                      {current
+                        ? currentIndex + 1 + ". " + readableStepText(current.name)
+                        : "No step at this time"}
+                    </p>
+                    <p
+                      className="truncate opacity-80"
+                      title={action && readableStepText(action.label)}
+                    >
+                      {action
+                        ? readableStepText(action.label)
+                        : current
+                          ? "No action recorded"
+                          : "Waiting for a step"}
+                    </p>
+                  </>
+                }
+                options={
+                  <ActionSheet label="More" title="Playback options">
+                    <SheetDescription>Navigate this recording.</SheetDescription>
+                    <Button variant="ghost" onClick={() => skip(-1)}>
+                      Back 5s
+                    </Button>
+                    <Button variant="ghost" onClick={() => skip(1)}>
+                      Forward 5s
+                    </Button>
+                    {duration > 0 && <TimeField duration={duration} onSeek={seek} />}
+                  </ActionSheet>
+                }
+              >
+                {phone === null ? (
+                  <p role="status" className="text-small text-fg-2">
+                    Loading recording…
+                  </p>
+                ) : phone || focusView || recordings.length < 2 ? (
                   <ReplayViewPanel
-                    key={r.view}
+                    key={recording.view ?? "unavailable"}
                     base={base}
-                    recording={r}
+                    recording={recording.view ? recording : activeView ? recording : data.recording}
                     t={t}
                     playing={playing}
                     speed={speed}
                     seekVersion={version}
                     onFailure={keepPlaying}
                   />
-                ))}
-              </div>
-            </section>
-          ))}
-        </div>
-      )}
-      <p className="text-small text-fg-2" aria-label="Replay caption">
-        {data.steps
-          .filter((s) => s.seek <= t && (s.end === null || s.end >= t))
-          .map((s) => `${s.actor}: ${s.name}`)
-          .join(", ") || "No step at this time"}
-      </p>
-      {(duration > 0 || recordings.length > 0) && (
-        <section aria-label="Playback controls" className="space-y-3">
-          <label className="sr-only" htmlFor="playback-position">
-            Playback position
-          </label>
-          <input
-            disabled={duration <= 0}
-            id="playback-position"
-            type="range"
-            min={0}
-            max={duration}
-            step={1}
-            value={preview ?? t}
-            aria-valuetext={`${timeLabel(preview ?? t, true)} of ${timeLabel(duration, true)}`}
-            className="accent-fg min-h-11 w-full touch-pan-y"
-            onChange={(e) => setPreview(Number(e.target.value))}
-            onPointerUp={(e) => seek(Number(e.currentTarget.value))}
-            onPointerCancel={() => setPreview(null)}
-            onKeyDown={(e) => {
-              const d = e.shiftKey ? 5000 : 1000;
-              if (
-                ["ArrowRight", "ArrowUp", "ArrowLeft", "ArrowDown", "Home", "End", " "].includes(
-                  e.key
-                )
-              ) {
-                e.preventDefault();
-                if (e.key === " ") toggle();
-                else
-                  seek(
-                    e.key === "Home"
-                      ? 0
-                      : e.key === "End"
-                        ? duration
-                        : now() + (["ArrowRight", "ArrowUp"].includes(e.key) ? d : -d)
-                  );
-              }
-            }}
-          />
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              variant="secondary"
-              className="min-h-11"
-              onClick={toggle}
-              disabled={duration <= 0}
-            >
-              {playing ? "Pause" : "Play"}
-            </Button>
-            <Button
-              variant="ghost"
-              className="min-h-11"
-              onClick={() => seek(now() - 5000)}
-              disabled={duration <= 0}
-            >
-              Back 5s
-            </Button>
-            <Button
-              variant="ghost"
-              className="min-h-11"
-              onClick={() => seek(now() + 5000)}
-              disabled={duration <= 0}
-            >
-              Forward 5s
-            </Button>
-            <span className="text-small text-fg-2 ml-auto tabular-nums">
-              {timeLabel(preview ?? t)} of {timeLabel(duration)}
-            </span>
-            <ActionSheet label="More" title="Playback options">
-              <SheetDescription>Share and navigate this recording.</SheetDescription>
-              {sharing}
-              {duration > 0 && (
-                <>
-                  {speedControl}
-                  <TimeField duration={duration} onSeek={seek} />
-                </>
-              )}
-            </ActionSheet>
-          </div>
-          <div className="text-caption text-fg-3 flex flex-wrap gap-x-4 gap-y-1">
-            <span>{data.recording.label}</span>
-            {step && <span className="wrap-anywhere">{step}</span>}
-          </div>
-        </section>
-      )}
-      <section aria-labelledby="steps-title">
-        <h2 id="steps-title" className="text-title-s mb-3 font-semibold">
-          Steps
-        </h2>
-        {!data.steps.length && <p className="text-small text-fg-2">No steps recorded.</p>}
-        <ol className="divide-hairline divide-y">
-          {data.steps.map((s, i) => (
-            <li key={`${s.id}:${i}`} className="flex min-w-0 items-center gap-2 py-2">
-              <button
-                className="hover:bg-surface-1 flex min-h-11 min-w-0 flex-1 flex-col items-start rounded-md px-2 py-2 text-left"
-                onClick={() => seek(s.seek, s.id)}
-                aria-current={step === s.id ? "step" : undefined}
-              >
-                <span className="text-body wrap-anywhere">{s.name}</span>
-                <span className="text-small text-fg-2 wrap-anywhere">
-                  {s.actor} {timeLabel(s.seek)} {s.status}
-                </span>
-              </button>
-              <ActionSheet label="Step actions" title={s.name}>
-                <SheetDescription>{s.reason ?? "Recorded step times."}</SheetDescription>
-                <Button variant="secondary" className="min-h-11" onClick={() => seek(s.seek, s.id)}>
-                  Start at {timeLabel(s.seek, true)}
-                </Button>
-                <Button
-                  variant="secondary"
-                  className="min-h-11"
-                  disabled={s.end === null}
-                  onClick={() => s.end !== null && seek(s.end, s.id)}
-                >
-                  End {s.end === null ? "Not recorded" : timeLabel(s.end, true)}
-                </Button>
-                <Button
-                  variant="secondary"
-                  className="min-h-11"
-                  disabled={s.failure === null}
-                  onClick={() =>
-                    s.failure !== null && seek(s.failure, s.id, s.failureView ?? activeView)
-                  }
-                >
-                  Failure {s.failure === null ? "Not recorded" : timeLabel(s.failure, true)}
-                </Button>
-              </ActionSheet>
-            </li>
-          ))}
-        </ol>
-      </section>
-      <section aria-labelledby="usage-title" className="space-y-3">
-        <h2 id="usage-title" className="text-title-s font-semibold">
-          Usage
-        </h2>
-        <RunUsage usage={data.usage} access={data.modelAccess} breakdown={data.usageBreakdown} />
-      </section>
-      <RunHeals heals={data.heals} base={base} />
-
-      <section aria-labelledby="details-title">
-        <h2 id="details-title" className="text-title-s mb-3 font-semibold">
-          Details
-        </h2>
-        <Tabs defaultValue="events">
-          <TabsList aria-label="Run details">
-            <TabsTrigger className="min-h-11" value="events">
-              Events
-            </TabsTrigger>
-            <TabsTrigger className="min-h-11" value="runtime">
-              Runtime
-            </TabsTrigger>
-          </TabsList>
-          <TabsContent value="events" className="mt-4">
-            <ol className="max-h-96 space-y-1 overflow-auto">
-              {events.map((e) => (
-                <li key={e.seq}>
-                  <button
-                    className="hover:bg-surface-1 text-small flex min-h-11 w-full flex-col items-start rounded-md px-2 py-2 text-left"
-                    onClick={() => seek(e.t, e.step)}
-                  >
-                    <span className="text-fg-2">
-                      {timeLabel(e.t, true)} {e.kind}
-                    </span>
-                    {e.text && <span className="wrap-anywhere">{e.text}</span>}
-                  </button>
-                </li>
-              ))}
-            </ol>
-            {eventError && (
-              <p role="alert" className="text-small text-danger">
-                {eventError}
-              </p>
-            )}
-            {nextEvent !== null && (
-              <Button
-                variant="secondary"
-                className="min-h-11 mt-3"
-                disabled={loadingEvents}
-                onClick={() => void loadEvents()}
-              >
-                {loadingEvents ? "Loading events…" : "Next events"}
-              </Button>
-            )}
-          </TabsContent>
-          <TabsContent value="runtime" className="mt-4">
-            <dl className="text-small space-y-3">
-              <div>
-                <dt className="text-fg-2">Run ID</dt>
-                <dd className="wrap-anywhere">{data.id}</dd>
-              </div>
-              <div>
-                <dt className="text-fg-2">Main runtime</dt>
-                <dd>
-                  {data.runtime ?? "Not recorded"}
-                  <span className="ml-4">{modelAccessLabel(data.modelAccess)}</span>
-                </dd>
-              </div>
-              <div>
-                <dt className="text-fg-2">Time zone</dt>
-                <dd>{data.timeZone}</dd>
-              </div>
-              <div>
-                <dt className="text-fg-2">Token usage</dt>
-                <dd>
-                  <RunUsage
-                    usage={data.usage}
-                    access={data.modelAccess}
-                    breakdown={data.usageBreakdown}
-                  />
-                </dd>
-              </div>
-            </dl>
-          </TabsContent>
+                ) : (
+                  <div className="grid min-w-0 gap-4 md:grid-cols-2">
+                    {actorRows(recordings).map((row, i) => (
+                      <section
+                        key={i}
+                        aria-label={row[0].actor ?? "Unassigned view"}
+                        className={
+                          row.length > 1 ? "min-w-0 space-y-3 md:col-span-2" : "min-w-0 space-y-3"
+                        }
+                      >
+                        <h2 className="text-small bg-canvas text-fg-2 px-2">
+                          {row[0].actor ?? "Unassigned view"}
+                        </h2>
+                        <div
+                          className={
+                            row.length > 1
+                              ? "grid min-w-0 gap-4 md:grid-cols-2"
+                              : "grid min-w-0 gap-4"
+                          }
+                        >
+                          {row.map((r) => (
+                            <ReplayViewPanel
+                              key={r.view}
+                              base={base}
+                              recording={r}
+                              t={t}
+                              playing={playing}
+                              speed={speed}
+                              seekVersion={version}
+                              onFailure={keepPlaying}
+                            />
+                          ))}
+                        </div>
+                      </section>
+                    ))}
+                  </div>
+                )}
+              </PlayerSurface>
+            </TabsContent>
+          </section>
         </Tabs>
-      </section>
+        <RunStepsPanel
+          data={data}
+          currentIndex={currentIndex}
+          playing={playing}
+          seekStep={seekStep}
+        />
+      </div>
+      <details className="border-hairline border-t pt-3">
+        <summary className="text-body cursor-pointer py-2 font-medium">Run diagnostics</summary>
+        <section aria-label="Run diagnostics">
+          <Tabs defaultValue="events">
+            <TabsList aria-label="Run details" className="h-auto max-w-full flex-wrap">
+              <TabsTrigger className="min-h-11" value="events">
+                Events
+              </TabsTrigger>
+              <TabsTrigger className="min-h-11" value="runtime">
+                Execution details
+              </TabsTrigger>
+              <TabsTrigger className="min-h-11" value="cost">
+                Cost
+              </TabsTrigger>
+              {data.heals.length > 0 && (
+                <TabsTrigger className="min-h-11" value="heals">
+                  Self-heal ({data.heals.length})
+                </TabsTrigger>
+              )}
+            </TabsList>
+            <TabsContent value="cost">
+              <RunUsage
+                usage={data.usage}
+                access={data.modelAccess}
+                breakdown={data.usageBreakdown}
+              />
+            </TabsContent>
+            <TabsContent value="heals">
+              <RunHeals heals={data.heals} base={base} />
+            </TabsContent>
+            <TabsContent value="events" className="mt-4">
+              <ol className="max-h-96 space-y-1 overflow-auto">
+                {events.map((e) => (
+                  <li key={e.seq}>
+                    <button
+                      className="hover:bg-surface-1 text-small flex min-h-11 w-full flex-col items-start rounded-md px-2 py-2 text-left"
+                      onClick={() => seek(e.t, e.step)}
+                    >
+                      <span className="text-fg-2">
+                        {timeLabel(e.t, true)} {e.kind}
+                      </span>
+                      {e.text && <span className="wrap-anywhere">{e.text}</span>}
+                    </button>
+                  </li>
+                ))}
+              </ol>
+              {eventError && (
+                <p role="alert" className="text-small text-danger">
+                  {eventError}
+                </p>
+              )}
+              {nextEvent !== null && (
+                <Button
+                  variant="secondary"
+                  className="min-h-11 mt-3"
+                  disabled={loadingEvents}
+                  onClick={() => void loadEvents()}
+                >
+                  {loadingEvents ? "Loading events…" : "Next events"}
+                </Button>
+              )}
+            </TabsContent>
+            <TabsContent value="runtime" className="mt-4">
+              <dl className="text-small space-y-3">
+                <div>
+                  <dt className="text-fg-2">Run ID</dt>
+                  <dd className="wrap-anywhere">{data.id}</dd>
+                </div>
+                <div>
+                  <dt className="text-fg-2">Main runtime</dt>
+                  <dd>
+                    {data.runtime ?? "Not recorded"}
+                    <span className="ml-4">{modelAccessLabel(data.modelAccess)}</span>
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-fg-2">Time zone</dt>
+                  <dd>{data.timeZone}</dd>
+                </div>
+              </dl>
+            </TabsContent>
+          </Tabs>
+        </section>
+      </details>
       <p role="status" className="text-small text-fg-2">
         {notice}
       </p>

@@ -49,7 +49,12 @@ export function EffectiveSettings({ settings }: { settings: Setting[] }) {
           <dt className="text-small text-fg-2">{setting.label}</dt>
           <dd className="text-body min-w-0 wrap-anywhere">
             <p>{setting.value}</p>
-            <p className="text-caption text-fg-3 mt-1 wrap-anywhere">{setting.source}</p>
+            <details className="text-caption text-fg-2 mt-1">
+              <summary className="w-fit cursor-pointer">
+                Source<span className="sr-only"> for {setting.label}</span>
+              </summary>
+              <p className="mt-1 wrap-anywhere">{setting.source}</p>
+            </details>
           </dd>
         </div>
       ))}

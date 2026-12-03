@@ -110,10 +110,10 @@ try {
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto(bootstrap);
   await page.waitForURL("**/projects/replay/runs");
-  check("neutral Studio document title", (await page.title()) === "open-qa Studio");
+  check("neutral Studio document title", (await page.title()) === "open-qa");
   const visit = async (id = "multi", query = "") => {
     await page.goto(`${origin}/projects/replay/runs/${id}${query}`);
-    await page.getByRole("button", { name: "Go to failure", exact: true }).waitFor();
+    await page.getByRole("button", { name: "Jump to failure", exact: true }).waitFor();
   };
   const frames = () => page.frames().filter((f) => f !== page.mainFrame());
   const ready = async (count) => {
@@ -142,9 +142,11 @@ try {
     await page.keyboard.press("Escape");
   };
   const select = async (name) => {
-    await page.getByRole("button", { name: /^Recording view / }).click();
-    await page.getByRole("dialog").getByRole("button").filter({ hasText: name }).click();
-    await page.getByRole("dialog").waitFor({ state: "hidden" });
+    await page
+      .getByRole("tablist", { name: "Recording views" })
+      .getByRole("tab")
+      .filter({ hasText: name })
+      .click();
     await page.locator(`iframe[title="${name} recording"]`).waitFor();
   };
   const clocks = async () =>
@@ -183,7 +185,7 @@ try {
       new URL(page.url()).searchParams.get("t") === "18125"
   );
   check("switch releases inactive frame", frames().length === 1);
-  await page.getByRole("button", { name: "Go to failure", exact: true }).click();
+  await page.getByRole("button", { name: "Jump to failure", exact: true }).click();
   await ready(1);
   check(
     "failure restores step and view",
@@ -199,8 +201,14 @@ try {
     await page.getByRole("button", { name: "Pause", exact: true }).isVisible()
   );
   await page.getByRole("button", { name: "Pause", exact: true }).click();
-  await page.getByRole("button", { name: "More", exact: true }).click();
-  await page.getByRole("button", { name: /^Copy link at/ }).click();
+  await page.getByRole("button", { name: "Share", exact: true }).click();
+  await page.getByRole("button", { name: "Copy link" }).click();
+  check(
+    "plain share link omits playback position",
+    await page.evaluate(() => !new URL(window.copied).search)
+  );
+  await page.getByRole("checkbox", { name: /Start at current time/ }).check();
+  await page.getByRole("button", { name: "Copy link" }).click();
   check(
     "copy includes active view and current clock",
     await page.evaluate(
@@ -210,20 +218,18 @@ try {
     )
   );
   await page.keyboard.press("Escape");
-  // Opening with the keyboard restores focus, traps Tab and closes with Escape.
-  await page.getByRole("button", { name: /^Recording view / }).focus();
-  await page.keyboard.press("Enter");
-  await page.keyboard.press("Tab");
+  await page.waitForFunction(() => document.activeElement?.textContent?.trim() === "Share");
+  const tabs = page.getByRole("tablist", { name: "Recording views" });
+  const selected = tabs.getByRole("tab", { selected: true });
+  await selected.focus();
+  const prior = await selected.innerText();
+  await page.keyboard.press("ArrowRight");
+  await tabs.getByRole("tab", { name: prior, exact: true, selected: false }).waitFor();
+  await ready(1);
   check(
-    "view sheet traps focus",
-    await page.getByRole("dialog").evaluate((d) => d.contains(document.activeElement))
-  );
-  await page.keyboard.press("Escape");
-  check(
-    "view sheet restores focus",
-    await page
-      .getByRole("button", { name: /^Recording view / })
-      .evaluate((e) => e === document.activeElement)
+    "arrow selects an adjacent view and retains keyboard focus",
+    prior !== (await selected.innerText()) &&
+      (await selected.evaluate((e) => e === document.activeElement))
   );
   const switchStarted = performance.now();
   for (let i = 0; i < 20; i++) {
@@ -252,17 +258,19 @@ try {
       "Chromium renderer heap only; decoded chunk cache is bounded separately, not a browser memory guarantee.",
   };
   await page.setViewportSize({ width: 1280, height: 1000 });
-  const beforeDesktopIndexes = indexRequests.length;
   await visit("multi", "?t=18000");
+  await ready(1);
+  const beforeDesktopIndexes = indexRequests.length;
+  await page.getByRole("button", { name: "Compare views" }).click();
   await ready(4);
   check(
-    "desktop initial load mounts each view once",
+    "desktop comparison mounts each view once",
     indexRequests.length - beforeDesktopIndexes === 4
   );
   check(
     "desktop actor rows and observer last",
     (await page.locator('section[aria-label="alice"]').count()) === 1 &&
-      (await page.locator('section[aria-label="Observers"]').count()) === 1
+      (await page.locator('section[aria-label="Unassigned view"]').count()) === 1
   );
   const bobBox = await page.locator('iframe[title="bob.web recording"]').boundingBox(),
     observerBox = await page.locator('iframe[title="observer recording"]').boundingBox();
@@ -286,32 +294,67 @@ try {
   check("backward seek restores scroll", (await scroll()) === 0);
   await seek(3000);
   await ready(4);
-  const cursor = await frames()[1]
-    .locator(".open-qa-cursor")
-    .evaluate((e) => ({ x: parseFloat(e.style.left), y: parseFloat(e.style.top) }));
-  check(
-    "fallback cursor interpolates between semantic targets",
-    cursor.x === 180 && cursor.y === 180
-  );
-  const native = await frames()[0]
-    .locator(".open-qa-cursor")
-    .evaluate((e) => ({ y: parseFloat(e.style.top) }));
+  const cursors = page.locator("[data-replay-stage] .open-qa-cursor");
+  const position = (i) =>
+    cursors
+      .nth(i)
+      .evaluate((el) => ({ x: parseFloat(el.style.left), y: parseFloat(el.style.top) }));
+  const cursor = await position(1);
+  check("fallback cursor holds between semantic targets", cursor.x === 80 && cursor.y === 180);
+  const native = await position(0);
   check("native rrweb cursor takes precedence over semantic targets", native.y === 160);
-  const pixel = await frames()[2]
-    .locator(".open-qa-cursor")
-    .evaluate((e) => ({ x: parseFloat(e.style.left), y: parseFloat(e.style.top) }));
-  check("pixel target converts image to viewport", pixel.x === 180 && pixel.y === 180);
+  const pixel = await position(2);
+  check("pixel target converts image to viewport", pixel.x === 80 && pixel.y === 180);
   await seek(4100);
   await ready(4);
   check(
     "click indicator uses seek time",
-    (await frames()[1].locator(".open-qa-cursor").getAttribute("data-click")) === "true"
+    (await cursors.nth(1).getAttribute("data-click")) === "true"
   );
+  await cursors.nth(1).scrollIntoViewIfNeeded();
+  const arrow = await cursors
+    .nth(1)
+    .locator("svg")
+    .evaluate((svg) => {
+      const rect = svg.getBoundingClientRect();
+      const cursor = svg.parentElement;
+      const frame = cursor.closest("[data-replay-stage]").querySelector("iframe");
+      const bounds = frame.getBoundingClientRect();
+      const scale = bounds.width / frame.clientWidth;
+      cursor.style.pointerEvents = "auto";
+      frame.style.pointerEvents = "auto";
+      const painted = document.elementsFromPoint(rect.left + 16, rect.top + 16);
+      cursor.style.removeProperty("pointer-events");
+      frame.style.pointerEvents = "none";
+      return {
+        width: rect.width,
+        aboveRecording:
+          painted.indexOf(cursor) >= 0 && painted.indexOf(cursor) < painted.indexOf(frame),
+        tipError: Math.hypot(
+          rect.left + rect.width / 16 - bounds.left - parseFloat(cursor.style.left) * scale,
+          rect.top + rect.height / 16 - bounds.top - parseFloat(cursor.style.top) * scale
+        ),
+      };
+    });
+  check(
+    "clicked arrow is 28–32 screen pixels in Compare",
+    arrow.width >= 28 && arrow.width <= 32.1
+  );
+  check("clicked arrow tip stays on its recorded point", arrow.tipError < 0.1);
+  check("cursor layer paints above the recording iframe", arrow.aboveRecording);
   await seek(3000);
   await ready(4);
   await page.getByRole("button", { name: "Focus view", exact: true }).click();
   await ready(1);
-  await page.getByRole("button", { name: "Show all views", exact: true }).click();
+  await page.getByRole("button", { name: "Compare views", exact: true }).click();
+  await page.waitForFunction(() => {
+    const bar = document.querySelector('[aria-label="Playback controls"]').getBoundingClientRect();
+    const stages = [...document.querySelectorAll("[data-replay-stage]")];
+    return (
+      stages.length > 1 &&
+      stages.every((stage) => stage.getBoundingClientRect().bottom <= bar.top + 1)
+    );
+  });
   await ready(4);
   await seek(0);
   await ready(4);
@@ -329,8 +372,8 @@ try {
   await ready(4);
   const endedClock = await frames()[3].locator("#clock").textContent();
   check(
-    "closed view stays on its final frame",
-    await frames()[3].getByText("View ended", { exact: true }).isVisible()
+    "closed view explains its availability interval",
+    await page.getByText("Recording unavailable for this interval", { exact: true }).isVisible()
   );
   await seek(28000);
   await ready(4);
@@ -412,6 +455,7 @@ try {
   }
   await page.setViewportSize({ width: 1280, height: 1000 });
   await visit("broken");
+  await page.getByRole("button", { name: "Compare views" }).click();
   await page
     .getByRole("status")
     .filter({ hasText: /^Recording unavailable$/ })
@@ -441,7 +485,7 @@ try {
   );
   check(
     "corrupt view keeps failed verdict",
-    await page.getByRole("button", { name: "Go to failure", exact: true }).isVisible()
+    await page.getByRole("button", { name: "Jump to failure", exact: true }).isVisible()
   );
   await page.getByRole("button", { name: "Pause", exact: true }).click();
   await capture("broken-1280-dark");

@@ -13,7 +13,13 @@ import { DetailTitleContext } from "./detail-context";
 import Loading from "./[[...path]]/loading";
 
 type Props = { projectId: string } & (
-  | { section: "flows"; resource?: string; result: ReadResult<Catalog> }
+  | {
+      section: "flows";
+      root: string;
+      enabled: boolean;
+      resource?: string;
+      result: ReadResult<Catalog>;
+    }
   | { section: "config"; result: ReadResult<Configuration> }
 );
 export function CatalogScreen(props: Props) {
@@ -132,6 +138,8 @@ export function CatalogScreen(props: Props) {
           {(catalog, capturedAt, partial) =>
             props.resource ? (
               <FlowDetail
+                root={props.root}
+                enabled={props.enabled}
                 action={action}
                 projectId={props.projectId}
                 flow={catalog.flows.find((flow) => flow.id === props.resource)}

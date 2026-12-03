@@ -272,7 +272,7 @@ try {
     );
     check(
       `breakpoint ${width} share visibility`,
-      (await page.getByRole("button", { name: /^Copy link at/ }).count()) === (width < 768 ? 0 : 1)
+      (await page.getByRole("button", { name: "Share", exact: true }).count()) === 1
     );
   }
   await page.setViewportSize({ width: 1280, height: 900 });
@@ -291,30 +291,17 @@ try {
       .evaluateAll((nodes) => nodes.every((e) => e.getBoundingClientRect().height >= 44))
   );
   check("no nested interactions", (await steps.locator("button button, button a").count()) === 0);
-  await steps.getByRole("button", { name: "checkout visitor", exact: false }).focus();
+  await steps.getByRole("button", { name: /checkout.*visitor/i }).focus();
   await page.keyboard.press("Enter");
   check("step Enter seeks start", new URL(page.url()).searchParams.get("t") === "1000");
-  await steps.getByRole("button", { name: "Step actions" }).first().click();
-  await page.getByRole("button", { name: "Failure 00:31.125" }).click();
+  check(
+    "row describes the assertion",
+    (await steps.innerText()).includes("“Order confirmed” is visible")
+  );
+  await steps.getByRole("button", { name: /inspect.*visitor/i }).click();
+  check("step row seeks directly", new URL(page.url()).searchParams.get("t") === "32000");
+  await page.getByRole("button", { name: "Jump to failure" }).click();
   check("failure recorded time", new URL(page.url()).searchParams.get("t") === "31125");
-  await close();
-  check(
-    "sheet restores focus",
-    await steps
-      .getByRole("button", { name: "Step actions" })
-      .first()
-      .evaluate((e) => e === document.activeElement)
-  );
-  await steps.getByRole("button", { name: "Step actions" }).last().click();
-  check(
-    "missing End disabled",
-    await page.getByRole("button", { name: "End Not recorded" }).isDisabled()
-  );
-  check(
-    "missing Failure disabled",
-    await page.getByRole("button", { name: "Failure Not recorded" }).isDisabled()
-  );
-  await close();
   const slider = page.getByLabel("Playback position", { exact: true });
   await slider.focus();
   await page.keyboard.press("Home");
@@ -356,13 +343,11 @@ try {
   const playingUrl = page.url();
   await page.waitForTimeout(650);
   check("playback leaves URL unchanged", page.url() === playingUrl);
-  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("button", { name: "Share", exact: true }).click();
+  await page.getByRole("checkbox", { name: /Start at current time/ }).check();
   await page.waitForTimeout(650);
   const clickTime = Number(await slider.inputValue());
-  await page
-    .getByRole("dialog")
-    .getByRole("button", { name: /Copy link at/ })
-    .click();
+  await page.getByRole("dialog").getByRole("button", { name: "Copy link" }).click();
   const copied = await page.evaluate(() => window.copied);
   check(
     "copy uses click time",
@@ -375,10 +360,7 @@ try {
       new URL(copied).searchParams.get("view") === "web"
   );
   await page.evaluate(() => (window.denyClipboard = true));
-  await page
-    .getByRole("dialog")
-    .getByRole("button", { name: /Copy link at/ })
-    .click();
+  await page.getByRole("dialog").getByRole("button", { name: "Copy link" }).click();
   check(
     "clipboard fallback selectable",
     await page.getByRole("dialog").getByLabel("Share link").isVisible()
@@ -422,27 +404,24 @@ try {
   );
   await page.getByRole("button", { name: "Reset to fit", exact: true }).click();
   await ready();
+  await page.locator("summary").filter({ hasText: "Run diagnostics" }).click();
   await page.getByRole("tab", { name: "Events", exact: true }).focus();
   await page.keyboard.press("ArrowRight");
-  await page.getByRole("tab", { name: "Runtime", exact: true, selected: true }).waitFor();
+  await page.getByRole("tab", { name: "Execution details", exact: true, selected: true }).waitFor();
   check(
     "Details tabs support keyboard",
     (await page
-      .getByRole("tab", { name: "Runtime", exact: true })
+      .getByRole("tab", { name: "Execution details", exact: true })
       .getAttribute("aria-selected")) === "true"
   );
   await page.getByText("checkout", { exact: true }).last().waitFor();
   await visit("checkout", "?view=missing&t=5000");
-  await page.getByText("This view is not available.", { exact: true }).waitFor();
-  await page.getByRole("button", { name: "View: missing", exact: true }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "web", exact: true }).click();
-  check(
-    "view selection retains time",
-    new URL(page.url()).searchParams.get("view") === "web" &&
-      new URL(page.url()).searchParams.get("t") === "5000"
-  );
-  await close();
   await ready();
+  check(
+    "stale single-view link opens the available recording",
+    (await page.locator('iframe[title="web recording"]').count()) === 1 &&
+      (await page.getByRole("tablist", { name: "Recording views" }).count()) === 0
+  );
   await visit("no-failure");
   await page.getByText("Failure time not recorded. Starting at 00:00.", { exact: true }).waitFor();
   check(

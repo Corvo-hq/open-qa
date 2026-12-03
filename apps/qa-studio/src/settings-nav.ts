@@ -2,14 +2,14 @@ import { studioUrl } from "./urls";
 export const SETTINGS_PAGES = [
   {
     id: "config",
-    label: "Config",
+    label: "Configuration",
     title: "Config and targets",
     description: "Current values and their sources",
   },
   {
     id: "environment",
-    label: "Environment",
-    title: "Environment",
+    label: "Secrets & environment variables",
+    title: "Secrets & environment variables",
     description: "Configuration presence and saved checks",
   },
   {

@@ -6,6 +6,21 @@
    Keep :has() out of these selector lists: Next's CSS transform (Lightning
    CSS) wraps such a list in :is(), which lifts :root above the light theme.
    ============================================================ */
+/* Replay controls sit on dark media in both Studio themes. */
+:root {
+  --player-surface: #15171b;
+  --player-fg: #fff;
+  --player-track: #71747a;
+  --player-inactivity: #c6cbd3;
+  --player-unavailable: rgba(0, 0, 0, 0.45);
+  --player-shadow: #222;
+  --player-failure: #ffaa93;
+  --player-hover: rgba(255, 255, 255, 0.15);
+  --player-scrim: rgba(9, 11, 15, 0.85);
+  --player-scrim-strong: rgba(9, 11, 15, 0.96);
+  --player-menu: #1f2025;
+}
+
 :root,
 [data-theme="dark"] {
   color-scheme: dark;

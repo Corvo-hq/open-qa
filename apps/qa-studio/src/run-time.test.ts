@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { parseTime, timeLabel, replaySelection } from "./run-time";
+import { inactivityRanges, parseTime, timeLabel, replaySelection, stepAt } from "./run-time";
 it("parses recorded time without rounding to seconds or accepting overflow", () => {
   expect(parseTime("00:31.125", 42000)).toBe(31125);
   for (const value of ["00:60", "-1", "Infinity", "00:43", "1:02.1234"])
@@ -30,4 +30,53 @@ it("loads checkpoint blocks through the seek plus one block when playing", () =>
       false
     )
   ).toThrow("Recording too large");
+});
+
+it("breaks simultaneous step ties using the selected recording's actor", () => {
+  const steps = [
+    { id: "review", actor: "alice", seek: 1000 },
+    { id: "confirm", actor: "bob", seek: 1000 },
+    { id: "finish", actor: "alice", seek: 2000 },
+  ];
+  expect(stepAt(steps, 999, "bob")).toBeUndefined();
+  expect(stepAt(steps, 1000, "alice")).toBe("review");
+  expect(stepAt(steps, 1500, "bob")).toBe("confirm");
+  expect(stepAt(steps, 1500, null)).toBe("review");
+  expect(stepAt(steps, 2000, "bob")).toBe("finish");
+});
+
+it("skips thinking time between actions even when background requests and telemetry continue", () => {
+  expect(
+    inactivityRanges([
+      { kind: "action", t: 1000, ms: 500 },
+      { kind: "network", t: 1600, status: 200, ms: 600 },
+      { kind: "console", t: 1900, level: "info" },
+      { kind: "usage", t: 2300 },
+      { kind: "action", t: 3500, ms: 1000 },
+      { kind: "action", t: 3400, ms: 200 },
+      { kind: "expect_result", t: 4700 },
+    ])
+  ).toEqual([{ start: 1400, end: 2100 }]);
+});
+
+it("keeps step boundaries, errors and overlapping actions from every actor visible", () => {
+  expect(
+    inactivityRanges([
+      { kind: "step_started", t: 100 },
+      { kind: "action", t: 16000, ms: 8000 },
+      { kind: "agent_text", t: 9500 },
+      { kind: "network", t: 18600, status: 500, ms: 18000 },
+      { kind: "console", t: 19500, level: "error" },
+      { kind: "step_finished", t: 20500 },
+    ])
+  ).toEqual([
+    { start: 500, end: 7600 },
+    { start: 16400, end: 18200 },
+  ]);
+  expect(
+    inactivityRanges([
+      { kind: "record_started", t: 0 },
+      { kind: "record_stopped", t: 60000 },
+    ])
+  ).toEqual([]);
 });

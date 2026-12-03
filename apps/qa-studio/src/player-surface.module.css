@@ -1,0 +1,190 @@
+.surface {
+  position: relative;
+  isolation: isolate;
+  min-width: 0;
+  min-height: 10rem;
+  background: var(--player-surface);
+  border-radius: 0.6rem;
+  overflow: hidden;
+}
+.controls {
+  position: relative;
+  z-index: 2;
+  padding: 2px 12px;
+  color: var(--player-fg);
+  background: inherit;
+  transition: opacity 0.18s;
+}
+.caption {
+  flex: none;
+  min-width: 0;
+  padding: 6px 12px 9px;
+  border-top: 1px solid color-mix(in srgb, var(--player-fg) 20%, transparent);
+  color: var(--player-fg);
+  font-size: var(--text-small);
+  line-height: var(--text-small--line-height);
+}
+.surface:has([data-replay-stage]) {
+  min-height: 0;
+}
+.slider {
+  position: relative;
+  height: 22px;
+  display: flex;
+  align-items: center;
+}
+.track {
+  width: 100%;
+  height: 4px;
+  position: relative;
+  background: var(--player-track);
+  border-radius: 4px;
+}
+.progress,
+.gap,
+.outside,
+.step,
+.failure {
+  position: absolute;
+  inset-block: 0;
+}
+.progress {
+  background: var(--player-fg);
+  border-radius: inherit;
+}
+.gap {
+  background: repeating-linear-gradient(
+    120deg,
+    var(--player-inactivity) 0 2px,
+    transparent 2px 4px
+  );
+}
+.outside {
+  background: var(--player-unavailable);
+}
+.step,
+.failure {
+  top: -1px;
+  height: 6px;
+  width: 2px;
+  background: var(--player-fg);
+  box-shadow: 0 0 1px var(--player-shadow);
+}
+.failure {
+  background: var(--player-failure);
+}
+.thumb {
+  position: absolute;
+  top: 50%;
+  width: 10px;
+  height: 10px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: var(--player-fg);
+  box-shadow: 0 1px 3px var(--player-shadow);
+}
+.slider input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+  touch-action: pan-y;
+}
+.slider:has(:focus-visible) {
+  outline: 2px solid var(--player-fg);
+  outline-offset: 1px;
+}
+.tip {
+  position: absolute;
+  bottom: 100%;
+  width: max-content;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  padding: 3px 6px;
+  color: var(--player-fg);
+  background: var(--player-surface);
+  border-radius: 4px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  line-height: 1.2;
+}
+.time {
+  margin-right: auto;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.time span {
+  opacity: 0.7;
+}
+.row button,
+.row select {
+  min-height: 40px;
+  min-width: 36px;
+  padding: 0 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+  border-radius: 4px;
+  color: inherit;
+  cursor: pointer;
+}
+.row button:hover,
+.row select:hover {
+  background: var(--player-hover);
+}
+.row svg {
+  width: 18px;
+  height: 18px;
+}
+.row select {
+  color-scheme: dark;
+}
+.row option {
+  background: var(--player-menu);
+}
+@media (max-width: 767px) {
+  .row button,
+  .row select {
+    min-height: 44px;
+  }
+  .controls {
+    padding-inline: 9px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .controls {
+    transition: none;
+  }
+}
+:fullscreen .surface {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  border-radius: 0;
+}
+:fullscreen .recordings {
+  flex: 1;
+  min-height: 0;
+  container-type: size;
+  overflow: auto;
+  display: grid;
+  align-content: safe end;
+}
+:fullscreen .recordings [data-replay-stage] {
+  max-height: 100cqh;
+}
+:fullscreen .controls {
+  flex: none;
+}

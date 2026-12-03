@@ -44,6 +44,7 @@ if (process.channel) {
 try {
   const { values } = parseArgs({
     options: {
+      "control-socket": { type: "string" },
       root: { type: "string" },
       port: { type: "string" },
       "no-open": { type: "boolean" },
@@ -81,6 +82,7 @@ try {
   const config = {
     ...createSession(project.projectId),
     ...project,
+    controlSocket: values["control-socket"],
     port,
     protocol,
     fingerprint: manifest.fingerprint,

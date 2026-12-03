@@ -13,6 +13,7 @@ export type FlowDefinition = {
   story: string;
   source: string;
   tags: string[];
+  tagSources: string[];
   prod: "never" | "safe";
   steps: { id: string; action: string; actors: string[]; after: string[]; checks: string[] }[];
   actors: { name: string; role: string; views: string[] }[];
@@ -43,6 +44,10 @@ export type Configuration = {
     name: string;
     url: string | null;
     allow: string[];
+    access: string | null;
+    revision: string | null;
+    resources: string[];
+    bindings: string[];
     prodSafeOnly: boolean;
     policySource: string;
     source: string;

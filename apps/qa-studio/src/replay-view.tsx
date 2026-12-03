@@ -1,23 +1,18 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReplayIndex, ReplayEvent } from "@corvo/qa-engine/protocol";
-import type { ReplayView } from "@corvo/qa-replay";
+import { CURSOR_PATH, type ReplayView } from "@corvo/qa-replay";
+import "@corvo/qa-replay/cursor.css";
 import type { ReportAssets } from "@corvo/qa-replay/resources";
+import { Scan, Shrink } from "lucide-react";
 import { Button } from "@/ui/components/button";
-import {
-  Sheet,
-  SheetTrigger,
-  SheetContent,
-  SheetHeader,
-  SheetTitle,
-  SheetDescription,
-  SheetBody,
-} from "@/ui/components/sheet";
+
 import { frameHtml, frameMessage } from "./replay-frame";
 import { replaySelection, REPLAY_BUDGET } from "./run-time";
 import type { RunDetail } from "./run-types";
 export async function readJson<T>(url: string, signal: AbortSignal): Promise<T> {
   const response = await fetch(url, { signal, redirect: "manual", cache: "no-store" });
+  if (response.status === 413) throw new Error("Recording too large.");
   if (response.status === 401) throw new Error("Session expired. Open the new URL from the CLI.");
   if (!response.ok || !response.headers.get("content-type")?.includes("application/json"))
     throw new Error("Recording unavailable");
@@ -91,6 +86,24 @@ function ReplayAttempt({
     [error, setError] = useState(""),
     [status, setStatus] = useState("Loading recording…"),
     [inspect, setInspect] = useState(false);
+  const stage = useRef<HTMLDivElement>(null);
+  const cursor = useRef<HTMLDivElement>(null);
+  const [viewport, setViewport] = useState<ReplayView["viewport"] | null>(null);
+  const { width, height } = viewport ?? index?.viewport ?? { width: 1280, height: 720 };
+  useEffect(() => {
+    const host = stage.current;
+    if (!host) return;
+    const fit = () => {
+      const scale = inspect ? 1 : Math.min(host.clientWidth / width, host.clientHeight / height);
+      if (scale <= 0) return;
+      host.style.setProperty("--replay-scale", String(scale));
+      host.style.setProperty("--replay-display-scale", String(scale));
+    };
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(host);
+    return () => observer.disconnect();
+  }, [width, height, inspect, error, recording.state]);
   const cache = useRef(new Map<number, Chunk>());
   const view = recording.view;
   useEffect(() => {
@@ -102,6 +115,24 @@ function ReplayAttempt({
     function message(event: MessageEvent) {
       if (!frameMessage(event, frame.current?.contentWindow ?? null, channel)) return;
       if (event.data.kind === "ready") setReady((v) => v + 1);
+      if (event.data.kind === "viewport") {
+        const { width, height } = event.data;
+        if ([width, height].every((n) => Number.isInteger(n) && n > 0 && n <= 32768))
+          setViewport((old) =>
+            old?.width === width && old?.height === height ? old : { width, height }
+          );
+      }
+      if (event.data.kind === "cursor" && cursor.current) {
+        const { point } = event.data;
+        const valid =
+          point && [point.x, point.y].every((n) => Number.isFinite(n) && Math.abs(n) <= 32768);
+        cursor.current.hidden = !valid;
+        if (valid) {
+          cursor.current.style.left = `${point.x}px`;
+          cursor.current.style.top = `${point.y}px`;
+          cursor.current.dataset.click = String(point.click === true);
+        }
+      }
       if (event.data.kind === "loaded") setStatus("Recording ready");
       if (event.data.kind === "error") {
         setError("Recording unavailable");
@@ -160,11 +191,24 @@ function ReplayAttempt({
     selectionError = "Recording too large.";
   }
   const key = selection.join(",");
+  const loaded = useRef<{ key: string; ready: number; index: IndexData } | null>(null);
   useEffect(() => {
     if (selectionError) onFailure();
   }, [selectionError, onFailure]);
   useEffect(() => {
     if (!ready || !index || selectionError || error || !view) return;
+    if (
+      loaded.current?.key === key &&
+      loaded.current.ready === ready &&
+      loaded.current.index === index
+    ) {
+      setStatus("Seeking…");
+      frame.current?.contentWindow?.postMessage(
+        { nonce: nonce.current, kind: "seek", ...latest.current },
+        "*"
+      );
+      return;
+    }
     const abort = new AbortController(),
       timer = setTimeout(() => {
         setError("Recording timed out");
@@ -199,6 +243,7 @@ function ReplayAttempt({
         resources[index.index.blocks[n].path] = chunk.resources;
       }
       if (abort.signal.aborted) return;
+      loaded.current = { key, ready, index };
       frame.current?.contentWindow?.postMessage(
         {
           nonce: nonce.current,
@@ -233,55 +278,37 @@ function ReplayAttempt({
     if (playing)
       frame.current?.contentWindow?.postMessage({ nonce: nonce.current, kind: "advance", t }, "*");
   }, [t, playing]);
+  const timeline = index?.timeline;
+  const outside =
+    timeline && (t < timeline.openedAt || (timeline.closedAt != null && t > timeline.closedAt));
+  const frameBox = {
+    width,
+    height,
+    left: inspect ? 0 : "50%",
+    top: inspect ? 0 : "50%",
+    transform: inspect ? undefined : "translate(-50%, -50%) scale(var(--replay-scale, 1))",
+  };
   const problem = error || selectionError;
   return (
-    <section aria-label="Recording" className="border-hairline min-w-0 border-y py-4">
-      <div className="mb-3 flex items-center justify-between gap-3">
-        <p className="text-small text-fg-2 wrap-anywhere">{recording.label}</p>
+    <section aria-label={`Recording: ${recording.label}`} className="relative min-w-0">
+      <div className="absolute right-2 top-2 z-2">
         {view && !problem && (
-          <Sheet open={inspect} onOpenChange={setInspect}>
-            <SheetTrigger asChild>
-              <Button variant="ghost" className="min-h-11">
-                Inspect
-              </Button>
-            </SheetTrigger>
-            <SheetContent side="bottom">
-              <SheetHeader>
-                <SheetTitle>Inspect recording</SheetTitle>
-              </SheetHeader>
-              <SheetBody>
-                <SheetDescription>Scroll to inspect the recorded page.</SheetDescription>
-                <Button
-                  variant="secondary"
-                  className="min-h-11 self-start"
-                  onClick={() => setInspect(false)}
-                >
-                  Reset to fit
-                </Button>
-                <div className="overflow-auto">
-                  {inspect && (
-                    <iframe
-                      ref={frame}
-                      title={`${recording.label} recording`}
-                      sandbox="allow-scripts"
-                      tabIndex={-1}
-                      referrerPolicy="no-referrer"
-                      srcDoc={html || undefined}
-                      className="bg-surface-1 border-0"
-                      style={{
-                        width: index?.viewport.width ?? 1000,
-                        height: index?.viewport.height ?? 560,
-                      }}
-                    />
-                  )}
-                </div>
-              </SheetBody>
-            </SheetContent>
-          </Sheet>
+          <Button
+            variant="ghost"
+            aria-pressed={inspect}
+            aria-label={inspect ? "Fit" : "Original size"}
+            title={inspect ? "Fit" : "Original size"}
+            data-replay-size=""
+            size="icon-sm"
+            className="bg-canvas/80"
+            onClick={() => setInspect(!inspect)}
+          >
+            {inspect ? <Shrink /> : <Scan />}
+          </Button>
         )}
       </div>
       {recording.state !== "available" || problem ? (
-        <div className="bg-surface-1 flex min-h-40 flex-col items-center justify-center gap-2 rounded-lg p-6 text-center">
+        <div className="bg-surface-1 flex min-h-52 flex-col items-center justify-center gap-2 rounded-lg p-6 text-center">
           <p className="text-body">
             {problem ||
               (recording.state === "missing"
@@ -296,27 +323,47 @@ function ReplayAttempt({
           )}
         </div>
       ) : (
-        <div className={inspect ? "max-h-96 overflow-auto" : "overflow-hidden"}>
-          {!inspect && (
-            <iframe
-              ref={frame}
-              title={`${recording.label} recording`}
-              sandbox="allow-scripts"
-              tabIndex={-1}
-              referrerPolicy="no-referrer"
-              srcDoc={html || undefined}
-              className="bg-surface-1 w-full rounded-lg border-0"
-              style={{
-                aspectRatio: index
-                  ? `${index.viewport.width} / ${index.viewport.height}`
-                  : "16 / 9",
-                minWidth: inspect ? index?.viewport.width : undefined,
-              }}
-            />
-          )}
+        <div
+          ref={stage}
+          data-replay-stage=""
+          className={
+            inspect
+              ? "relative w-full max-h-[65svh] overflow-auto"
+              : "relative w-full max-h-[65svh] overflow-hidden"
+          }
+          style={{ aspectRatio: width + "/" + height }}
+        >
+          {outside && <p className="text-small p-4">Recording unavailable for this interval</p>}
+          <iframe
+            hidden={Boolean(outside)}
+            ref={frame}
+            title={`${recording.label} recording`}
+            sandbox="allow-scripts"
+            tabIndex={-1}
+            referrerPolicy="no-referrer"
+            srcDoc={html || undefined}
+            className="bg-surface-1 block max-w-none border-0"
+            style={{
+              ...frameBox,
+              position: inspect ? "relative" : "absolute",
+              pointerEvents: inspect ? "auto" : "none",
+            }}
+          />
+          <div
+            hidden={Boolean(outside)}
+            aria-hidden="true"
+            className="pointer-events-none absolute z-1"
+            style={frameBox}
+          >
+            <div ref={cursor} className="open-qa-cursor" hidden>
+              <svg viewBox="0 0 32 32">
+                <path d={CURSOR_PATH} />
+              </svg>
+            </div>
+          </div>
         </div>
       )}
-      <p role="status" className="text-caption text-fg-3 mt-2">
+      <p role="status" className="sr-only">
         {problem || recording.state !== "available" ? "Recording unavailable" : status}
       </p>
       {(recording.warning || index?.warning) && (

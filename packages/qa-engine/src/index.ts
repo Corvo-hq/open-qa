@@ -39,7 +39,7 @@ export type { AttemptRecord, ConductorDeps, FlowResult } from "./conductor";
 export { buildAgentSystem, buildStepInstruction } from "./agent-brief";
 export type { AgentBriefInput } from "./agent-brief";
 
-export { hostMatches, targetAllowsUrl } from "./target-policy";
+export { hostMatches, isProtectedTarget, targetAllowsUrl } from "./target-policy";
 export { RESOURCE_KINDS, leaseVariables, runMarker } from "./lease-variables";
 
 export * from "./execution-snapshot";
