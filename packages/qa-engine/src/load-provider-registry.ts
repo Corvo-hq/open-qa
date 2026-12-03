@@ -22,8 +22,8 @@ export async function loadProviderRegistry<Stage = unknown>(
       // Deployment paths are intentionally outside the static workspace import graph.
       // eslint-disable-next-line no-restricted-syntax
       descriptor = (await import(pathToFileURL(module).href)).default;
-    } catch {
-      throw new Error(`Could not load open-qa provider module ${module}`);
+    } catch (cause) {
+      throw new Error(`Could not load open-qa provider module ${module}`, { cause });
     }
     registry.register(descriptor);
   }
