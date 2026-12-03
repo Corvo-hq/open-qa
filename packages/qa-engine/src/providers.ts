@@ -138,6 +138,8 @@ export class ProviderRegistry<Stage = unknown> {
       const ids = new Set<string>();
       for (const capability of capabilities) {
         providerIdSchema.parse(capability.id);
+        if (kind === "access" && capability.id === "none")
+          throw new Error("Reserved access policy ID: none");
         if (this.capabilities[kind].has(capability.id) || ids.has(capability.id))
           throw new Error(`Duplicate ${kind} capability: ${capability.id}`);
         ids.add(capability.id);

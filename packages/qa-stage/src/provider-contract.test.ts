@@ -76,6 +76,18 @@ function consumer(id: string, version: string, target: string) {
 const catalog = consumer("catalog", "1.4.0", "catalog-test");
 const ledger = consumer("ledger", "2.1.0", "ledger-test");
 
+it("reserves none for snapshots without an access policy", () => {
+  const registry = new ProviderRegistry();
+  expect(() =>
+    registry.register({
+      apiVersion: 1,
+      id: "demo-access",
+      version: "1.0.0",
+      accessPolicies: [{ ...catalog.module.accessPolicies![0], id: "none" }],
+    })
+  ).toThrow("Reserved access policy ID: none");
+});
+
 it.each([catalog, ledger])(
   "routes $surface and $tool using only serialized references",
   async (fixture) => {

@@ -53,9 +53,10 @@ API version `1` accepts lowercase IDs of up to 64 characters starting with a
 letter and containing letters, digits or hyphens. Provider versions use
 `major.minor.patch`, optionally followed by a prerelease suffix. Provider IDs,
 IDs of the same capability kind, and command names are unique in a registry.
-Built-in surface/tool IDs and legacy `commit`, `pr` and `discord` notification IDs
-are reserved. Pin deployments to the same version. CLI compile resolves target and
-placement, then sends `{ kind, id, provider, version }` references to the stage.
+Built-in surface/tool IDs, the access policy ID `none`, and legacy `commit`, `pr`
+and `discord` notification IDs are reserved. Pin deployments to the same version.
+CLI compile resolves target and placement, then sends `{ kind, id, provider, version }`
+references to the stage.
 The stage resolves the exact same references before serving requests. Provider
 paths, code, and deployment secrets are outside the capability references.
 
