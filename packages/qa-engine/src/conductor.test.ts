@@ -17,7 +17,12 @@ import type {
 } from "./ports";
 import { staleEditEvidence } from "./testing/stale-edit-evidence";
 import type { ExpectResponse, JsonObject, ReviewEvidence, RunEvent, ToolResult } from "./protocol";
-import { evidenceBundleSchema, jsonObjectSchema, reviewEvidenceSchema } from "./protocol";
+import {
+  evidenceBundleSchema,
+  jsonObjectSchema,
+  MAX_STEP_EVIDENCE_EVENTS,
+  reviewEvidenceSchema,
+} from "./protocol";
 import { StaleLeaseError } from "./stale-lease";
 import {
   FakeClock,
@@ -4217,6 +4222,18 @@ describe("independent run reviewer", () => {
               level: "debug",
               text: `poll ${i}`,
             });
+            if (i === Math.floor(polls / 2))
+              stage.append({
+                kind: "network",
+                by: "system",
+                actor: "visitor",
+                step: "act",
+                view: "web",
+                url: "https://example.test/items/42",
+                method: "DELETE",
+                status: 200,
+                ms: 1,
+              });
           }
           stage.append({
             kind: "action",
@@ -4263,30 +4280,48 @@ describe("independent run reviewer", () => {
       const { steps } = complete.mock.calls[0]![0].input.evidence as unknown as ReviewEvidence;
       const bundle = steps[0]!.evidence;
       const polls = limit === "events" ? 260 : 40;
-      const network = kinds(f.store, "run-1", "network");
-      const consoleEvents = kinds(f.store, "run-1", "console");
-      expect(network).toHaveLength(polls + 1);
-      expect(consoleEvents).toHaveLength(polls + 1);
+      const network = kinds(f.store, "run-1", "network").filter(
+        (event) => event.kind === "network" && event.method === "GET"
+      );
+      const consoleEvents = kinds(f.store, "run-1", "console").filter(
+        (event) => event.kind === "console" && event.level === "debug"
+      );
+      expect(network).toHaveLength(polls);
+      expect(consoleEvents).toHaveLength(polls);
+      const events = bundle.events;
+      const retainedPolls = events.filter(
+        (event) => event.kind === "network" && event.method === "GET"
+      );
+      const retainedLogs = events.filter(
+        (event) => event.kind === "console" && event.level === "debug"
+      );
       expect(bundle).toMatchObject({
         incomplete: false,
         views: [view],
-        omittedEvents: { network: polls - 2, console: polls - 2 },
+        omittedEvents: {
+          network: polls - retainedPolls.length,
+          console: polls - retainedLogs.length,
+        },
       });
-      const click = kinds(f.store, "run-1", "action").find(
-        (event) => event.kind === "action" && event.tool === "web_click"
-      )!;
-      expect(bundle.events.map(({ seq }) => seq)).toEqual(
-        [
+      const sequences = events.map(({ seq }) => seq);
+      expect(sequences).toEqual([...sequences].sort((a, b) => Number(a) - Number(b)));
+      expect(sequences).toEqual(
+        expect.arrayContaining([
           network[0]!.seq,
-          consoleEvents[0]!.seq,
           network[polls - 1]!.seq,
+          consoleEvents[0]!.seq,
           consoleEvents[polls - 1]!.seq,
-          click.seq,
-          network[polls]!.seq,
-          consoleEvents[polls]!.seq,
-          kinds(f.store, "run-1", "expect_result")[0]!.seq,
-        ].sort((a, b) => a - b)
+        ])
       );
+      expect(events).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ kind: "network", method: "DELETE", status: 200 }),
+          expect.objectContaining({ kind: "network", method: "POST", status: 500 }),
+          expect.objectContaining({ kind: "console", level: "error" }),
+        ])
+      );
+      expect(JSON.stringify(events).length).toBeLessThanOrEqual(96_000);
+      if (limit === "events") expect(events).toHaveLength(MAX_STEP_EVIDENCE_EVENTS);
       expect(bundle.events).toContainEqual(
         expect.objectContaining({ tool: "web_click", shot: "shots/undo.webp" })
       );

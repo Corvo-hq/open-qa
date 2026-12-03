@@ -318,18 +318,20 @@ Later hook params, step instructions and expectations resolve `{{vars.name}}` an
 ### Reviewer evidence
 
 Each step's evidence retains up to 256 events and 96,000 characters of event JSON.
-Actions, assertion results, page errors and crashes, console errors and failed
-requests take priority. The bundle also carries captured views and screenshots in
-their own fields. The full event log retains the original events.
+Actions, assertion results, page errors and crashes, console errors, failed
+requests and requests using methods other than GET, HEAD or OPTIONS take
+priority. The bundle also carries captured views and screenshots in their own
+fields. The full event log retains the original events.
 
 The evidence combines network requests within a step by view, method, URL and
 outcome, including requests separated by actions or assertions. A repeated request
 uses `seq` for its first sequence, `lastSeq` for its last sequence, `occurrences`
 for the number of requests, and `maxMs` for the slowest duration.
 
-If those summaries still exceed the event budget, the collector keeps the first
-and last background requests and console messages that fit alongside the
-higher-priority evidence. `omittedEvents` gives the number of omitted original
+If those summaries still exceed the event budget, the collector reserves space
+for the first and last background request and console message where possible,
+then fills the remaining space with background evidence that fits.
+`omittedEvents` gives the number of omitted original
 events by kind. Event overflow makes a bundle incomplete only if it drops
 higher-priority evidence. The reviewer request still has a 256,000-character limit.
 

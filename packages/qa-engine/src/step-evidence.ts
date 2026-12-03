@@ -9,6 +9,7 @@ const controlTools = new Set([
   "signal_send",
   "arm",
 ]);
+const safeMethods = new Set(["GET", "HEAD", "OPTIONS"]);
 
 type OmittedEvents = NonNullable<EvidenceBundle["omittedEvents"]>;
 type EvidenceEvent = Extract<RunEvent, { kind: keyof OmittedEvents }> & {
@@ -18,6 +19,9 @@ type EvidenceEvent = Extract<RunEvent, { kind: keyof OmittedEvents }> & {
   maxMs?: number;
 };
 type SizedEvent = { event: EvidenceEvent; chars: number };
+type EventKey = number | string;
+type BackgroundKind = "network" | "console";
+type Samples = { first?: EventKey; last?: EventKey; count: number };
 
 function sized(event: EvidenceEvent): SizedEvent {
   // Charge one delimiter per entry. A nonempty JSON array adds one more character.
@@ -29,49 +33,57 @@ function fits(count: number, chars: number): boolean {
 }
 
 class EventBuffer {
-  readonly entries: SizedEvent[] = [];
-  private readonly network = new Map<string, number>();
+  readonly entries = new Map<EventKey, SizedEvent>();
   chars = 0;
 
-  add(entry: SizedEvent): boolean {
-    const { event } = entry;
-    let networkKey: string | undefined;
+  add(event: EvidenceEvent, reserveEdges = false): EventKey | undefined {
+    let key: EventKey = event.seq;
+    let entry = sized(event);
     if (event.kind === "network") {
       // Separate views, methods and outcomes so a successful poll never hides a failure.
-      networkKey = JSON.stringify([event.view, event.method, event.url, event.status, event.error]);
-      const index = this.network.get(networkKey);
-      const previous = index === undefined ? undefined : this.entries[index];
-      if (index !== undefined && previous?.event.kind === "network") {
-        const first = previous.event;
-        const summary = sized({
+      key = JSON.stringify([event.view, event.method, event.url, event.status, event.error]);
+      const first = this.entries.get(key)?.event;
+      if (first?.kind === "network") {
+        entry = sized({
           ...first,
           occurrences: (first.occurrences ?? 1) + 1,
           lastSeq: event.seq,
           lastT: event.t,
           maxMs: Math.max(first.maxMs ?? first.ms, event.ms),
         });
-        const chars = this.chars - previous.chars + summary.chars;
-        if (!fits(this.entries.length, chars)) return false;
-        this.entries[index] = summary;
-        this.chars = chars;
-        return true;
       }
     }
-    if (!fits(this.entries.length + 1, this.chars + entry.chars)) return false;
-    if (networkKey !== undefined) this.network.set(networkKey, this.entries.length);
-    this.entries.push(entry);
-    this.chars += entry.chars;
-    return true;
+    const previous = this.entries.get(key);
+    const count = this.entries.size + (previous ? 0 : 1);
+    const chars = this.chars - (previous?.chars ?? 0) + entry.chars;
+    if (!fits(1, entry.chars) || (!reserveEdges && !fits(count, chars))) return undefined;
+    this.entries.set(key, entry);
+    this.chars = chars;
+    return key;
+  }
+
+  trimMiddle(samples: Iterable<Samples>): void {
+    if (fits(this.entries.size, this.chars)) return;
+    const edges = new Set<EventKey | undefined>();
+    for (const { first, last } of samples) {
+      edges.add(first);
+      edges.add(last);
+    }
+    // Keep at most two edge entries per kind if the edges alone exceed the budget.
+    // Snapshot selection will fit what it can alongside the decisive evidence.
+    for (const [key, entry] of this.entries) {
+      if (edges.has(key)) continue;
+      this.entries.delete(key);
+      this.chars -= entry.chars;
+      if (fits(this.entries.size, this.chars)) break;
+    }
   }
 }
 
 export class StepEvidence {
   private readonly decisive = new EventBuffer();
-  private background: EventBuffer | undefined = new EventBuffer();
-  private readonly samples = new Map<
-    "network" | "console",
-    { first?: SizedEvent; last?: SizedEvent; count: number }
-  >();
+  private readonly background = new EventBuffer();
+  private readonly samples = new Map<BackgroundKind, Samples>();
   private readonly dropped: OmittedEvents = {};
 
   add(event: RunEvent): void {
@@ -80,7 +92,11 @@ export class StepEvidence {
         if (controlTools.has(event.tool)) return;
         break;
       case "network":
-        if (event.error === undefined && (event.status ?? 0) < 400) {
+        if (
+          safeMethods.has(event.method.toUpperCase()) &&
+          event.error === undefined &&
+          (event.status ?? 0) < 400
+        ) {
           this.addBackground(event);
           return;
         }
@@ -98,60 +114,49 @@ export class StepEvidence {
       default:
         return;
     }
-    if (!this.decisive.add(sized(event)))
+    if (this.decisive.add(event) === undefined)
       this.dropped[event.kind] = (this.dropped[event.kind] ?? 0) + 1;
-    this.checkBudget();
   }
 
-  private addBackground(event: Extract<EvidenceEvent, { kind: "network" | "console" }>): void {
-    const entry = sized(event);
-    const sample = fits(1, entry.chars) ? entry : undefined;
+  private addBackground(event: Extract<EvidenceEvent, { kind: BackgroundKind }>): void {
+    const sample = this.background.add(event, true);
     const existing = this.samples.get(event.kind);
     if (existing) {
-      existing.last = sample;
+      if (sample !== undefined) existing.last = sample;
       existing.count++;
     } else {
       this.samples.set(event.kind, { first: sample, last: sample, count: 1 });
     }
-    if (this.background && !this.background.add(entry)) this.background = undefined;
-    this.checkBudget();
-  }
-
-  private checkBudget(): void {
-    if (
-      this.background &&
-      !fits(
-        this.decisive.entries.length + this.background.entries.length,
-        this.decisive.chars + this.background.chars
-      )
-    )
-      this.background = undefined;
+    this.background.trimMiddle(this.samples.values());
   }
 
   snapshot(): Pick<EvidenceBundle, "events" | "omittedEvents" | "incomplete"> {
-    const entries = [...this.decisive.entries];
+    const entries = [...this.decisive.entries.values()];
     const omittedEvents = { ...this.dropped };
     const incomplete = Object.keys(this.dropped).length > 0;
-    if (this.background) {
-      entries.push(...this.background.entries);
-    } else {
-      let chars = this.decisive.chars;
-      // Give each kind a recent sample first if there is too little room for both ends.
-      for (const edge of ["last", "first"] as const) {
-        for (const sample of this.samples.values()) {
-          const entry = sample[edge];
-          if (!entry || entries.includes(entry) || !fits(entries.length + 1, chars + entry.chars))
-            continue;
-          entries.push(entry);
-          chars += entry.chars;
-        }
+    const retained = new Set<SizedEvent>();
+    const observed: OmittedEvents = {};
+    let chars = this.decisive.chars;
+    const keep = (entry: SizedEvent) => {
+      if (retained.has(entry) || !fits(entries.length + 1, chars + entry.chars)) return;
+      entries.push(entry);
+      retained.add(entry);
+      chars += entry.chars;
+      const { kind, occurrences = 1 } = entry.event;
+      observed[kind] = (observed[kind] ?? 0) + occurrences;
+    };
+    // Give each kind a recent sample first if there is too little room for both ends.
+    for (const edge of ["last", "first"] as const) {
+      for (const sample of this.samples.values()) {
+        const key = sample[edge];
+        const entry = key === undefined ? undefined : this.background.entries.get(key);
+        if (entry) keep(entry);
       }
-      for (const [kind, { count, first, last }] of this.samples) {
-        const retained =
-          Number(!!first && entries.includes(first)) +
-          Number(last !== first && !!last && entries.includes(last));
-        if (count > retained) omittedEvents[kind] = (omittedEvents[kind] ?? 0) + count - retained;
-      }
+    }
+    for (const entry of this.background.entries.values()) keep(entry);
+    for (const [kind, { count }] of this.samples) {
+      const omitted = count - (observed[kind] ?? 0);
+      if (omitted > 0) omittedEvents[kind] = (omittedEvents[kind] ?? 0) + omitted;
     }
     return {
       events: entries.map(({ event }) => event).sort((a, b) => a.seq - b.seq),
