@@ -3,12 +3,14 @@ import { copyFile, mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promi
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { ProviderRegistry, type NotificationEvent } from "@corvo/qa-engine";
 import { QaDatabase, migrateQa, migrationsFolder } from "../db/database";
 import { postgresFixture } from "../db/testing/postgres";
 import { PgResultNotifications } from "./result-notifications";
 import type { ResultContext, ResultTransports, QaComment } from "../result-notifier";
 import { PgJobQueue } from "./queue";
 import { startQaWorker } from "./worker";
+import { createWebhookNotification } from "../webhook-notification";
 
 let fixture: Awaited<ReturnType<typeof postgresFixture>>;
 let a: QaDatabase;
@@ -80,6 +82,114 @@ describe("result notifications with local PostgreSQL", () => {
       [project, id]
     );
   }
+  it("routes events by project and retries a webhook from the shared queue after restart", async () => {
+    await seed();
+    await seed("other-batch", "other");
+    await a.pool.query("UPDATE qa.runs SET verdict='failed' WHERE project_id='project'");
+    const url = "https://example.test/private-hook";
+    const secret = "test-only-notification-secret-1787";
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockRejectedValueOnce(new Error(`${url} ${secret}`))
+      .mockResolvedValue(new Response(null, { status: 204 }));
+    const deliver = vi.fn(async (_event: NotificationEvent) => {});
+    const registry = new ProviderRegistry().register({
+      apiVersion: 1,
+      id: "demo-notifications",
+      version: "1.0.0",
+      notifications: [
+        createWebhookNotification({ url, secret, fetch }),
+        { id: "archive", deliver },
+      ],
+    });
+    const options = {
+      projects: ["project", "other"],
+      transports: () => transports,
+      onError: deliveryErrors,
+      presentation: async () => ({
+        publicOrigins: ["https://reports.example.org"],
+        runs: {
+          batch: {
+            reportUrl: "https://reports.example.org/report",
+            replayUrl: "https://internal.example/replay",
+          },
+        },
+      }),
+    };
+    const initial = new PgResultNotifications(a, {
+      ...options,
+      notifications: {
+        project: {
+          registry,
+          routes: {
+            "batch.completed": ["archive"],
+            "flow.failed": ["webhook"],
+          },
+        },
+      },
+    });
+    await initial.enqueue("project", "batch", context);
+    await initial.enqueue("project", "batch", context);
+    await initial.enqueue("other", "other-batch");
+    await expect(initial.drain()).rejects.toThrow("QA result delivery failed");
+    await a.pool.query("UPDATE qa.result_notifications SET available_at=clock_timestamp()");
+    const restarted = new PgResultNotifications(b, {
+      ...options,
+      notifications: { project: { registry, routes: {} } },
+    });
+    await restarted.drain();
+    await restarted.drain();
+    expect(deliver).toHaveBeenCalledTimes(1);
+    expect(deliver.mock.calls[0][0]).toMatchObject({
+      project: "project",
+      batch: "batch",
+      kind: "batch.completed",
+    });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fetch.mock.calls[0][1]?.body).toBe(fetch.mock.calls[1][1]?.body);
+    expect(JSON.parse(String(fetch.mock.calls[0][1]?.body))).toEqual({
+      version: 1,
+      id: expect.stringMatching(/^[0-9a-f]{64}$/),
+      project: "project",
+      batch: "batch",
+      kind: "flow.failed",
+      flows: [
+        {
+          flow: "public-site.home",
+          run: "batch",
+          verdict: "failed",
+          quarantined: false,
+          links: { report: "https://reports.example.org/report" },
+        },
+      ],
+    });
+    expect(transports.github.status).toHaveBeenCalledTimes(1);
+    expect(transports.discord.send).toHaveBeenCalledTimes(1);
+    const { rows } = await a.pool.query(
+      "SELECT channel,kind,provider,context,attempts FROM qa.result_notifications ORDER BY provider"
+    );
+    expect(rows).toMatchObject([
+      {
+        channel: expect.stringMatching(/^event-/),
+        kind: "batch.completed",
+        provider: "archive",
+        context: {},
+        attempts: 0,
+      },
+      { channel: "commit", provider: "commit", attempts: 0 },
+      { channel: "discord", provider: "discord", attempts: 0 },
+      {
+        channel: expect.stringMatching(/^event-/),
+        kind: "flow.failed",
+        provider: "webhook",
+        context: {},
+        attempts: 1,
+      },
+    ]);
+    expect(JSON.stringify([rows, deliveryErrors.mock.calls])).not.toContain(secret);
+    expect(JSON.stringify([rows, deliveryErrors.mock.calls])).not.toContain(url);
+    expect((await a.pool.query("SELECT * FROM qa.result_notification_flows")).rows).toEqual([]);
+  });
   it.each([undefined, "open-qa/smoke", "custom/smoke"])(
     "preserves the supplied status context %s and resolves the default only at delivery",
     async (checkContext) => {
@@ -721,6 +831,13 @@ describe("result notifications with local PostgreSQL", () => {
       }
       await migrateQa(previous);
       await migrateQa(previous);
+      expect(
+        (
+          await previous.pool.query(
+            "SELECT DISTINCT channel, kind, provider FROM qa.result_notifications"
+          )
+        ).rows
+      ).toEqual([{ channel: "pr", kind: "batch.completed", provider: "pr" }]);
       expect(
         (
           await previous.pool.query(

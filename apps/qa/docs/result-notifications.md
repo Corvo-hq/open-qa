@@ -3,9 +3,7 @@
 > Framework reads neutral names only. Convert old consumer data before upgrading; see the [cutover contract](open-qa-compatibility.md).
 
 `@corvo/qa/worker` exports three `Notifier` adapters and `PgResultNotifications`.
-No GitHub/Discord client, webhook, credential loading or automatic deployment trigger
-is enabled by importing or starting the worker. Configure the trusted deployment
-composition root explicitly. Tests use fake transports and disposable local PostgreSQL.
+Configure the GitHub, Discord and webhook transports in the trusted worker composition root. The worker starts without any configured transports. Tests use fake transports and disposable local PostgreSQL.
 
 | Trusted source | Delivery                                                    |
 | -------------- | ----------------------------------------------------------- |
@@ -437,3 +435,92 @@ generation and attempt; raw metadata and provider errors are omitted. A throwing
 logger cannot prevent subsequent due receipts from being attempted.
 See [flow quarantine](flow-quarantine.md) for assembly, operator commands, retention
 and the delivery-before-receipt crash limitation.
+
+## Project event routes
+
+Stop older notification workers and apply `0017_provider_notifications.sql` before
+registering generic providers. The migration
+backfills `kind` and `provider` on existing deliveries and retains the PR comment
+and per-flow receipts. Generic routes use a stable receipt for each
+project, batch, event kind and provider. They share the existing queue, terminal
+checks, retries and abandonment policy. Register each batch after trusted submission
+with `results.enqueue(projectId, batchId)`. Pass trusted legacy context as the
+optional third argument to enable existing commit, PR or Discord notifications
+alongside the new event routes.
+
+```ts
+import { ProviderRegistry } from "@corvo/qa-engine";
+import { createWebhookNotification, PgResultNotifications } from "@corvo/qa/worker";
+
+const registry = new ProviderRegistry().register({
+  apiVersion: 1,
+  id: "product-notifications",
+  version: "1.0.0",
+  notifications: [
+    createWebhookNotification({
+      id: "qa-webhook",
+      url: deploymentConfig.qaWebhookUrl,
+      secret: deploymentConfig.qaWebhookSigningSecret,
+    }),
+  ],
+});
+const results = new PgResultNotifications(db, {
+  projects: [projectId],
+  notifications: {
+    [projectId]: {
+      registry,
+      routes: {
+        "batch.completed": ["qa-webhook"],
+        "flow.failed": ["qa-webhook"],
+      },
+    },
+  },
+  presentation,
+});
+```
+
+`batch.completed` includes the final attempt of every flow once the batch settles.
+`flow.failed` sends one event containing the final failed or errored flows in that
+batch. Each flow includes a quarantine flag and any available allowlisted report or
+replay links. Both kinds use `NotificationEvent` version 1, with `id`, `kind`,
+`project`, `batch` and `flows`. A project can route each event to multiple providers.
+Changing routes affects later registrations. Keep a provider installed until its
+existing receipts settle.
+
+## Webhook signature and replay protection
+
+The built-in adapter sends JSON over HTTPS with a five-second deadline and refuses
+redirects. Supply the URL and a secret of at least 32 UTF-8 bytes through trusted
+deployment configuration. The adapter omits the destination and signing secret
+from stored receipts, errors and reports. Delivery succeeds on an HTTP `2xx`
+response. Other outcomes use the queue retry policy.
+
+The adapter sends `X-Open-QA-Timestamp` in Unix seconds and `X-Open-QA-Signature`
+as `v1=` followed by lowercase HMAC-SHA256 hex. The signed message is the ASCII
+timestamp, a literal period, and the raw JSON bytes. Verify before parsing the JSON.
+The helper allows at most 300 seconds of clock skew. The sender signs each attempt
+with its current time. Atomically deduplicate the signed event ID in the receiver so
+that retries or repeated copies inside the five-minute window have no repeated effect.
+
+```ts
+import { verifyWebhookSignature } from "@corvo/qa/worker";
+
+export async function handleOpenQa(request: Request, secret: string): Promise<Response> {
+  const body = new Uint8Array(await request.arrayBuffer());
+  if (
+    !verifyWebhookSignature({
+      body,
+      secret,
+      timestamp: request.headers.get("X-Open-QA-Timestamp") ?? "",
+      signature: request.headers.get("X-Open-QA-Signature") ?? "",
+    })
+  )
+    return new Response(null, { status: 401 });
+
+  const event = JSON.parse(new TextDecoder().decode(body));
+  // Validate the event and persist it with a unique key on event.id.
+  // A duplicate is acknowledged with the same status as the original event.
+  await persistEventOnce(event);
+  return new Response(null, { status: 204 });
+}
+```
