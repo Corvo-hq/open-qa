@@ -1,7 +1,13 @@
 import { lstat, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
-import { readExecutionSnapshot, runEventSchema, type RunEvent } from "@corvo/qa-engine/protocol";
+import {
+  readExecutionSnapshot,
+  readResultTrace,
+  runEventSchema,
+  summarizeAcceptance,
+  type RunEvent,
+} from "@corvo/qa-engine/protocol";
 import { projectRun } from "../projection";
 import { hasCode, ArtifactReader, MAX_ARTIFACT_BYTES } from "./files";
 
@@ -12,7 +18,11 @@ const metadataSchema = z.object({
     flow: z.string(),
     startedAt: number,
     metadata: z
-      .object({ target: z.unknown().optional(), executionSnapshot: z.unknown().optional() })
+      .object({
+        target: z.unknown().optional(),
+        executionSnapshot: z.unknown().optional(),
+        resultTrace: z.unknown().optional(),
+      })
       .optional(),
   }),
   eventIndex: z.object({
@@ -55,6 +65,7 @@ export class FileRunReader {
       if (stored.run.id !== id) throw new RunReadError();
       const { metadata, ...run } = stored.run;
       const executionSnapshot = readExecutionSnapshot(metadata?.executionSnapshot);
+      const resultTrace = readResultTrace(metadata?.resultTrace);
       const legacyTarget = metadata?.target;
       const target =
         executionSnapshot.status === "recorded"
@@ -70,6 +81,7 @@ export class FileRunReader {
         eventIndex: stored.eventIndex,
         result: stored.result ?? null,
         executionSnapshot,
+        resultTrace,
       };
     } catch {
       throw new RunReadError();
@@ -149,21 +161,44 @@ export class FileRunReader {
       }),
     };
   }
-  async listRuns(options: { limit?: number; cursor?: { startedAt: number; id: string } } = {}) {
-    const limit = options.limit ?? 20;
-    pageLimit(limit);
-    if (options.cursor) {
-      this.directory(options.cursor.id);
-      if (!Number.isFinite(options.cursor.startedAt) || options.cursor.startedAt < 0)
-        throw new Error("Invalid run cursor");
-    }
+  async readAcceptance(current: Awaited<ReturnType<FileRunReader["readMetadata"]>>) {
+    if (current.resultTrace.status !== "recorded") return [];
+    const { batchId, projectId, acceptance } = current.resultTrace.trace;
+    if (!acceptance) return [];
+    const rows = batchId
+      ? (await this.collectRunMetadata()).rows.filter(
+          ({ resultTrace }) =>
+            resultTrace.status === "recorded" &&
+            resultTrace.trace.batchId === batchId &&
+            resultTrace.trace.projectId === projectId
+        )
+      : [current];
+    return summarizeAcceptance(
+      rows.flatMap(({ run, result, resultTrace }) =>
+        resultTrace.status === "recorded" && resultTrace.trace.attemptId === run.id
+          ? [
+              {
+                attemptId: run.id,
+                flow: run.flow,
+                trace: resultTrace.trace,
+                verdict: result?.verdict,
+                reason: result?.reason,
+              },
+            ]
+          : []
+      )
+    ).filter(
+      ({ source, revision }) => source === acceptance.source && revision === acceptance.revision
+    );
+  }
+  private async collectRunMetadata() {
     let entries;
     try {
       const directory = join(await this.files.canonicalRoot(), "runs");
       if (!(await lstat(directory)).isDirectory()) throw new RunReadError();
       entries = await readdir(directory, { withFileTypes: true });
     } catch (error) {
-      if (hasCode(error, "ENOENT")) return { runs: [], nextCursor: null, skipped: 0 };
+      if (hasCode(error, "ENOENT")) return { rows: [], skipped: 0 };
       throw new RunReadError();
     }
     const rows: Awaited<ReturnType<FileRunReader["readMetadata"]>>[] = [];
@@ -180,6 +215,17 @@ export class FileRunReader {
         skipped++;
       }
     }
+    return { rows, skipped };
+  }
+  async listRuns(options: { limit?: number; cursor?: { startedAt: number; id: string } } = {}) {
+    const limit = options.limit ?? 20;
+    pageLimit(limit);
+    if (options.cursor) {
+      this.directory(options.cursor.id);
+      if (!Number.isFinite(options.cursor.startedAt) || options.cursor.startedAt < 0)
+        throw new Error("Invalid run cursor");
+    }
+    const { rows, skipped } = await this.collectRunMetadata();
     rows.sort((a, b) => b.run.startedAt - a.run.startedAt || a.run.id.localeCompare(b.run.id));
     const cursor = options.cursor;
     const selected = rows.filter(

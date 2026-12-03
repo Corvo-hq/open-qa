@@ -1,6 +1,6 @@
 import { opendir } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { flowSchema, mergeFlowDefaults, suiteSchema, type QaConfig } from "@corvo/qa-engine";
+import { parseFlow, suiteSchema, type QaConfig, type SuiteSpec } from "@corvo/qa-engine";
 import { parseYamlSource, parseTypeScriptSource } from "@corvo/qa-inspect/server";
 import { assertDirectory, readSafeFile } from "./files.mjs";
 const missing = (error: unknown) =>
@@ -29,7 +29,7 @@ export async function flowFiles(root: string) {
 export async function loadFlowFile(root: string, file: string, config: QaConfig) {
   const content = await readSafeFile(root, file, 262144);
   const value = (/\.ts$/.test(file) ? parseTypeScriptSource : parseYamlSource)(file, content).value;
-  let suiteValue: unknown = {};
+  let suiteValue: SuiteSpec = {};
   let suiteContent: string | undefined;
   let suiteSource: string | undefined;
   for (let directory = dirname(file); ; directory = dirname(directory)) {
@@ -45,6 +45,6 @@ export async function loadFlowFile(root: string, file: string, config: QaConfig)
     }
     if (directory === ".") break;
   }
-  const flow = flowSchema.parse(mergeFlowDefaults(config.defaults ?? {}, suiteValue, value));
+  const flow = parseFlow(value, config, suiteValue);
   return { content, value, flow, suiteContent, suiteSource, suiteValue };
 }

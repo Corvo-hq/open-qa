@@ -33,6 +33,7 @@ import { hasCode, runDirectory } from "./adapters/local-files";
 import { readLocalEnv } from "./adapters/local-env";
 import { generateReport } from "./report/generate";
 import { captureExecutionSnapshot, sourceVersions } from "./execution-snapshot";
+import { buildResultTrace, readRunContext } from "./result-trace";
 import { readConsumerManifest } from "./hooks/consumer";
 import { TerminalReporter } from "./terminal-reporter";
 import { scanRunArtifacts } from "./artifact-scan";
@@ -43,6 +44,7 @@ import { selectByLifecycle } from "./flow-lifecycle";
 
 export interface RunOptions {
   acceptEstimate?: boolean;
+  runContext?: string;
   executor?: string;
   agentAt?: string;
   root?: string;
@@ -77,6 +79,7 @@ export async function runCommand(
   options: RunOptions,
   adapters: RunAdapters = {}
 ): Promise<number> {
+  const runContext = await readRunContext(options.runContext);
   const repeat = options.repeat ?? 1;
   if (!Number.isInteger(repeat) || repeat < 1 || repeat > 100)
     throw new Error("--repeat must be an integer between 1 and 100");
@@ -312,7 +315,10 @@ export async function runCommand(
         : undefined;
     const flowStatus =
       adapters.flowStatus ?? (database ? new PgFlowStatus(database, config.projectId) : undefined);
-    for (const plan of plans.flatMap((plan) => Array.from({ length: repeat }, () => plan))) {
+    const trials = plans.flatMap((plan) =>
+      Array.from({ length: repeat }, (_, index) => ({ plan, index: index + 1 }))
+    );
+    for (const { plan, index } of trials) {
       if (signal.aborted && !adapters.studio) {
         code = Math.max(code, 1);
         break;
@@ -347,6 +353,38 @@ export async function runCommand(
         ...(store.listRuns && { listRuns: store.listRuns.bind(store) }),
         createRun: async (run) => {
           Object.assign(engine.observation, snapshot.observed);
+          const resultTrace = buildResultTrace({
+            projectId: snapshot.projectId,
+            flow: plan.key,
+            plan,
+            context: runContext,
+            attemptId: run.id,
+            retryOf: typeof run.metadata?.retryOf === "string" ? run.metadata.retryOf : undefined,
+            batchId,
+            trial:
+              options.repeat === undefined
+                ? null
+                : { groupId: `trial:${batchId}`, index, count: repeat },
+            caseRevision: snapshot.definitions.flow.sha256,
+            target: snapshot.target.name,
+            targetRevision: "revision" in snapshot.target ? snapshot.target.revision : null,
+            commit: snapshot.versions.commit,
+            parameters: {
+              ...context,
+              placement,
+              headed: snapshot.effective.headed,
+              level: snapshot.effective.level,
+              persona: options.persona,
+              replay: options.repeat !== undefined || options.replay === "off" ? "off" : "enabled",
+            },
+            environment: {
+              ...snapshot.versions,
+              origin: snapshot.target.origin,
+              suite: snapshot.definitions.suite?.sha256,
+              config: snapshot.definitions.config?.sha256,
+              zone: snapshot.timeZone.value,
+            },
+          });
           await store.createRun(
             redactor.json({
               ...run,
@@ -356,6 +394,7 @@ export async function runCommand(
                 target: targetName,
                 ...context,
                 executionSnapshot: { ...snapshot, capturedAt: run.startedAt },
+                resultTrace,
               },
             })
           );

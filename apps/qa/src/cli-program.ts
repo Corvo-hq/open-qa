@@ -1,4 +1,4 @@
-import { Command } from "commander";
+import { Command, Option } from "commander";
 import pkg from "../package.json" with { type: "json" };
 import type { runCommand } from "./run-command.ts";
 import type { remoteRunCommand, authCommand } from "./remote-command.ts";
@@ -77,6 +77,7 @@ export function createCli(
     });
   cli
     .command("run <path>")
+    .option("--run-context <file>", "JSON with CI, build and traceability references")
     .option("--accept-estimate", "Accept historical cost estimates above confirmation thresholds")
     .description("Run a flow or suite directory")
     .option("--root <directory>", ".qa configuration directory")
@@ -132,6 +133,17 @@ export function createCli(
     .option("--target <name>", "Target from config.yaml", "local")
     .action(async (options) => {
       process.exitCode = await (await commands()).doctorCommand(options);
+    });
+  cli
+    .command("export <id>")
+    .description("Export a QA execution or batch as CTRF JSON")
+    .addOption(new Option("--format <format>", "Result format").choices(["ctrf"]).default("ctrf"))
+    .option("--batch", "Select a batch ID instead of a run ID")
+    .option("--root <directory>", ".qa directory for local runs")
+    .option("--postgres", "Read from QA_DATABASE_URL instead of local runs")
+    .option("--project <id>", "Project ID (required for PostgreSQL, or use QA_PROJECT_ID)")
+    .action(async (id, options) => {
+      process.exitCode = await (await commands()).exportCommand(id, options);
     });
   cli
     .command("open <run>")

@@ -101,6 +101,55 @@ function ActionSheet({
     </Sheet>
   );
 }
+const acceptanceLabels = {
+  passed: "Passed",
+  failed: "Failed",
+  blocked: "Blocked",
+  unexecuted: "Not run",
+  uncovered: "Uncovered",
+} as const;
+
+function RunAcceptance({ suites }: { suites: NonNullable<RunDetail["acceptance"]> }) {
+  return suites.map(({ source, revision, criteria }) => (
+    <section key={source + revision} className="space-y-3">
+      <h3 className="text-sm font-semibold">Suite acceptance criteria</h3>
+      <p className="text-muted-foreground wrap-anywhere text-sm">{source}</p>
+      {criteria.length === 0 && <p className="text-sm">No acceptance criteria defined.</p>}
+      <ul className="divide-y">
+        {criteria.map((criterion) => (
+          <li key={criterion.id} className="space-y-2 py-3 text-sm">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <span className="wrap-anywhere font-medium">{criterion.id}</span>
+              <span className="font-medium">{acceptanceLabels[criterion.status]}</span>
+            </div>
+            <p className="wrap-anywhere whitespace-pre-wrap">{criterion.text}</p>
+            {criterion.source && (
+              <p className="text-muted-foreground wrap-anywhere">{criterion.source}</p>
+            )}
+            {criterion.unexecutedFlows.length > 0 && (
+              <p className="text-muted-foreground wrap-anywhere">
+                Flows without a run · {criterion.unexecutedFlows.join(", ")}
+              </p>
+            )}
+            {criterion.attempts.map((attempt) => (
+              <p key={attempt.attemptId} className="text-muted-foreground wrap-anywhere">
+                {[
+                  attempt.flow,
+                  acceptanceLabels[attempt.status],
+                  attempt.owner,
+                  attempt.reason ?? attempt.outcome,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </p>
+            ))}
+          </li>
+        ))}
+      </ul>
+    </section>
+  ));
+}
+
 export function RunDetailView({
   live = false,
   data,
@@ -722,12 +771,22 @@ export function RunDetailView({
               <TabsTrigger className="min-h-11" value="cost">
                 Cost
               </TabsTrigger>
+              {data.acceptance && (
+                <TabsTrigger className="min-h-11" value="acceptance">
+                  Acceptance criteria
+                </TabsTrigger>
+              )}
               {data.heals.length > 0 && (
                 <TabsTrigger className="min-h-11" value="heals">
                   Self-heal ({data.heals.length})
                 </TabsTrigger>
               )}
             </TabsList>
+            {data.acceptance && (
+              <TabsContent value="acceptance" className="mt-4">
+                <RunAcceptance suites={data.acceptance} />
+              </TabsContent>
+            )}
             <TabsContent value="cost">
               <RunUsage
                 usage={data.usage}

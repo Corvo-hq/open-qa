@@ -4,6 +4,7 @@ export {
   defineFlow,
   expectSchema,
   flowSchema,
+  flowAcceptance,
   mergeFlowDefaults,
   resolveFlowDefaults,
   parseFlow,

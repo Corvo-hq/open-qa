@@ -20,6 +20,7 @@ import {
   runEventSchema,
   verdictSchema,
   runUsageSchema,
+  withResultDetails,
   type RunEvent,
 } from "@corvo/qa-engine/protocol";
 import {
@@ -140,9 +141,24 @@ export class FileRunStore implements RunStore {
     await withRunLock(this.qaRoot, runId, async () => {
       const stored = await this.requireRun(runId);
       if (stored.result) throw new Error(`Run is finished: ${runId}`);
-      const { executionObservation, findings = [], ...outcome } = result;
+      const {
+        executionObservation,
+        findings = [],
+        outcome: resultOutcome,
+        evidence,
+        ...outcome
+      } = result;
       if (executionObservation)
         stored.run.metadata = withExecutionObservation(stored.run.metadata, executionObservation);
+      stored.run.metadata = withResultDetails(stored.run.metadata, {
+        engineResult: {
+          verdict: outcome.verdict,
+          reason: outcome.reason ?? null,
+          finishedAt: outcome.finishedAt,
+        },
+        ...(resultOutcome && { outcome: resultOutcome }),
+        ...(evidence && { evidence }),
+      });
       await this.save(runId, runSchema.parse({ ...stored, result: outcome, findings }));
     });
   }

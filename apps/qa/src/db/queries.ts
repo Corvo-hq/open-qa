@@ -7,7 +7,7 @@ import {
   type FinishRun,
   type CreateRun,
 } from "@corvo/qa-engine";
-import type { Verdict } from "@corvo/qa-engine/protocol";
+import { findingSchema, type Finding, type Verdict } from "@corvo/qa-engine/protocol";
 import { QaDatabase, publicId } from "./database";
 import type { ResourceReference } from "./resources";
 
@@ -94,6 +94,29 @@ export class PgQueries implements RunQueries, ResourceQueries {
       [this.project, id]
     );
     return rows[0] ? toStoredRun(rows[0]) : undefined;
+  }
+  async reportAttempts(id: string, batch: boolean) {
+    publicId.parse(id);
+    // Read the whole candidate set from one PostgreSQL snapshot. Older rows may
+    // have a batch ID only in metadata, or have no batch at all.
+    const { rows } = await this.db.pool.query<
+      RunRow & { batch_id: string | null; findings: Finding[] }
+    >(
+      `SELECT r.*, COALESCE((SELECT jsonb_agg(jsonb_build_object(
+        'actor', f.actor, 'step', f.step, 'category', f.category, 'severity', f.severity,
+        'description', f.description, 'eventSeqs', f.event_seqs, 'shots', f.shots
+      ) ORDER BY f.ordinal) FROM qa.findings f
+      WHERE f.project_id=r.project_id AND f.run_id=r.id), '[]'::jsonb) AS findings
+      FROM qa.runs r WHERE r.project_id=$1 AND
+        (($3::boolean AND (r.batch_id=$2 OR r.metadata->>'batchId'=$2 OR r.metadata->'resultTrace'->>'batchId'=$2))
+        OR (NOT $3::boolean AND r.flow=(SELECT flow FROM qa.runs WHERE project_id=$1 AND id=$2)))`,
+      [this.project, id, batch]
+    );
+    return rows.map((row) => ({
+      ...toStoredRun(row),
+      batchId: row.batch_id,
+      findings: row.findings.map((finding) => findingSchema.parse(finding)),
+    }));
   }
   async listRuns(filter: RunFilter = {}) {
     const limit = filter.limit ?? 20;

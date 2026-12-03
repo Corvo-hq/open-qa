@@ -2,6 +2,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { compile } from "@corvo/qa-engine";
 import { loadFlow, loadFlows } from "./flow-loader";
 
 const fixture = new URL("../fixtures/flows/", import.meta.url);
@@ -19,6 +20,52 @@ const valid =
   "key: demo\nname: 範例\nstory: 訪客看頁面\nactors:\n  visitor: { views: [web] }\nviews:\n  web: { surface: web }\nsteps:\n  - do: 看頁面\n    expect:\n      - web.url: { matches: / }\n";
 
 describe("flow loader", () => {
+  it("records the enclosing suite and all its covering flows from a single flow load", async () => {
+    const root = await project();
+    const dir = join(root, "suites/smoke");
+    const file = join(dir, "demo.flow.yaml");
+    await writeFile(
+      join(dir, "_suite.yaml"),
+      'acceptance: [{id: report, text: "Show the full report", source: "urn:report:1"}]\n'
+    );
+    await writeFile(file, valid + "covers: [report]\n");
+    await writeFile(
+      join(dir, "another.flow.yaml"),
+      valid.replace("key: demo", "key: another") + "covers: [report]\n"
+    );
+    await mkdir(join(dir, "nested"));
+    await writeFile(
+      join(dir, "nested/_suite.yaml"),
+      "acceptance: [{id: report, text: Different scope}]\n"
+    );
+    await writeFile(
+      join(dir, "nested/demo.flow.yaml"),
+      valid.replace("key: demo", "key: nested") + "covers: [report]\n"
+    );
+    expect(compile(await loadFlow(file, root))).toMatchObject({
+      covers: ["report"],
+      acceptance: {
+        source: "suites/smoke/_suite.yaml",
+        criteria: [{ id: "report", text: "Show the full report", source: "urn:report:1" }],
+        flows: [
+          { flow: "another", covers: ["report"] },
+          { flow: "demo", covers: ["report"] },
+        ],
+      },
+    });
+    await writeFile(file, valid + "covers: [undefined]\n");
+    await expect(loadFlow(file, root)).rejects.toThrow(
+      'covers[0]: unknown acceptance id "undefined"'
+    );
+    await writeFile(
+      join(dir, "_suite.yaml"),
+      "acceptance: [{id: report, text: A}, {id: report, text: B}]\n"
+    );
+    await expect(loadFlow(file, root)).rejects.toThrow(
+      'acceptance[1].id: duplicate acceptance id "report"'
+    );
+  });
+
   it("applies tier budgets before config, suite and flow overrides", async () => {
     const root = await project();
     await writeFile(

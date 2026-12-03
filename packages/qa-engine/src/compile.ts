@@ -1,7 +1,7 @@
 import { invariantConditions } from "./invariant-conditions";
 import { expandActorCount } from "./actor-count";
 import { createHash } from "node:crypto";
-import { createFlowSchema, type ExpectSpec, type FlowSpec } from "./flow";
+import { createFlowSchema, flowAcceptance, type ExpectSpec, type FlowSpec } from "./flow";
 import type {
   CompiledStep,
   ExecutionBarrier,
@@ -106,7 +106,8 @@ export function compile(
 ): ExecutionPlan {
   const registry = options.providers ?? new ProviderRegistry();
   // Reuse schema checks, then detach JSON parameters that Zod may retain by reference.
-  const result = createFlowSchema(registry).safeParse(input);
+  const acceptance = input[flowAcceptance];
+  const result = createFlowSchema(registry, acceptance?.criteria ?? []).safeParse(input);
   if (!result.success)
     throw new CompileError(
       result.error.issues.map((issue) => ({
@@ -336,6 +337,9 @@ export function compile(
         .update(
           canonical({
             version: flow.version,
+            ...(flow.covers?.length && { covers: [...new Set(flow.covers)] }),
+            ...(flow.traceability && { traceability: flow.traceability }),
+            ...(acceptance && { acceptance: structuredClone(acceptance) }),
             actor: lane.spec,
             step: {
               ...meaning,
@@ -401,6 +405,9 @@ export function compile(
     name: flow.name,
     story: flow.story,
     version: flow.version,
+    ...(flow.covers?.length && { covers: [...new Set(flow.covers)] }),
+    ...(flow.traceability && { traceability: flow.traceability }),
+    ...(acceptance && { acceptance: structuredClone(acceptance) }),
     prod: flow.prod,
     ...(flow.heal ? { heal: flow.heal } : {}),
     ...(flow.tier ? { tier: flow.tier } : {}),

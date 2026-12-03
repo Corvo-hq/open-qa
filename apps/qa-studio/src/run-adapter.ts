@@ -51,13 +51,22 @@ export class RunAdapter {
       capturedAt: new Date().toISOString(),
     } as const;
     try {
-      const {
-        run,
-        target,
-        result,
-        projection: p,
-        executionSnapshot,
-      } = await new FileRunReader(this.root).readRun(id);
+      const reader = new FileRunReader(this.root);
+      const stored = await reader.readRun(id);
+      const { run, target, result, projection: p, executionSnapshot } = stored;
+      const acceptance = (await reader.readAcceptance(stored)).map((suite) => ({
+        ...suite,
+        criteria: suite.criteria.map((criterion) => ({
+          ...criterion,
+          unexecutedFlows: criterion.unexecutedFlows.map(text),
+          attempts: criterion.attempts.map((attempt) => ({
+            ...attempt,
+            flow: text(attempt.flow),
+            owner: attempt.owner === null ? null : text(attempt.owner),
+            reason: attempt.reason === null ? null : text(attempt.reason),
+          })),
+        })),
+      }));
       const config = await readProject(this.root, false);
       const timeZone =
         executionSnapshot.status === "recorded"
@@ -107,6 +116,7 @@ export class RunAdapter {
         data: {
           id,
           title: text(run.flow),
+          ...(acceptance.length > 0 && { acceptance }),
           testCase: flow
             ? {
                 name: text(flow.summary.name),

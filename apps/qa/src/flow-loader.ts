@@ -3,6 +3,7 @@ import { lstat, readFile, readdir } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import {
   createFlowSchema,
+  flowAcceptance,
   loadProviderRegistry,
   type ProviderRegistry,
   resolveFlowDefaults,
@@ -11,6 +12,7 @@ import {
   type FlowSpec,
   type DefinitionRevision,
 } from "@corvo/qa-engine";
+import { coversSchema, type AcceptanceSnapshot } from "@corvo/qa-engine/protocol";
 import { DEFAULT_PROGRAM_MINUTES, runProgram } from "./program-runner.ts";
 import {
   parseTypeScriptSource,
@@ -117,6 +119,15 @@ export async function loadFlowDocument(
   qaRoot = findQaRoot(file),
   registry?: ProviderRegistry
 ): Promise<LoadedFlow> {
+  return loadDocument(file, qaRoot, registry, new Map());
+}
+
+async function loadDocument(
+  file: string,
+  qaRoot: string,
+  registry: ProviderRegistry | undefined,
+  inventories: Map<string, AcceptanceSnapshot["flows"]>
+): Promise<LoadedFlow> {
   file = resolve(file);
   qaRoot = resolve(qaRoot);
   if (!inside(qaRoot, file)) throw new Error(`${file}:1:1 $: flow must be inside ${qaRoot}`);
@@ -132,7 +143,7 @@ export async function loadFlowDocument(
   }
   const suite = suiteSource ? validate(suiteSchema, suiteSource) : {};
   const flowSource = await readSource(file, qaRoot);
-  const result = createFlowSchema(providers).safeParse(
+  const result = createFlowSchema(providers, suite.acceptance ?? []).safeParse(
     resolveFlowDefaults(flowSource.value, config, suite)
   );
   function diagnostic(issue: ValidationIssue, rule?: string): string {
@@ -159,7 +170,16 @@ export async function loadFlowDocument(
   }
   if (!result.success)
     throw new Error(result.error.issues.map((issue) => diagnostic(issue)).join("\n"));
-  const flow = result.data;
+  const flow: FlowSpec = result.data;
+  if (suiteSource && suite.acceptance) {
+    const { source, sha256 } = suiteSource.revision;
+    let flows = inventories.get(source);
+    if (!flows) {
+      flows = await coveringFlows(qaRoot, dirname(join(qaRoot, source)));
+      inventories.set(source, flows);
+    }
+    flow[flowAcceptance] = { source, revision: sha256, criteria: suite.acceptance, flows };
+  }
   if (flow.run) {
     flow.budget = { ...flow.budget, minutes: flow.budget?.minutes ?? DEFAULT_PROGRAM_MINUTES };
     const timeoutMs = flow.budget.minutes! * 60_000;
@@ -213,9 +233,10 @@ export async function loadFlowDocuments(
     throw new Error(`${directory}:1:1 $: no flows found (*.flow.yaml or *.flow.ts)`);
   const providers = registry ?? (await loadProviderRegistry());
   const flows: LoadedFlow[] = [];
+  const inventories = new Map<string, AcceptanceSnapshot["flows"]>();
   for (const file of selected) {
     try {
-      flows.push(await loadFlowDocument(file, qaRoot, providers));
+      flows.push(await loadDocument(file, qaRoot, providers, inventories));
     } catch (error) {
       report(error);
     }
@@ -262,6 +283,25 @@ async function discoverFlowSources(qaRoot: string) {
   await walk(qaRoot);
   return { files: files.sort(), suites: suites.sort() };
 }
+async function coveringFlows(qaRoot: string, directory: string) {
+  const { files, suites } = await discoverFlowSources(directory);
+  const nested = new Set(suites.map(dirname).filter((path) => path !== directory));
+  const flows: AcceptanceSnapshot["flows"] = [];
+  for (const file of files) {
+    let current = dirname(file);
+    while (current !== directory && !nested.has(current)) current = dirname(current);
+    if (current !== directory) continue;
+    const source = await readSource(file, qaRoot);
+    const value = source.value;
+    if (!value || typeof value !== "object" || !("key" in value) || typeof value.key !== "string")
+      continue;
+    const covers = coversSchema.safeParse("covers" in value ? value.covers : []);
+    if (covers.success && covers.data.length)
+      flows.push({ flow: value.key, covers: [...new Set(covers.data)] });
+  }
+  return flows;
+}
+
 async function readFlowKeys(
   qaRoot: string,
   files: string[],

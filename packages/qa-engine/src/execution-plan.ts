@@ -1,5 +1,5 @@
 import type { ProgramRun } from "./program-flow";
-import type { FlowSpec } from "./flow";
+import type { flowAcceptance, FlowSpec } from "./flow";
 import type { ProviderReference } from "./providers";
 import type { Condition } from "./protocol";
 
@@ -42,6 +42,9 @@ export interface ExecutionPlan {
   name: string;
   story: string;
   version: number;
+  covers?: FlowSpec["covers"];
+  traceability?: FlowSpec["traceability"];
+  acceptance?: FlowSpec[typeof flowAcceptance];
   prod: FlowSpec["prod"];
   tier?: FlowSpec["tier"];
   heal?: FlowSpec["heal"];

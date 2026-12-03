@@ -16,6 +16,7 @@ import { PgArtifactCatalog } from "../adapters/gcs/pg-catalog";
 import type { ArtifactCatalog } from "../adapters/gcs/artifact-store";
 import { JobExecutionError } from "./execution-error";
 import { PgClassificationStore } from "../adapters/pg-classification-store";
+import { buildResultTrace } from "../result-trace";
 import { jobRunStore } from "./store";
 import { lockJob, type JobClaim, type JobOutcome, type PgJobQueue } from "./queue";
 
@@ -81,10 +82,37 @@ export function createJobExecution(deps: WorkerExecution) {
       const prepared = await deps.prepare(job, signal);
       if (prepared.plan.key !== job.flow)
         throw new Error("Worker flow does not match the submitted flow");
-      const providers = deps.providers ?? (await (registry ??= loadProviderRegistry()));
       const target = job.target ?? job.request.target;
       const { plan, options } = prepared;
       const placement = options.placement ?? "local-host";
+      const resultInput = {
+        projectId: job.projectId,
+        flow: plan.key,
+        plan,
+        context: job.request.runContext,
+        attemptId: job.runId,
+        retryOf: job.retryOf ?? undefined,
+        batchId: job.batchId,
+        caseRevision: options.flowRevision,
+        target,
+        commit: job.request.commit,
+        parameters: {
+          runtime: job.request.runtime,
+          modelAccess: job.request.modelAccess,
+          placement,
+          agentAt: options.agentAt,
+          headed: options.stage?.headed,
+          level: options.level,
+          replay: options.replay === "off" ? ("off" as const) : ("enabled" as const),
+        },
+        environment: { suite: plan.acceptance?.revision, node: process.version },
+      };
+      if (plan.acceptance)
+        await deps.queue.recordPreparedTrace(
+          job,
+          buildResultTrace({ ...resultInput, started: false })
+        );
+      const providers = deps.providers ?? (await (registry ??= loadProviderRegistry()));
       const page = options.stage?.page;
       for (const reference of plan.providers ?? []) {
         providers.module(reference);
@@ -227,6 +255,15 @@ export function createJobExecution(deps: WorkerExecution) {
               ...input,
               metadata: {
                 ...input.metadata,
+                attempt: job.retryOf ? 2 : 1,
+                resultTrace: buildResultTrace({
+                  ...resultInput,
+                  targetRevision: revision,
+                  environment: {
+                    ...resultInput.environment,
+                    origin: new URL(options.target.url).origin,
+                  },
+                }),
                 ...(prepared.options.classificationOwners
                   ? { flowOwner: prepared.options.classificationOwners.flowOwner }
                   : {}),

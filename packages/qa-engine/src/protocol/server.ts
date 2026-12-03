@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { runContextSchema } from "./run-context";
 import { projectIdSchema, executionSnapshotSchema } from "../execution-snapshot";
 import { runEventSchema } from "./events";
 import { verdictSchema, runUsageSchema, batchUsageSchema } from "./common";
@@ -10,6 +11,7 @@ const text = z
   .refine((s) => !s.includes("\0"));
 export const submitBatchSchema = z.strictObject({
   flows: z.array(serverIdSchema).min(1).max(100),
+  runContext: runContextSchema.optional(),
   target: serverIdSchema,
   runtime: z.enum(["claude-code", "pi"]).default("claude-code"),
   modelAccess: z.enum(["personal", "team"]).default("personal"),

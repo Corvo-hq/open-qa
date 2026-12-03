@@ -14,6 +14,7 @@ import {
   millisecondsSchema,
   verdictSchema,
   runUsageSchema,
+  withResultDetails,
   type RunEvent,
 } from "@corvo/qa-engine/protocol";
 import { QaDatabase, publicId, assertPostgresText } from "../db/database";
@@ -150,7 +151,13 @@ export class PgRunStore implements RunStore {
   }
   async finishRun(runId: string, input: FinishRun): Promise<void> {
     publicId.parse(runId);
-    const { executionObservation, findings: rawFindings = [], ...outcome } = input;
+    const {
+      executionObservation,
+      findings: rawFindings = [],
+      outcome: resultOutcome,
+      evidence,
+      ...outcome
+    } = input;
     const findings = z.array(findingSchema).parse(rawFindings);
     assertPostgresText(findings);
     const result = outcomeSchema.parse(outcome);
@@ -177,9 +184,18 @@ export class PgRunStore implements RunStore {
           ]
         );
       }
-      const metadata = executionObservation
+      const observedMetadata = executionObservation
         ? withExecutionObservation(run.metadata ?? undefined, executionObservation)
         : run.metadata;
+      const metadata = withResultDetails(observedMetadata ?? undefined, {
+        engineResult: {
+          verdict: result.verdict,
+          reason: result.reason ?? null,
+          finishedAt: result.finishedAt,
+        },
+        ...(resultOutcome && { outcome: resultOutcome }),
+        ...(evidence && { evidence }),
+      });
       assertPostgresText(metadata);
       await client.query(
         `UPDATE qa.runs SET verdict=$3,finished_at=$4,reason=$5,metadata=$6,usage=$7,error_reason=$8,cost_usd=COALESCE(($7::jsonb->>'costUsd')::double precision,cost_usd),phase='finished',heartbeat_at=clock_timestamp()

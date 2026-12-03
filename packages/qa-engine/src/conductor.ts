@@ -89,6 +89,7 @@ import {
 } from "./run-state";
 import { createStepState, transitionStep, type StepState } from "./step-state";
 import { StepEvidence } from "./step-evidence";
+import { resultEvidenceSchema, type ResultEvidence } from "./protocol/result-trace";
 
 export const DEFAULT_STEP_TIMEOUT_MS = 5 * 60_000;
 const DEFAULT_EVENT_GRACE_MS = 1_000;
@@ -317,6 +318,8 @@ class Attempt {
     }
   >();
   private reason?: string;
+  private blockedStep = false;
+  private readonly resultEvidence = new Map<string, ResultEvidence>();
   private readonly replayed = new Set<string>();
   private readonly replayFailures = new Map<string, { reason: string; attempted: boolean }>();
   private readonly heals = new Map<
@@ -1651,6 +1654,7 @@ class Attempt {
       await this.captureStepInput(lane, step, laneSignal, beforeScreenshots);
     if (state.phase === "failed") {
       const reason = state.message ? `${state.reason}: ${state.message}` : state.reason;
+      if (this.reason === undefined) this.blockedStep = state.reason === "blocked";
       this.reason ??= `Step ${step.id} failed with ${reason}`;
       this.log.conductor({
         kind: "step_finished",
@@ -1944,6 +1948,24 @@ class Attempt {
   }
 
   private collectEvidenceEvent(event: RunEvent): void {
+    const paths =
+      event.kind === "action" || event.kind === "heal_result"
+        ? [event.beforeShot, event.shot]
+        : event.kind === "record_started" || event.kind === "record_stopped"
+          ? [event.index]
+          : [];
+    for (const path of paths) {
+      if (!path) continue;
+      const reference = resultEvidenceSchema.safeParse({
+        path: `stage/${path}`,
+        actor: event.actor ?? null,
+        view: event.view ?? null,
+        step: event.step ?? null,
+        eventSeq: event.seq,
+      });
+      if (reference.success && !this.resultEvidence.has(reference.data.path))
+        this.resultEvidence.set(reference.data.path, reference.data);
+    }
     if (
       !event.step ||
       !event.actor ||
@@ -2039,16 +2061,21 @@ class Attempt {
         ...(enabled && image ? { image } : {}),
         ...(!enabled && { omitted: "screenshots disabled" }),
       }));
-    if (step.judge !== undefined)
+    if (step.judge !== undefined) {
+      const acceptance = this.plan.acceptance?.criteria
+        .filter(({ id }) => this.plan.covers?.includes(id))
+        .map(({ id, text }) => this.redactor.json({ id, text }));
       this.judgeInputs.set(step.id, {
         condition: step.judge,
         evidence: {
           ...evidence,
+          ...(acceptance?.length && { acceptance }),
           ...(screenshots.length && {
             screenshots: pixels(screenshots, this.deps.judgeScreenshots !== false),
           }),
         },
       });
+    }
     if (this.deps.reviewer)
       this.reviewInputs.set(step.id, {
         instruction: JSON.stringify({
@@ -2485,6 +2512,11 @@ class Attempt {
     await this.deps.store.finishRun(this.runId, {
       usage,
       ...(this.budgetExceeded && { errorReason: "budget" as const }),
+      ...(this.blockedStep &&
+        result.verdict === "error" &&
+        cleanupErrors.length === 0 &&
+        !this.budgetExceeded && { outcome: "blocked" as const }),
+      ...(this.resultEvidence.size && { evidence: [...this.resultEvidence.values()] }),
       verdict: result.verdict,
       finishedAt: this.deps.clock.now(),
       findings: this.reviewResults.flatMap((result) =>
