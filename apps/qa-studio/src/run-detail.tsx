@@ -112,12 +112,12 @@ const acceptanceLabels = {
 function RunAcceptance({ suites }: { suites: NonNullable<RunDetail["acceptance"]> }) {
   return suites.map(({ source, revision, criteria }) => (
     <section key={source + revision} className="space-y-3">
-      <h3 className="text-sm font-semibold">Suite acceptance criteria</h3>
-      <p className="text-muted-foreground wrap-anywhere text-sm">{source}</p>
-      {criteria.length === 0 && <p className="text-sm">No acceptance criteria defined.</p>}
+      <h3 className="text-body font-semibold">Suite acceptance criteria</h3>
+      <p className="text-muted-foreground text-small wrap-anywhere">{source}</p>
+      {criteria.length === 0 && <p className="text-small">No acceptance criteria defined.</p>}
       <ul className="divide-y">
         {criteria.map((criterion) => (
-          <li key={criterion.id} className="space-y-2 py-3 text-sm">
+          <li key={criterion.id} className="text-small space-y-2 py-3">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <span className="wrap-anywhere font-medium">{criterion.id}</span>
               <span className="font-medium">{acceptanceLabels[criterion.status]}</span>
@@ -128,21 +128,23 @@ function RunAcceptance({ suites }: { suites: NonNullable<RunDetail["acceptance"]
             )}
             {criterion.unexecutedFlows.length > 0 && (
               <p className="text-muted-foreground wrap-anywhere">
-                Flows without a run · {criterion.unexecutedFlows.join(", ")}
+                No run recorded for {criterion.unexecutedFlows.join(", ")}.
               </p>
             )}
-            {criterion.attempts.map((attempt) => (
-              <p key={attempt.attemptId} className="text-muted-foreground wrap-anywhere">
-                {[
-                  attempt.flow,
-                  acceptanceLabels[attempt.status],
-                  attempt.owner,
-                  attempt.reason ?? attempt.outcome,
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </p>
-            ))}
+            {criterion.attempts.length > 0 && (
+              <ul className="text-muted-foreground space-y-2">
+                {criterion.attempts.map((attempt) => (
+                  <li key={attempt.attemptId} className="wrap-anywhere">
+                    <div className="flex flex-wrap gap-x-3">
+                      <span className="font-medium">{attempt.flow}</span>
+                      <span>{acceptanceLabels[attempt.status]}</span>
+                      {attempt.owner && <span>Owner {attempt.owner}</span>}
+                    </div>
+                    {attempt.reason && <p>{attempt.reason}</p>}
+                  </li>
+                ))}
+              </ul>
+            )}
           </li>
         ))}
       </ul>
