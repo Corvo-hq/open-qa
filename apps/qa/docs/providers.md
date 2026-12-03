@@ -33,7 +33,7 @@ export default {
       id: "demo-access",
       targets: ["preview"],
       credentialKeys: ["DEMO_QA_TOKEN"],
-      headers: ({ DEMO_QA_TOKEN }) => ({ authorization: `Bearer ${DEMO_QA_TOKEN}` }),
+      headers: ({ DEMO_QA_TOKEN }) => ({ "x-demo-qa-token": DEMO_QA_TOKEN }),
     },
   ],
   stage: (refs) => refs.map(({ kind }) => (kind === "surface" ? demoPanel : demoCatalog)),
@@ -88,6 +88,12 @@ can read those keys from `.env.local` or the deployment environment. Header valu
 are forwarded only to the exact HTTPS target origin. A host allowlist can permit
 other hosts without granting them credentials. Redirects away from the
 credentialed origin are refused. Existing Cloudflare settings keep their format.
+
+Choose header names dedicated to the access policy, such as `x-demo-qa-token`.
+The stage replaces matching application headers on the credential origin and
+strips them on other allowed origins. A policy that declares `authorization` can
+therefore override the app's own authentication on the target or remove it from
+requests to other allowed APIs.
 
 CLI runs record provider identities in [execution snapshots](execution-snapshots.md)
 and in offline report details alongside replay. The offline report reads captured
