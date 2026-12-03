@@ -58,7 +58,12 @@ export function startQaServer(options: {
   const classifications = new Map(
     Object.keys(options.projects).map((project) => [
       project,
-      new PgClassificationStore(options.db, project, undefined, registry.forProject(project)),
+      new PgClassificationStore(
+        options.db,
+        project,
+        undefined,
+        registry.findProject(project) ?? null
+      ),
     ])
   );
   const credentials = new Map(

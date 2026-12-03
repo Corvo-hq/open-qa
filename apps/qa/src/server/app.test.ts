@@ -305,6 +305,13 @@ describe.skipIf(!fixture)("QA API PostgreSQL contract (disposable local database
       labels: [{ taxonomy, predicted: prediction }],
     });
     expect((await request(path, { project: other })).status).toBe(404);
+    app = newApp({
+      classifications: (scope) => new PgClassificationStore(db!, scope, undefined, null),
+    });
+    expect(await (await request(path)).json()).toMatchObject({
+      classification: { category: patch.category, taxonomy },
+    });
+    expect((await request(path, { method: "PATCH", body: patch })).status).toBe(400);
   });
   it("restricts cache review to project-authorized humans and atomically approves once", async () => {
     const cache = new PgReplayCache(db!, project);

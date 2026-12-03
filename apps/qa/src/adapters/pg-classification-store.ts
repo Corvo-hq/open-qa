@@ -1,6 +1,7 @@
 import type { PoolClient } from "pg";
 import {
   classificationCorrection,
+  ClassificationRegistryError,
   defaultClassificationRegistry,
   validateClassificationWrite,
   type ClassificationStore,
@@ -77,10 +78,12 @@ export class PgClassificationStore implements ClassificationStore {
     private readonly db: QaDatabase,
     private readonly project: string,
     private readonly guard?: (client: PoolClient) => Promise<unknown>,
-    private readonly scope = defaultClassificationRegistry.forProject(project)
+    private readonly scope: ProjectClassificationRegistry | null = defaultClassificationRegistry.forProject(
+      project
+    )
   ) {
     publicId.parse(project);
-    if (scope.project !== project) throw new Error("Classification project mismatch");
+    if (scope && scope.project !== project) throw new Error("Classification project mismatch");
   }
   private async read(client: Pick<PoolClient, "query">, id: string) {
     publicId.parse(id);
@@ -126,18 +129,22 @@ export class PgClassificationStore implements ClassificationStore {
     });
   }
   async saveClassification(id: string, value: Classification) {
+    const scope = this.scope;
+    if (!scope) throw new ClassificationRegistryError("Project has no classification taxonomy");
     await this.db.transaction(async (client) => {
       await this.guard?.(client);
-      await savePgClassificationInTransaction(client, this.scope, id, value);
+      await savePgClassificationInTransaction(client, scope, id, value);
     });
   }
   async labelClassification(id: string, input: ClassificationCorrection) {
+    const scope = this.scope;
+    if (!scope) throw new ClassificationRegistryError("Project has no classification taxonomy");
     assertPostgresText(input);
     return this.db.transaction(async (client) => {
       await lockClassifiableRun(client, this.project, id);
       const record = (await this.read(client, id))!;
       const { label, classification } = classificationCorrection(
-        this.scope,
+        scope,
         input,
         record.classification?.source === "human"
           ? (record.labels[0]?.predicted ?? null)
