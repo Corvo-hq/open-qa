@@ -318,15 +318,18 @@ Later hook params, step instructions and expectations resolve `{{vars.name}}` an
 ### Reviewer evidence
 
 Each step's evidence retains up to 256 events and 96,000 characters of event JSON.
-Actions, assertion results, page errors and crashes, console errors, failed
-requests and requests using methods other than GET, HEAD or OPTIONS take
-priority. The bundle also carries captured views and screenshots in their own
-fields. The full event log retains the original events.
+Actions and assertion results have first priority. Page errors and crashes,
+console errors, failed requests and requests using methods other than GET, HEAD
+or OPTIONS have priority over background traffic. The bundle also carries
+captured views and screenshots in their own fields. The full event log retains
+the original events.
 
 The evidence combines network requests within a step by view, method, URL and
 outcome, including requests separated by actions or assertions. A repeated request
 uses `seq` for its first sequence, `lastSeq` for its last sequence, `occurrences`
 for the number of requests, and `maxMs` for the slowest duration.
+Identical console messages within a view and level carry the same sequence and
+occurrence fields.
 
 If those summaries still exceed the event budget, the collector reserves space
 for the first and last background request and console message where possible,

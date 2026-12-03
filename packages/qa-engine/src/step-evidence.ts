@@ -38,22 +38,26 @@ class EventBuffer {
 
   add(event: EvidenceEvent, reserveEdges = false): EventKey | undefined {
     let key: EventKey = event.seq;
-    let entry = sized(event);
     if (event.kind === "network") {
       // Separate views, methods and outcomes so a successful poll never hides a failure.
       key = JSON.stringify([event.view, event.method, event.url, event.status, event.error]);
-      const first = this.entries.get(key)?.event;
-      if (first?.kind === "network") {
-        entry = sized({
-          ...first,
-          occurrences: (first.occurrences ?? 1) + 1,
-          lastSeq: event.seq,
-          lastT: event.t,
-          maxMs: Math.max(first.maxMs ?? first.ms, event.ms),
-        });
-      }
+    } else if (event.kind === "console") {
+      key = JSON.stringify([event.view, event.level, event.text]);
     }
     const previous = this.entries.get(key);
+    const first = previous?.event;
+    const entry = sized(
+      first
+        ? {
+            ...first,
+            occurrences: (first.occurrences ?? 1) + 1,
+            lastSeq: event.seq,
+            lastT: event.t,
+            ...(first.kind === "network" &&
+              event.kind === "network" && { maxMs: Math.max(first.maxMs ?? first.ms, event.ms) }),
+          }
+        : event
+    );
     const count = this.entries.size + (previous ? 0 : 1);
     const chars = this.chars - (previous?.chars ?? 0) + entry.chars;
     if (!fits(1, entry.chars) || (!reserveEdges && !fits(count, chars))) return undefined;
@@ -81,15 +85,21 @@ class EventBuffer {
 }
 
 export class StepEvidence {
+  private readonly actionsAndAssertions = new EventBuffer();
   private readonly decisive = new EventBuffer();
   private readonly background = new EventBuffer();
   private readonly samples = new Map<BackgroundKind, Samples>();
   private readonly dropped: OmittedEvents = {};
 
   add(event: RunEvent): void {
+    let buffer = this.decisive;
     switch (event.kind) {
       case "action":
         if (controlTools.has(event.tool)) return;
+        buffer = this.actionsAndAssertions;
+        break;
+      case "expect_result":
+        buffer = this.actionsAndAssertions;
         break;
       case "network":
         if (
@@ -107,14 +117,13 @@ export class StepEvidence {
           return;
         }
         break;
-      case "expect_result":
       case "page_error":
       case "page_crash":
         break;
       default:
         return;
     }
-    if (this.decisive.add(event) === undefined)
+    if (buffer.add(event) === undefined)
       this.dropped[event.kind] = (this.dropped[event.kind] ?? 0) + 1;
   }
 
@@ -131,17 +140,27 @@ export class StepEvidence {
   }
 
   snapshot(): Pick<EvidenceBundle, "events" | "omittedEvents" | "incomplete"> {
-    const entries = [...this.decisive.entries.values()];
+    const entries = [...this.actionsAndAssertions.entries.values()];
     const omittedEvents = { ...this.dropped };
-    const incomplete = Object.keys(this.dropped).length > 0;
+    let incomplete = Object.keys(this.dropped).length > 0;
+    let chars = this.actionsAndAssertions.chars;
+    const append = (entry: SizedEvent) => {
+      if (!fits(entries.length + 1, chars + entry.chars)) return false;
+      entries.push(entry);
+      chars += entry.chars;
+      return true;
+    };
+    for (const entry of this.decisive.entries.values()) {
+      if (append(entry)) continue;
+      const { kind, occurrences = 1 } = entry.event;
+      omittedEvents[kind] = (omittedEvents[kind] ?? 0) + occurrences;
+      incomplete = true;
+    }
     const retained = new Set<SizedEvent>();
     const observed: OmittedEvents = {};
-    let chars = this.decisive.chars;
     const keep = (entry: SizedEvent) => {
-      if (retained.has(entry) || !fits(entries.length + 1, chars + entry.chars)) return;
-      entries.push(entry);
+      if (retained.has(entry) || !append(entry)) return;
       retained.add(entry);
-      chars += entry.chars;
       const { kind, occurrences = 1 } = entry.event;
       observed[kind] = (observed[kind] ?? 0) + occurrences;
     };
