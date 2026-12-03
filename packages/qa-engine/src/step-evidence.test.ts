@@ -165,3 +165,17 @@ it("marks a failed request too large to fit as omitted and keeps the rest of the
     omittedEvents: { network: 1 },
   });
 });
+
+it("uses the first request that fits when the earliest background request is oversized", () => {
+  const collector = new StepEvidence();
+  collector.add(request(1, { url: `https://example.test/${"x".repeat(96_000)}` }));
+  const count = MAX_STEP_EVIDENCE_EVENTS + 4;
+  for (let seq = 2; seq <= count; seq++) collector.add(request(seq));
+
+  const bundle = collector.snapshot();
+  expect(bundle.incomplete).toBe(false);
+  expect(bundle.events).toHaveLength(MAX_STEP_EVIDENCE_EVENTS);
+  expect(bundle.events[0]).toEqual(request(2));
+  expect(bundle.events.at(-1)).toEqual(request(count));
+  expect(bundle.omittedEvents).toEqual({ network: 4 });
+});

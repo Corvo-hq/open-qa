@@ -131,7 +131,10 @@ export class StepEvidence {
     const sample = this.background.add(event, true);
     const existing = this.samples.get(event.kind);
     if (existing) {
-      if (sample !== undefined) existing.last = sample;
+      if (sample !== undefined) {
+        existing.first ??= sample;
+        existing.last = sample;
+      }
       existing.count++;
     } else {
       this.samples.set(event.kind, { first: sample, last: sample, count: 1 });
