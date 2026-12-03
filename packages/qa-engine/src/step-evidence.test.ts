@@ -122,3 +122,46 @@ it("summarizes repeated console errors even when another observation separates t
     ],
   });
 });
+
+it("summarizes repeated HTTP failures separately from successes at the same URL", () => {
+  const collector = new StepEvidence();
+  const url = "https://example.test/poll";
+  collector.add(request(1, { url, status: 500 }));
+  collector.add(request(2, { url, status: 200 }));
+  collector.add(request(3, { url, status: 500, ms: 6 }));
+  collector.add(request(4, { url, status: 404 }));
+
+  const bundle = collector.snapshot();
+  expect(bundle.incomplete).toBe(false);
+  expect(bundle.omittedEvents).toBeUndefined();
+  expect(bundle.events).toMatchObject([
+    { seq: 1, status: 500, occurrences: 2, lastSeq: 3, maxMs: 6 },
+    { seq: 2, status: 200 },
+    { seq: 4, status: 404 },
+  ]);
+});
+
+it("keeps a failed GET with no HTTP status even when polling traffic overflows", () => {
+  const collector = new StepEvidence();
+  const failed = request(100, { status: undefined, error: "Timeout" });
+  const count = MAX_STEP_EVIDENCE_EVENTS + 12;
+  for (let seq = 1; seq <= count; seq++) collector.add(seq === failed.seq ? failed : request(seq));
+
+  const bundle = collector.snapshot();
+  expect(bundle.incomplete).toBe(false);
+  expect(bundle.events).toContainEqual(failed);
+  expect(bundle.omittedEvents).toEqual({ network: 12 });
+});
+
+it("marks a failed request too large to fit as omitted and keeps the rest of the evidence", () => {
+  const collector = new StepEvidence();
+  collector.add(request(1, { url: `https://example.test/${"x".repeat(96_000)}`, status: 500 }));
+  const undo = click(2);
+  collector.add(undo);
+
+  expect(collector.snapshot()).toEqual({
+    incomplete: true,
+    events: [undo],
+    omittedEvents: { network: 1 },
+  });
+});
