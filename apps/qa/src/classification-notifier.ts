@@ -1,18 +1,20 @@
 import { publicReportUrl } from "./public-report-url";
-import type { BatchSummary, Notifier } from "@corvo/qa-engine";
+import {
+  classificationStatus,
+  loadClassificationRegistry,
+  type BatchSummary,
+  type ClassificationChannel,
+  type Notifier,
+  type ProjectClassificationRegistry,
+} from "@corvo/qa-engine";
 import type { FailureCategory } from "@corvo/qa-engine/protocol";
+
 export type ClassificationNotice = {
   runId: string;
   category: FailureCategory;
   reason?: string;
   owner: string;
-  channel:
-    | "discord-qa"
-    | "pr-comment"
-    | "dashboard"
-    | "weekly-digest"
-    | "agent-quality"
-    | "quarantine-candidate";
+  channel: ClassificationChannel;
   reportUrl?: string;
 };
 export interface ClassificationTransport {
@@ -23,36 +25,40 @@ export class ClassificationNotifier implements Notifier {
   constructor(
     private readonly transport: ClassificationTransport,
     private readonly infraOwner: string,
-    private readonly publicReportOrigins: readonly string[] = []
+    private readonly publicReportOrigins: readonly string[] = [],
+    private readonly scope?: ProjectClassificationRegistry
   ) {}
   async notify(summary: BatchSummary) {
+    const registry = this.scope ? undefined : loadClassificationRegistry();
     for (const run of summary.runs) {
       const budgetBlocked =
         run.errorReason === "budget" && (run.verdict === "error" || run.verdict === "inconclusive");
-      const category = budgetBlocked ? "env" : run.classification?.category;
-      if (!category) continue;
+      const classification = run.classification;
+      const scope =
+        this.scope ?? registry?.findProject(classification?.taxonomy?.project ?? "local");
+      if (!scope) continue;
+      if (classification) {
+        const status = classificationStatus(scope, classification);
+        if (status !== "active" && status !== "unversioned" && status !== "needs-review") continue;
+        if (classification.taxonomy?.project && classification.taxonomy.project !== scope.project)
+          continue;
+      }
+      const category = budgetBlocked
+        ? scope.current.rules.infrastructure
+        : classification?.category;
+      const route = scope.current.categories.find(
+        ({ id, retired }) => id === category && !retired
+      )?.notification;
+      if (!category || !route || (run.flakyStreak ?? 0) < (route.minFlakyStreak ?? 0)) continue;
       const owner =
-        category === "product-bug"
-          ? run.areaOwner
-          : category === "env" || category === "agent"
-            ? this.infraOwner
+        route.owner === "infra"
+          ? this.infraOwner
+          : route.owner === "area"
+            ? run.areaOwner
             : run.flowOwner;
-      // Do not accidentally route an unknown feature/flow owner to infrastructure.
       if (!owner) throw new Error("Missing classification owner");
       const reportUrl = publicReportUrl(run.reportUrl, this.publicReportOrigins);
-      const channels: ClassificationNotice["channel"][] =
-        category === "product-bug"
-          ? ["discord-qa", "pr-comment"]
-          : category === "test-case"
-            ? ["dashboard", "weekly-digest"]
-            : category === "env"
-              ? ["discord-qa"]
-              : category === "agent"
-                ? ["agent-quality"]
-                : (run.flakyStreak ?? 0) >= 3
-                  ? ["quarantine-candidate"]
-                  : [];
-      for (const channel of channels)
+      for (const channel of route.channels)
         await this.transport.send({
           runId: run.runId,
           category,

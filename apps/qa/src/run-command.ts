@@ -14,6 +14,7 @@ import {
   compile,
   CompileError,
   loadProviderRegistry,
+  loadClassificationRegistry,
   sumRunUsage,
   type RunUsage,
   SecretRedactor,
@@ -216,7 +217,12 @@ export async function runCommand(
   for (const plan of plans)
     if (isProtectedTarget(targetName, target) && plan.prod !== "safe")
       throw new Error(`Flow ${plan.key} must declare prod: safe for target ${targetName}`);
-  const store = adapters.runStore ?? new FileRunStore(root);
+  const classificationScope =
+    adapters.classificationScope ??
+    (adapters.runStore instanceof FileRunStore
+      ? adapters.runStore.classificationScope
+      : loadClassificationRegistry().forProject(config.projectId));
+  const store = adapters.runStore ?? new FileRunStore(root, classificationScope);
   await confirmRunEstimate({
     ...adapters,
     flows: plans.map((plan) => plan.key),
@@ -343,6 +349,7 @@ export async function runCommand(
           ...(accessBinding?.secrets ?? []),
         ],
       });
+      const finished: string[] = [];
       const runStore: RunStore = {
         ...(store.listRuns && { listRuns: store.listRuns.bind(store) }),
         createRun: async (run) => {
@@ -384,28 +391,7 @@ export async function runCommand(
           if (localStore) await removeWatchState(root, id);
           await store.finishRun(id, { ...result, executionObservation: { ...engine.observation } });
           adapters.studio?.saved();
-          if (localStore) {
-            try {
-              reports.set(id, await generateReport(root, id));
-            } catch {
-              // A derived artifact must not change the persisted verdict or interrupt retries.
-              // Do not echo parser errors: they can contain recorded page content.
-              output(
-                `  Report not generated for ${id}; run result saved. Use open-qa open ${id} to inspect the run directory.`
-              );
-            }
-            const scan = await scanRunArtifacts(root, id, redactor);
-            await store.recordArtifactScan(id, scan);
-            scans.set(id, scan);
-            if (scan.status !== "passed") {
-              blocked.add(id);
-              reports.delete(id);
-              code = 2;
-              output(
-                `  secret-leak · ${id} · artifact sharing blocked; inspect artifactScan in run.json locally`
-              );
-            }
-          }
+          if (localStore) finished.push(id);
         },
       };
       const engine = createEngine({
@@ -422,6 +408,7 @@ export async function runCommand(
           adapters.targetRevision ?? (target.revision ? async () => target.revision! : undefined),
         flowRevision: flows[plans.indexOf(plan)].definitions.flow.sha256,
         ...adapters,
+        classificationScope,
         flowStatus,
         onStage: async (id, handle) => {
           await adapters.onStage?.(id, handle);
@@ -486,7 +473,31 @@ export async function runCommand(
       });
       let result: Awaited<ReturnType<typeof engine.run>>;
       try {
-        result = await engine.run(plan, signal);
+        result = await engine.run(plan, signal).finally(async () => {
+          if (!localStore) return;
+          for (const id of finished) {
+            try {
+              reports.set(id, await generateReport(root, id, config.projectId));
+            } catch {
+              // A derived artifact must not change the persisted verdict or interrupt retries.
+              // Do not echo parser errors: they can contain recorded page content.
+              output(
+                `  Report not generated for ${id}; run result saved. Use open-qa open ${id} to inspect the run directory.`
+              );
+            }
+            const scan = await scanRunArtifacts(root, id, redactor);
+            await store.recordArtifactScan(id, scan);
+            scans.set(id, scan);
+            if (scan.status !== "passed") {
+              blocked.add(id);
+              reports.delete(id);
+              code = 2;
+              output(
+                `  secret-leak · ${id} · artifact sharing blocked; inspect artifactScan in run.json locally`
+              );
+            }
+          }
+        });
       } catch (error) {
         if (!(error instanceof FlowStatusWriteError)) throw error;
         const completed = error.result;
@@ -500,6 +511,7 @@ export async function runCommand(
             runId: completed.runId,
             verdict: completed.verdict,
             category: completed.category,
+            ...(completed.taxonomy && { taxonomy: completed.taxonomy }),
           });
           repeatResult.finishedAt = Date.now();
           try {
@@ -517,6 +529,7 @@ export async function runCommand(
         runId: result.runId,
         verdict: result.verdict,
         category: result.category,
+        ...(result.taxonomy && { taxonomy: result.taxonomy }),
       });
       if (!result.quarantined && localStore && notificationChannel)
         for (const [id, notifications] of healEvents) {
@@ -543,7 +556,9 @@ export async function runCommand(
           const classification = (await (store as FileRunStore).getClassification(run.runId))
             ?.classification;
           if (classification)
-            output(`  ${run.runId} · ${classification.category} · ${classification.reason}`);
+            output(
+              `  ${run.runId} · ${classification.category ?? "needs review"} · ${classification.reason}`
+            );
         }
       if (signal.aborted || result.verdict === "canceled") code = Math.max(code, 1);
       else if (!result.quarantined)

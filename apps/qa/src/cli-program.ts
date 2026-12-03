@@ -264,6 +264,7 @@ export function createCli(
     .requiredOption("--reason <reason>", "Reason for correcting the classification")
     .option("--root <directory>", ".qa directory")
     .option("--remote", "Correct a remote run")
+    .option("--taxonomy-version <version>", "Require this active taxonomy version")
     .option("--server <url>", "QA server URL")
     .option("--project <id>", "QA project ID")
     .action(async (run, category, options) => {
@@ -278,6 +279,7 @@ export function createCli(
     .command("classification-eval <labels>")
     .description("Evaluate original predictions against independently labeled runs")
     .option("--root <directory>", ".qa directory")
+    .option("--project <id>", "QA project ID")
     .action(async (labels, options) => {
       const { tsImport } = await import("tsx/esm/api");
       const { classificationEvalCommand } = (await tsImport(
@@ -285,6 +287,34 @@ export function createCli(
         import.meta.url
       )) as typeof import("./classification-command.ts");
       process.exitCode = await classificationEvalCommand(labels, options);
+    });
+  cli
+    .command("classification-import <labels>")
+    .description("Import versioned human labels for local runs")
+    .option("--root <directory>", ".qa directory")
+    .option("--project <id>", "QA project ID")
+    .action(async (labels, options) => {
+      const { tsImport } = await import("tsx/esm/api");
+      const { classificationImportCommand } = (await tsImport(
+        "./classification-command.ts",
+        import.meta.url
+      )) as typeof import("./classification-command.ts");
+      process.exitCode = await classificationImportCommand(labels, options);
+    });
+  cli
+    .command("classification-show <run>")
+    .description("Export the failure classification and its audit history as JSON")
+    .option("--root <directory>", ".qa directory")
+    .option("--remote", "Read a remote run")
+    .option("--server <url>", "QA server URL")
+    .option("--project <id>", "QA project ID")
+    .action(async (run, options) => {
+      const { tsImport } = await import("tsx/esm/api");
+      const { classificationShowCommand } = (await tsImport(
+        "./classification-command.ts",
+        import.meta.url
+      )) as typeof import("./classification-command.ts");
+      process.exitCode = await classificationShowCommand(run, options);
     });
   cli
     .command("sandboxes")

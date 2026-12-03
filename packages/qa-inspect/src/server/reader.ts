@@ -3,10 +3,13 @@ import { join } from "node:path";
 import { z } from "zod";
 import { readExecutionSnapshot, runEventSchema, type RunEvent } from "@corvo/qa-engine/protocol";
 import { projectRun } from "../projection";
+import { readClassificationHistory } from "./classification";
 import { hasCode, ArtifactReader, MAX_ARTIFACT_BYTES } from "./files";
 
 const number = z.number().safe().nonnegative();
 const metadataSchema = z.object({
+  classification: z.unknown().optional(),
+  classificationLabels: z.unknown().optional(),
   run: z.object({
     id: z.string(),
     flow: z.string(),
@@ -39,7 +42,10 @@ function pageLimit(limit: number) {
 }
 export class FileRunReader {
   private readonly files: ArtifactReader;
-  constructor(qaRoot: string) {
+  constructor(
+    qaRoot: string,
+    private readonly project?: string
+  ) {
     this.files = new ArtifactReader(qaRoot);
   }
   private directory(id: string) {
@@ -70,6 +76,14 @@ export class FileRunReader {
         eventIndex: stored.eventIndex,
         result: stored.result ?? null,
         executionSnapshot,
+        classificationHistory: readClassificationHistory(
+          stored.classification,
+          stored.classificationLabels,
+          this.project ??
+            (executionSnapshot.status === "recorded"
+              ? executionSnapshot.snapshot.projectId
+              : undefined)
+        ),
       };
     } catch {
       throw new RunReadError();

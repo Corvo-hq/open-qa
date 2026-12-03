@@ -57,7 +57,9 @@ export class RunAdapter {
         result,
         projection: p,
         executionSnapshot,
-      } = await new FileRunReader(this.root).readRun(id);
+        classificationHistory,
+      } = await new FileRunReader(this.root, this.projectId).readRun(id);
+      const classification = classificationHistory.classification;
       const config = await readProject(this.root, false);
       const timeZone =
         executionSnapshot.status === "recorded"
@@ -120,6 +122,14 @@ export class RunAdapter {
           timeZone,
           status: p.status,
           reason: p.reason ? text(p.reason) : null,
+          ...(classification && {
+            classification: {
+              category: classification.category,
+              taxonomy: classification.taxonomy,
+              status: classificationHistory.status,
+              reason: text(classification.reason),
+            },
+          }),
           target,
           runDuration:
             result && result.finishedAt >= run.startedAt ? result.finishedAt - run.startedAt : null,

@@ -10,7 +10,12 @@ import {
   type FlowStatusStore,
   type RepeatResult,
 } from "@corvo/qa-engine";
-import { verdictSchema, failureCategorySchema } from "@corvo/qa-engine/protocol";
+import {
+  verdictSchema,
+  failureCategorySchema,
+  classificationFlakinessSchema,
+  taxonomyIdentitySchema,
+} from "@corvo/qa-engine/protocol";
 import { QaDatabase, publicId, assertPostgresText } from "./database";
 
 const flowKey = z
@@ -67,6 +72,7 @@ const repeatSchema = z
           runId: publicId,
           verdict: verdictSchema,
           category: failureCategorySchema.nullable(),
+          taxonomy: taxonomyIdentitySchema.optional(),
         })
       )
       .max(100),
@@ -103,6 +109,7 @@ export class PgFlowStatus implements FlowStatusStore, FlowLifecycleStore {
     publicId.parse(input.executionId);
     verdictSchema.parse(input.verdict);
     failureCategorySchema.nullable().parse(input.category);
+    classificationFlakinessSchema.optional().parse(input.flakiness);
     if (input.owner !== undefined) z.string().min(1).max(200).parse(input.owner);
     if (input.revision !== undefined) revisionSchema.parse(input.revision);
     assertPostgresText(input);
@@ -125,7 +132,13 @@ export class PgFlowStatus implements FlowStatusStore, FlowLifecycleStore {
       return { quarantined: !!previous.rows[0].quarantined, status: locked.rows[0]!.status };
     }
     const row = locked.rows[0]!;
-    const next = nextFlowStatus(projectRow(row), input.verdict, input.category, input.revision);
+    const next = nextFlowStatus(
+      projectRow(row),
+      input.verdict,
+      input.category,
+      input.revision,
+      input.flakiness
+    );
     const entered = row.status === "active" && next.status === "quarantined";
     const generation = row.generation + (entered ? 1 : 0);
     const owner = input.owner ?? row.owner;
@@ -152,6 +165,8 @@ export class PgFlowStatus implements FlowStatusStore, FlowLifecycleStore {
   async saveRepeat(flow: string, result: RepeatResult) {
     flowKey.parse(flow);
     repeatSchema.parse(result);
+    if (result.runs.some(({ taxonomy }) => taxonomy && taxonomy.project !== this.projectId))
+      throw new Error("Classification project mismatch");
     assertPostgresText(result);
     await this.db.pool.query(
       `INSERT INTO qa.flow_statuses(project_id,flow,status,latest_repeat) VALUES($1,$2,'draft',$3::jsonb)

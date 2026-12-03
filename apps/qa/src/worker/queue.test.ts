@@ -1,4 +1,5 @@
 import { EventEmitter } from "node:events";
+import { createClassificationRegistry, defaultClassificationRegistry } from "@corvo/qa-engine";
 import { DbLeasePool } from "../adapters/db-lease-pool";
 import { PgClassificationStore } from "../adapters/pg-classification-store";
 import { PgRunStore } from "../adapters/pg-run-store";
@@ -326,30 +327,61 @@ it("a fresh heartbeat wins against an expiry scan and keeps the same epoch", asy
     epoch: claim.epoch,
   });
 });
-it("schedules exactly one retry and classifies only matching verified revisions", async () => {
-  await seed(1);
-  const q = queue();
-  const original = (await q.claim("worker", 8))!;
-  await q.finish(original, {
-    verdict: "failed",
-    cleanupConfirmed: true,
-    verifiedRevision: "a".repeat(40),
-  });
-  await q.release(original);
-  await q.release(original);
-  expect((await a.pool.query("SELECT * FROM qa.jobs WHERE retry_of IS NOT NULL")).rowCount).toBe(1);
-  const retry = (await q.claim("worker", 8))!;
-  await q.finish(retry, {
-    verdict: "passed",
-    cleanupConfirmed: true,
-    verifiedRevision: "a".repeat(40),
-  });
-  expect(
-    (await a.pool.query("SELECT classification FROM qa.runs WHERE id=$1", [original.runId])).rows[0]
-      .classification
-  ).toBe("flaky");
-  expect(await q.claim("worker", 8)).toBeUndefined();
-});
+it.each([false, true])(
+  "schedules one retry and classifies matching verified revisions (custom registry: %s)",
+  async (custom) => {
+    await seed(1);
+    const category = custom ? "recovered-transient" : "flaky";
+    const version = custom ? "shipping-v2" : "neutral-v1";
+    const registry = custom
+      ? createClassificationRegistry({
+          projects: {
+            project: {
+              activeVersion: version,
+              versions: [
+                {
+                  version,
+                  categories: [{ id: category, description: "Verified retry passed" }],
+                  rules: { retry: category },
+                },
+              ],
+            },
+          },
+        })
+      : defaultClassificationRegistry;
+    const q = new PgJobQueue(a, ["project"], registry);
+    const original = (await q.claim("worker", 8))!;
+    await q.finish(original, {
+      verdict: "failed",
+      cleanupConfirmed: true,
+      verifiedRevision: "a".repeat(40),
+    });
+    await q.release(original);
+    await q.release(original);
+    expect((await a.pool.query("SELECT * FROM qa.jobs WHERE retry_of IS NOT NULL")).rowCount).toBe(
+      1
+    );
+    const retry = (await q.claim("worker", 8))!;
+    await q.finish(retry, {
+      verdict: "passed",
+      cleanupConfirmed: true,
+      verifiedRevision: "a".repeat(40),
+    });
+    const store = new PgClassificationStore(
+      a,
+      "project",
+      undefined,
+      registry.forProject("project")
+    );
+    expect((await store.getClassification(original.runId))?.classification).toMatchObject({
+      category,
+      taxonomy: { project: "project", version },
+      flakiness: "observed",
+      classifierVersion: "rules-v1",
+    });
+    expect(await q.claim("worker", 8)).toBeUndefined();
+  }
+);
 it("keeps a human classification when a matching retry succeeds", async () => {
   await seed(1);
   const q = queue();

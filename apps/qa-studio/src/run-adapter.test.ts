@@ -16,11 +16,26 @@ it("validates selected artifacts and preserves results when replay is corrupt", 
     join(root, "reservation.flow.yaml"),
     "key: Checkout confirmation\nname: Confirm reservation\nstory: Check that a seat is reserved\nactors: { visitor: {views: [web], lease: guest} }\nviews: {web: {surface: web}}\nsteps: [{id: checkout, do: Reserve a seat}]\n"
   );
-  const { stage, digest } = await runFixture(root, "r1");
+  const { stage, digest, directory } = await runFixture(root, "r1");
+  const record = JSON.parse(await readFile(join(directory, "run.json"), "utf8"));
+  const taxonomy = { project: "fixture", version: "archived-v1" };
+  record.classification = {
+    category: "unregistered-legacy",
+    taxonomy,
+    source: "rule",
+    confidence: 1,
+    reason: "Historical failure",
+  };
+  await writeFile(join(directory, "run.json"), JSON.stringify(record));
   const adapter = new RunAdapter(root, "fixture"),
     context = { principal: "local-owner", projectId: "fixture" } as const;
   const query = new URLSearchParams({ view: "web", id: "0" });
   const detail = await adapter.detail(context, "r1");
+  expect(detail.kind === "success" && detail.data.classification).toMatchObject({
+    category: "unregistered-legacy",
+    status: "unknown",
+    taxonomy,
+  });
   expect(detail.kind === "success" && detail.data.testCase).toMatchObject({
     name: "Confirm reservation",
     revision: "Current project definition",

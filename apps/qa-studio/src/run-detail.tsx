@@ -450,9 +450,25 @@ export function RunDetailView({
         }
         actions={sharing}
       />
-      {(data.reason || data.status.status === "failed") && (
+      {(data.reason || data.classification || data.status.status === "failed") && (
         <section aria-label="Run result" className="space-y-3">
           {data.reason && <p className="text-body wrap-anywhere">{data.reason}</p>}
+          {data.classification && (
+            <div>
+              <p className="text-small text-fg-2">Failure classification</p>
+              <p className="text-body wrap-anywhere">
+                {[
+                  data.classification.category ?? "Unclassified",
+                  data.classification.status.replaceAll("-", " "),
+                  data.classification.taxonomy &&
+                    `${data.classification.taxonomy.project}@${data.classification.taxonomy.version}`,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </p>
+              <p className="text-small text-fg-2 wrap-anywhere">{data.classification.reason}</p>
+            </div>
+          )}
           {data.status.status === "failed" && (
             <div className="bg-surface-1 flex flex-wrap items-center justify-between gap-3 rounded-lg p-4">
               <div className="min-w-0">

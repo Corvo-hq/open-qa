@@ -2,9 +2,14 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import type { PoolClient } from "pg";
 import { z } from "zod";
-import { classifyFailure } from "@corvo/qa-engine";
+import {
+  classifyFailure,
+  loadClassificationRegistry,
+  type ClassificationRegistry,
+} from "@corvo/qa-engine";
 import {
   verdictSchema,
+  readClassification,
   batchDtoSchema,
   submitBatchSchema,
   type SubmitBatch,
@@ -143,9 +148,15 @@ export class PgJobQueue {
   }
   constructor(
     readonly db: QaDatabase,
-    readonly projects: readonly string[]
+    readonly projects: readonly string[],
+    private readonly classificationRegistry: ClassificationRegistry = loadClassificationRegistry()
   ) {
     z.array(publicId).min(1).parse(projects);
+    for (const project of projects) this.classificationScope(project);
+  }
+  classificationScope(project: string) {
+    if (!this.projects.includes(project)) throw new Error("Unknown worker project");
+    return this.classificationRegistry.forProject(project);
   }
   private scoped(job: JobToken) {
     if (!this.projects.includes(job.projectId)) throw new Error("Unknown worker project");
@@ -464,12 +475,15 @@ export class PgJobQueue {
       }
       return { runIds: [], quarantined: true }; // The retry's completion will notify using the final classifications.
     }
+    let verifiedRetryPassed = false;
     if (row.retry_of && row.verdict === "passed" && row.verified_revision) {
       const original = await client.query<{ infrastructure_failure: number }>(
         "SELECT infrastructure_failure FROM qa.jobs WHERE project_id=$1 AND run_id=$2 AND verified_revision=$3",
         [job.projectId, row.retry_of, row.verified_revision]
       );
       if (original.rows[0]) {
+        verifiedRetryPassed = true;
+        const scope = this.classificationScope(job.projectId);
         const classification = await classifyFailure(
           {
             infrastructureFailure: !!original.rows[0].infrastructure_failure,
@@ -482,34 +496,35 @@ export class PgJobQueue {
             classify: async () => {
               throw new Error("Retry classification does not use a model");
             },
-          }
+          },
+          undefined,
+          scope
         );
-        await savePgClassificationInTransaction(
-          client,
-          job.projectId,
-          row.retry_of,
-          classification
-        );
+        await savePgClassificationInTransaction(client, scope, row.retry_of, classification, true);
       }
     }
     const final = await client.query<{
       flow: string;
       verdict: Verdict;
       category: unknown;
+      classification: unknown;
       owner: string | null;
     }>(
       `SELECT r.flow,r.verdict,COALESCE(original.classification,r.classification) AS category,
+       COALESCE(original.metadata->'failureClassification',r.metadata->'failureClassification') AS classification,
        r.metadata->>'flowOwner' AS owner FROM qa.runs r LEFT JOIN qa.runs original
        ON original.project_id=r.project_id AND original.id=$3 WHERE r.project_id=$1 AND r.id=$2`,
       [job.projectId, job.runId, row.retry_of]
     );
     const run = final.rows[0]!;
     const parsed = failureCategorySchema.safeParse(run.category);
+    const classification = readClassification(run.classification);
     const state = await new PgFlowStatus(this.db, job.projectId).recordInTransaction(client, {
       flow: run.flow,
       executionId: job.runId,
       verdict: run.verdict,
-      category: parsed.success ? parsed.data : null,
+      category: classification ? classification.category : parsed.success ? parsed.data : null,
+      flakiness: verifiedRetryPassed ? "observed" : classification?.flakiness,
       owner: run.owner ?? undefined,
     });
     return {

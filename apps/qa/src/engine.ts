@@ -8,6 +8,8 @@ import {
   SecretRedactor,
   ModelJudge,
   ModelReviewer,
+  defaultProjectClassification,
+  type ProjectClassificationRegistry,
   type Classifier,
   type Notifier,
   type ClassificationStore,
@@ -53,6 +55,7 @@ export class FlowStatusWriteError extends Error {
   constructor(
     readonly result: Awaited<ReturnType<typeof runFlow>> & {
       category: import("@corvo/qa-engine/protocol").FailureCategory | null;
+      taxonomy?: import("@corvo/qa-engine/protocol").TaxonomyIdentity;
     }
   ) {
     super(
@@ -66,6 +69,7 @@ export interface EngineAdapters {
   notifier?: Notifier;
   classificationOwners?: { flowOwner: string; areaOwner: string };
   classifier?: Classifier;
+  classificationScope?: ProjectClassificationRegistry;
   classifications?: ClassificationStore;
   targetRevision?: () => Promise<string | null>;
   onClassified?: (
@@ -265,7 +269,12 @@ export function createEngine(options: EngineOptions) {
       return session;
     },
   });
-  const store = options.runStore ?? new FileRunStore(options.root);
+  const scope =
+    options.classificationScope ??
+    (options.runStore instanceof FileRunStore
+      ? options.runStore.classificationScope
+      : defaultProjectClassification);
+  const store = options.runStore ?? new FileRunStore(options.root, scope);
   const history =
     options.runHistory ?? (store.listRuns ? { listRuns: store.listRuns.bind(store) } : undefined);
   const classifications =
@@ -275,6 +284,7 @@ export function createEngine(options: EngineOptions) {
     ? new ClassifyingRuns({
         store,
         classifications,
+        scope,
         redactor,
         classifier:
           options.classifier ??
@@ -289,7 +299,12 @@ export function createEngine(options: EngineOptions) {
               localAccess: modelAccess === "env" ? options.modelCredentials : undefined,
               requireTeam: options.origin === "server",
             }),
-            { ...options.classifierConfig, redactor }
+            {
+              ...options.classifierConfig,
+              modelVersion: options.classifierConfig?.model,
+              scope,
+              redactor,
+            }
           ),
         diff: async (flow) => {
           let reason = "Run store has no classification history reader; inject runHistory";
@@ -433,11 +448,11 @@ export function createEngine(options: EngineOptions) {
       const records = await Promise.all(
         result.runs.map((run) => classifications?.getClassification(run.runId))
       );
-      const category =
-        records.find((record) => record?.classification?.category === "flaky")?.classification
-          ?.category ??
-        records.findLast((record) => record?.classification)?.classification?.category ??
-        null;
+      const observed = records.find((record) => record?.classification?.flakiness === "observed");
+      const effective = (observed ?? records.findLast((record) => record?.classification))
+        ?.classification;
+      const category = effective?.category ?? null;
+      const taxonomy = effective?.taxonomy;
       let state: Awaited<ReturnType<FlowStatusStore["record"]>> | undefined;
       try {
         state = await options.flowStatus?.record({
@@ -445,11 +460,12 @@ export function createEngine(options: EngineOptions) {
           executionId: result.runId,
           verdict: result.verdict,
           category,
+          flakiness: effective?.flakiness,
           owner: options.classificationOwners?.flowOwner,
           ...(options.flowRevision && { revision: options.flowRevision }),
         });
       } catch {
-        throw new FlowStatusWriteError({ ...result, category });
+        throw new FlowStatusWriteError({ ...result, category, taxonomy });
       }
       if (!state?.quarantined)
         for (const run of pendingNotifications.splice(0)) {
@@ -466,6 +482,7 @@ export function createEngine(options: EngineOptions) {
       return {
         ...result,
         category,
+        taxonomy,
         quarantined: state?.quarantined ?? false,
         lifecycle: state?.status,
       };

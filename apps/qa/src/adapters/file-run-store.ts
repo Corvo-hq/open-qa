@@ -5,6 +5,11 @@ import { artifactScanSchema, type ArtifactScan } from "../artifact-scan";
 import {
   withExecutionObservation,
   type CreateRun,
+  classificationCorrection,
+  ClassificationRegistryError,
+  readExecutionSnapshot,
+  defaultProjectClassification,
+  validateClassificationWrite,
   type FinishRun,
   type RunStore,
 } from "@corvo/qa-engine";
@@ -13,6 +18,7 @@ import {
   classificationSchema,
   classificationLabelSchema,
   type Classification,
+  type ClassificationCorrection,
   findingSchema,
   jsonObjectSchema,
   millisecondsSchema,
@@ -64,7 +70,10 @@ export type FileRun = z.infer<typeof runSchema>;
 
 export class FileRunStore implements RunStore {
   private readonly qaRoot: string;
-  constructor(qaRoot = ".qa") {
+  constructor(
+    qaRoot = ".qa",
+    readonly classificationScope = defaultProjectClassification
+  ) {
     this.qaRoot = resolve(qaRoot);
   }
 
@@ -176,39 +185,42 @@ export class FileRunStore implements RunStore {
         })
       : undefined;
   }
+  assertClassificationProject(stored: FileRun) {
+    const snapshot = readExecutionSnapshot(stored.run.metadata?.executionSnapshot);
+    const project =
+      snapshot.status === "recorded"
+        ? snapshot.snapshot.projectId
+        : stored.classification?.taxonomy?.project;
+    if (project && project !== this.classificationScope.project)
+      throw new ClassificationRegistryError("Classification project does not match the run");
+  }
   async saveClassification(runId: string, value: Classification): Promise<void> {
+    const classification = validateClassificationWrite(this.classificationScope, value);
     await withRunLock(this.qaRoot, runId, async () => {
       const stored = await this.requireRun(runId);
+      this.assertClassificationProject(stored);
       if (!["failed", "error"].includes(stored.result?.verdict ?? ""))
         throw new Error("Only failed/error runs can be classified");
       if (stored.classificationLabels.length) return;
-      stored.classification = classificationSchema.parse(value);
+      stored.classification = classification;
       await this.save(runId, stored);
     });
   }
-  async labelClassification(
-    runId: string,
-    input: { category: Classification["category"]; reason: string; modifiedBy: string }
-  ) {
+  async labelClassification(runId: string, input: ClassificationCorrection) {
     return withRunLock(this.qaRoot, runId, async () => {
       const stored = await this.requireRun(runId);
+      this.assertClassificationProject(stored);
       if (!["failed", "error"].includes(stored.result?.verdict ?? ""))
         throw new Error("Only failed/error runs can be classified");
-      const label = classificationLabelSchema.parse({
-        ...input,
-        modifiedAt: Date.now(),
-        predicted:
-          stored.classification?.source === "human"
-            ? (stored.classificationLabels[0]?.predicted ?? null)
-            : stored.classification,
-      });
+      const { label, classification } = classificationCorrection(
+        this.classificationScope,
+        input,
+        stored.classification?.source === "human"
+          ? (stored.classificationLabels[0]?.predicted ?? null)
+          : stored.classification
+      );
       stored.classificationLabels.push(label);
-      stored.classification = {
-        category: label.category,
-        reason: label.reason,
-        confidence: 1,
-        source: "human",
-      };
+      stored.classification = classification;
       await this.save(runId, stored);
       return { classification: stored.classification, labels: stored.classificationLabels };
     });
