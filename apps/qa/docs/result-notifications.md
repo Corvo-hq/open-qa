@@ -482,8 +482,10 @@ const results = new PgResultNotifications(db, {
 
 `batch.completed` includes the final attempt of every flow once the batch settles.
 `flow.failed` sends one event containing the final failed or errored flows in that
-batch. Each flow includes a quarantine flag and any available allowlisted report or
-replay links. Both kinds use `NotificationEvent` version 1, with `id`, `kind`,
+batch, including quarantined failures. To suppress alerts for those flows, have the
+receiver filter out entries with `quarantined: true` and skip the alert if no entries
+remain. Each flow includes any available allowlisted report or replay links.
+Both kinds use `NotificationEvent` version 1, with `id`, `kind`,
 `project`, `batch` and `flows`. A project can route each event to multiple providers.
 Changing routes affects later registrations. Keep a provider installed until its
 existing receipts settle.
