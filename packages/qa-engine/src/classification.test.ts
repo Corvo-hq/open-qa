@@ -122,12 +122,14 @@ describe("failure classification", () => {
   it("calls the model only after the rules and falls back conservatively", async () => {
     expect((await classifyFailure(base, model)).category).toBe("product-bug");
     expect(
-      (
-        await classifyFailure(base, {
-          classify: async () => ({ category: "product-bug", confidence: 0.79, reason: "Unsure" }),
-        })
-      ).category
-    ).toBe("test-case");
+      await classifyFailure(base, {
+        classify: async () => ({ category: "product-bug", confidence: 0.79, reason: "Unsure" }),
+      })
+    ).toMatchObject({
+      category: null,
+      needsReview: true,
+      rawPrediction: { category: "product-bug", confidence: 0.79 },
+    });
     expect(
       (
         await classifyFailure(base, {
@@ -136,8 +138,11 @@ describe("failure classification", () => {
           },
         })
       ).category
-    ).toBe("test-case");
-    expect((await classifyFailure({ ...base, gitDiff: null }, model)).category).toBe("test-case");
+    ).toBeNull();
+    expect(await classifyFailure({ ...base, gitDiff: null }, model)).toMatchObject({
+      category: null,
+      needsReview: true,
+    });
   });
   it("sends grounded product mismatches to the model but retains agent failures in any step or batch", async () => {
     const review = structuredClone(base.reviews[0]!);

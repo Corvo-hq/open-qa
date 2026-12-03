@@ -3,6 +3,7 @@ import { parseFlow, defineFlow, FLOW_SCHEMA_VERSION } from "./flow";
 import { compile } from "./compile";
 import { leaseVariables } from "./lease-variables";
 import { classificationRecordSchema, failureCategorySchema } from "./protocol/classification";
+import { defaultProjectClassification } from "./classification-registry";
 
 it("accepts neutral declarative/TS flow inputs", () => {
   const flow = parseFlow(
@@ -47,7 +48,7 @@ it("accepts neutral declarative/TS flow inputs", () => {
   });
 });
 
-it("validates classifications and correction history, rejecting unknown categories", () => {
+it("reads historical categories as recorded and checks active membership at writes", () => {
   const prediction = {
     category: "product-bug",
     confidence: 1,
@@ -69,6 +70,10 @@ it("validates classifications and correction history, rejecting unknown categori
   expect(record.classification?.category).toBe("product-bug");
   expect(record.labels[0]?.predicted?.category).toBe("product-bug");
   expect(record.labels[0]?.category).toBe("product-bug");
-  for (const value of ["product_bug", "product-bug-extra", {}, null])
+  for (const category of ["product_bug", "product-bug-extra"]) {
+    expect(failureCategorySchema.parse(category)).toBe(category);
+    expect(() => defaultProjectClassification.requireCategory(category)).toThrow(/unknown/);
+  }
+  for (const value of [{}, null])
     expect(failureCategorySchema.safeParse(value).success).toBe(false);
 });
