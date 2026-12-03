@@ -69,6 +69,19 @@ executor's host. It overrides the module list passed to the child stage. Keep mo
 IDs, versions and stage declarations identical across both entry points. Load
 notification providers in the worker only if their setup needs private credentials.
 
+## Compatibility
+
+The module `version` is an exact deployment pin. The registry compares the entire
+version string, including any prerelease suffix. `apiVersion` identifies the module
+contract. This registry supports contract version `1`. A change to required fields
+or existing behavior that breaks a valid version `1` module requires a new API version.
+Optional fields with backward-compatible defaults and new notification kinds that
+projects explicitly route can be added within version `1`.
+
+A notification provider that handles specific kinds should skip unfamiliar kinds
+without side effects. A version `1` project route for an existing kind continues to
+receive that kind when new kinds are added.
+
 ## Worker assembly
 
 Load the same registry with `loadProviderRegistry()` or explicitly construct a
