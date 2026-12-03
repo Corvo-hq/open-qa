@@ -6,7 +6,7 @@ local Studio, or operate optional self-hosted API and workers.
 Supported platform: **Linux x64 (glibc) only**. Other operating systems, CPU
 architectures and libc variants are unsupported.
 
-The next release train is `@open-qa/*@0.1.0-alpha.3` with npm dist-tag `next`.
+The next release train is `@open-qa/*@0.1.0-alpha.4` with npm dist-tag `next`.
 
 ## Five-minute local/fake quickstart
 
