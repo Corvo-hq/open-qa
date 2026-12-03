@@ -454,18 +454,29 @@ export function RunDetailView({
         <section aria-label="Run result" className="space-y-3">
           {data.reason && <p className="text-body wrap-anywhere">{data.reason}</p>}
           {data.classification && (
-            <div>
-              <p className="text-small text-fg-2">Failure classification</p>
-              <p className="text-body wrap-anywhere">
-                {[
-                  data.classification.category ?? "Unclassified",
-                  data.classification.status.replaceAll("-", " "),
-                  data.classification.taxonomy &&
-                    `${data.classification.taxonomy.project}@${data.classification.taxonomy.version}`,
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </p>
+            <div className="space-y-1">
+              <dl className="flex flex-wrap gap-x-4 gap-y-1">
+                <div>
+                  <dt className="text-small text-fg-2">Failure classification</dt>
+                  <dd className="text-body wrap-anywhere">
+                    {data.classification.category ?? "Unclassified"}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-small text-fg-2">Classification status</dt>
+                  <dd className="text-body capitalize">
+                    {data.classification.status.replaceAll("-", " ")}
+                  </dd>
+                </div>
+                {data.classification.taxonomy && (
+                  <div>
+                    <dt className="text-small text-fg-2">Taxonomy version</dt>
+                    <dd className="text-body wrap-anywhere">
+                      {data.classification.taxonomy.version}
+                    </dd>
+                  </div>
+                )}
+              </dl>
               <p className="text-small text-fg-2 wrap-anywhere">{data.classification.reason}</p>
             </div>
           )}
