@@ -471,33 +471,50 @@ export async function runCommand(
           },
         },
       });
-      let result: Awaited<ReturnType<typeof engine.run>>;
-      try {
-        result = await engine.run(plan, signal).finally(async () => {
-          if (!localStore) return;
-          for (const id of finished) {
-            try {
-              reports.set(id, await generateReport(root, id, config.projectId));
-            } catch {
-              // A derived artifact must not change the persisted verdict or interrupt retries.
-              // Do not echo parser errors: they can contain recorded page content.
-              output(
-                `  Report not generated for ${id}; run result saved. Use open-qa open ${id} to inspect the run directory.`
-              );
-            }
+      const finalizeArtifacts = async () => {
+        if (!localStore) return;
+        for (const id of finished) {
+          try {
+            reports.set(id, await generateReport(root, id, config.projectId));
+          } catch {
+            // A derived artifact must not change the persisted verdict or interrupt retries.
+            // Do not echo parser errors: they can contain recorded page content.
+            output(
+              `  Report not generated for ${id}; run result saved. Use open-qa open ${id} to inspect the run directory.`
+            );
+          }
+          let diagnostic: string;
+          try {
             const scan = await scanRunArtifacts(root, id, redactor);
             await store.recordArtifactScan(id, scan);
             scans.set(id, scan);
-            if (scan.status !== "passed") {
-              blocked.add(id);
-              reports.delete(id);
-              code = 2;
-              output(
-                `  secret-leak · ${id} · artifact sharing blocked; inspect artifactScan in run.json locally`
-              );
-            }
+            if (scan.status === "passed") continue;
+            diagnostic = "inspect artifactScan in run.json locally";
+          } catch {
+            diagnostic = "could not complete and record the artifact scan";
           }
-        });
+          blocked.add(id);
+          reports.delete(id);
+          code = 2;
+          output(`  secret-leak · ${id} · artifact sharing blocked; ${diagnostic}`);
+        }
+      };
+      let result: Awaited<ReturnType<typeof engine.run>>;
+      try {
+        result = await engine.run(plan, signal).then(
+          async (completed) => {
+            await finalizeArtifacts();
+            return completed;
+          },
+          async (error: unknown) => {
+            try {
+              await finalizeArtifacts();
+            } catch {
+              // Preserve the execution error if artifact finalization also fails.
+            }
+            throw error;
+          }
+        );
       } catch (error) {
         if (!(error instanceof FlowStatusWriteError)) throw error;
         const completed = error.result;

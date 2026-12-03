@@ -1307,11 +1307,12 @@ it.each(["injection", "unknown", "markdown", "nonce", "session", "timeout", "T1"
 );
 
 it.each([
-  { blocked: false, failAt: 2, saveFails: false },
-  { blocked: true, failAt: 1, saveFails: true },
+  { scan: "passed", failAt: 2, saveFails: false },
+  { scan: "blocked", failAt: 1, saveFails: true },
+  { scan: "write-failed", failAt: 1, saveFails: false },
 ])(
-  "keeps completed-run diagnostics and repeat subsets after quarantine metadata failure (scan blocked=$blocked, iteration=$failAt)",
-  async ({ blocked, failAt, saveFails }) => {
+  "keeps completed-run diagnostics and repeat subsets after quarantine metadata failure (scan=$scan, iteration=$failAt)",
+  async ({ scan, failAt, saveFails }) => {
     const root = await fixture();
     const lines: string[] = [];
     const store = new FileRunStore(root);
@@ -1324,7 +1325,9 @@ it.each([
         throw new Error("postgresql://synthetic-token@example.test/private");
       return { quarantined: false };
     });
-    if (blocked) {
+    if (scan === "write-failed")
+      vi.spyOn(store, "recordArtifactScan").mockRejectedValue(new Error("synthetic-scan-token"));
+    if (scan === "blocked") {
       const finish = store.finishRun.bind(store);
       vi.spyOn(store, "finishRun").mockImplementation(async (id, result) => {
         await finish(id, result);
@@ -1365,8 +1368,10 @@ it.each([
     expect(saveRepeat.mock.calls[0]![1].runs).toHaveLength(failAt);
     expect(lines.join("\n")).toContain("quarantine metadata was not saved");
     expect(lines.join("\n")).toContain(`${failAt}/3 completed`);
-    expect(lines.join("\n")).not.toMatch(/postgresql:|synthetic-token/);
-    if (blocked) {
+    expect(lines.join("\n")).not.toMatch(/postgresql:|synthetic-(token|scan-token)/);
+    if (scan === "write-failed")
+      expect(lines.join("\n")).toContain("could not complete and record the artifact scan");
+    if (scan !== "passed") {
       expect(lines.join("\n")).toContain("artifact sharing blocked");
       expect(lines.join("\n")).not.toContain(join(root, "runs", saved.run.id));
     } else expect(lines.join("\n")).toContain(join(root, "runs", saved.run.id));
