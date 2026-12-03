@@ -33,6 +33,13 @@ describe("flow loader", () => {
       join(dir, "another.flow.yaml"),
       valid.replace("key: demo", "key: another") + "covers: [report]\n"
     );
+    const brokenYaml = join(dir, "broken.flow.yaml");
+    const brokenTypeScript = join(dir, "broken.flow.ts");
+    await writeFile(brokenYaml, "key: [\n");
+    await writeFile(
+      brokenTypeScript,
+      'import { defineFlow } from "@corvo/qa-engine";\nexport default defineFlow({ key: makeKey() });\n'
+    );
     await mkdir(join(dir, "nested"));
     await writeFile(
       join(dir, "nested/_suite.yaml"),
@@ -53,6 +60,10 @@ describe("flow loader", () => {
         ],
       },
     });
+    await expect(loadFlow(brokenYaml, root)).rejects.toThrow(/broken\.flow\.yaml:\d+:\d+/);
+    await expect(loadFlow(brokenTypeScript, root)).rejects.toThrow(
+      "key: declarative flows only accept literals"
+    );
     await writeFile(file, valid + "covers: [undefined]\n");
     await expect(loadFlow(file, root)).rejects.toThrow(
       'covers[0]: unknown acceptance id "undefined"'

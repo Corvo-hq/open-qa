@@ -156,6 +156,9 @@ export function compile(
   const expanded = expandActorCount(inputFlow, fail);
   if (issues.length) throw new CompileError(issues, source);
   const flow = expanded.flow;
+  const coveredAcceptance = acceptance?.criteria
+    .filter(({ id }) => flow.covers?.includes(id))
+    .map(({ id, text }) => ({ id, text }));
   for (const [view, spec] of Object.entries(flow.views))
     if (spec.surface === "discord" && !spec.chat)
       fail(["views", view, "chat"], "Discord views require chat");
@@ -337,9 +340,8 @@ export function compile(
         .update(
           canonical({
             version: flow.version,
-            ...(flow.covers?.length && { covers: [...new Set(flow.covers)] }),
             ...(flow.traceability && { traceability: flow.traceability }),
-            ...(acceptance && { acceptance: structuredClone(acceptance) }),
+            ...(coveredAcceptance?.length && { acceptance: coveredAcceptance }),
             actor: lane.spec,
             step: {
               ...meaning,

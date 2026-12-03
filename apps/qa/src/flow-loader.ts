@@ -36,14 +36,19 @@ async function rejectSymlinks(root: string, file: string): Promise<void> {
   }
 }
 type RevisionSource = FlowSource & { content: string; revision: DefinitionRevision };
-async function readSource(file: string, root: string): Promise<RevisionSource> {
+async function readSourceContent(file: string, root: string): Promise<string> {
   await rejectSymlinks(root, file);
-  const content = await readFile(file, "utf8");
-  const source = file.endsWith(".flow.ts")
+  return readFile(file, "utf8");
+}
+function parseSource(file: string, content: string): FlowSource {
+  return file.endsWith(".flow.ts")
     ? parseTypeScriptSource(file, content)
     : parseYamlSource(file, content);
+}
+async function readSource(file: string, root: string): Promise<RevisionSource> {
+  const content = await readSourceContent(file, root);
   return {
-    ...source,
+    ...parseSource(file, content),
     content,
     revision: {
       source: relative(root, file),
@@ -291,8 +296,14 @@ async function coveringFlows(qaRoot: string, directory: string) {
     let current = dirname(file);
     while (current !== directory && !nested.has(current)) current = dirname(current);
     if (current !== directory) continue;
-    const source = await readSource(file, qaRoot);
-    const value = source.value;
+    const content = await readSourceContent(file, qaRoot);
+    let value: unknown;
+    try {
+      value = parseSource(file, content).value;
+    } catch {
+      // Flow validation reports this diagnostic when the file itself is selected.
+      continue;
+    }
     if (!value || typeof value !== "object" || !("key" in value) || typeof value.key !== "string")
       continue;
     const covers = coversSchema.safeParse("covers" in value ? value.covers : []);
