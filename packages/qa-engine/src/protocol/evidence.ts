@@ -36,12 +36,21 @@ export const captureEvidenceResponseSchema = z.strictObject({
   screenshots: z.array(evidenceScreenshotSchema).max(8).optional(),
 });
 export const MAX_STEP_EVIDENCE_EVENTS = 256;
+const evidenceEventKindSchema = z.enum([
+  "action",
+  "expect_result",
+  "console",
+  "page_error",
+  "page_crash",
+  "network",
+]);
 export const evidenceBundleSchema = z.strictObject({
   schemaVersion: z.literal(1),
   actor: idSchema,
   step: idSchema,
   method: z.enum(["agent", "replay"]),
   events: z.array(jsonObjectSchema).max(MAX_STEP_EVIDENCE_EVENTS),
+  omittedEvents: z.partialRecord(evidenceEventKindSchema, z.number().int().positive()).optional(),
   views: z.array(evidenceViewSchema).max(8),
   screenshots: z.array(evidenceScreenshotSchema).max(16).optional(),
   incomplete: z.boolean(),

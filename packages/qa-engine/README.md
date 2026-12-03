@@ -315,6 +315,24 @@ Plans the conductor cannot run are rejected before anything is provisioned: step
 
 Later hook params, step instructions and expectations resolve `{{vars.name}}` and nested paths against the merged vars, and `{{vars.<actor>.<name>}}` against that actor's blackboard vars (a hook var named like an actor that saved vars is an error); an unknown path fails explicitly. A retry starts with fresh vars. The host adapter in `apps/qa/src/hooks/` loads TypeScript hooks, handles `browser.signIn` and caches email OTP sessions outside the engine. `FakeHooks` records context snapshots and accepts a handler that can return a `HookResult`; `FakeStage.openRequests` retains private requests for assertions, while its views and events omit storageState.
 
+### Reviewer evidence
+
+Each step's evidence retains up to 256 events and 96,000 characters of event JSON.
+Actions, assertion results, page errors and crashes, console errors and failed
+requests take priority. The bundle also carries captured views and screenshots in
+their own fields. The full event log retains the original events.
+
+The evidence combines network requests within a step by view, method, URL and
+outcome, including requests separated by actions or assertions. A repeated request
+uses `seq` for its first sequence, `lastSeq` for its last sequence, `occurrences`
+for the number of requests, and `maxMs` for the slowest duration.
+
+If those summaries still exceed the event budget, the collector keeps the first
+and last background requests and console messages that fit alongside the
+higher-priority evidence. `omittedEvents` gives the number of omitted original
+events by kind. Event overflow makes a bundle incomplete only if it drops
+higher-priority evidence. The reviewer request still has a 256,000-character limit.
+
 ### Lanes, blackboard and deadlock
 
 Every user actor's lane runs as its own task. Before each step the lane waits in `LaneScheduler` (`src/lane-scheduler.ts`) until the step's `after` steps have passed and its signal `wait_for` (`<actor>.<signal>`) has been sent; only then is `step_started` logged, so step times show which lanes really ran together. The conductor is the mediator: lanes never talk to each other, and every wait goes through its state. A step with a condition `wait_for` starts, then polls `StageClient.expect` every `waitForPollMs` (default 1000) until the condition holds, within the step's `within` deadline, before its turn.

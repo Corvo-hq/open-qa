@@ -1,6 +1,6 @@
 import { hasAgentReviewFailure, incompleteReview, reviewerVerdict } from "./reviewer";
 import { prepareVisualEvidence, evidenceImageCount } from "./visual-evidence";
-import { MAX_ASSESSMENT_IMAGES, MAX_STEP_EVIDENCE_EVENTS } from "./protocol";
+import { MAX_ASSESSMENT_IMAGES } from "./protocol";
 import { reviewerResultSchema } from "./protocol";
 import { StaleLeaseError } from "./stale-lease";
 import {
@@ -88,13 +88,13 @@ import {
   type RunState,
 } from "./run-state";
 import { createStepState, transitionStep, type StepState } from "./step-state";
+import { StepEvidence } from "./step-evidence";
 
 export const DEFAULT_STEP_TIMEOUT_MS = 5 * 60_000;
 const DEFAULT_EVENT_GRACE_MS = 1_000;
 const DEFAULT_STOP_TIMEOUT_MS = 30_000;
 const DEFAULT_CACHE_WRITE_TIMEOUT_MS = 1_000;
 const DEFAULT_ACTION_EVENTS_TIMEOUT_MS = 10_000;
-const MAX_STEP_EVIDENCE_CHARS = 96_000;
 const MAX_ACTION_DELIVERY_DIAGNOSTIC_CALLS = 10;
 const DEFAULT_WAIT_FOR_POLL_MS = 1_000;
 const PROGRAM_VIEW_TOOLS: readonly string[] = [
@@ -230,12 +230,6 @@ function stageViewIds(lanes: readonly ExecutionLane[]): (actor: string, view: st
 }
 
 type TurnEnd = Extract<AgentEvent, { kind: "turn_end" }>;
-type EvidenceEvent = RunEvent & {
-  occurrences?: number;
-  lastSeq?: number;
-  lastT?: number;
-  maxMs?: number;
-};
 interface CacheWrite {
   actor: string;
   step: string;
@@ -289,9 +283,7 @@ class Attempt {
   private readonly steps: StepState[] = [];
   // The compiled steps behind `steps`, in the same order.
   private readonly executed: CompiledStep[] = [];
-  private readonly evidenceEvents = new Map<string, EvidenceEvent[]>();
-  private readonly evidenceOverflow = new Set<string>();
-  private readonly evidenceGroupStart = new Map<string, number>();
+  private readonly stepEvidence = new Map<string, StepEvidence>();
   private readonly judgeInputs = new Map<string, { condition: string; evidence: EvidenceBundle }>();
   private readonly judgeResults = new Map<string, JudgeResult>();
   private readonly reviewInputs = new Map<string, ReviewEvidence["steps"][number]>();
@@ -1940,67 +1932,12 @@ class Attempt {
       )
     )
       return;
-    if (
-      !["action", "expect_result", "console", "page_error", "page_crash", "network"].includes(
-        event.kind
-      )
-    )
-      return;
-    const events = this.evidenceEvents.get(event.step) ?? [];
-    const control =
-      event.kind === "action" &&
-      ["step_done", "step_blocked", "vars_set", "vars_get", "signal_send", "arm"].includes(
-        event.tool
-      );
-    if (event.kind === "action" || event.kind === "expect_result")
-      this.evidenceGroupStart.set(event.step, events.length + (control ? 0 : 1));
-    if (control) return;
-    if (
-      event.kind === "network" &&
-      event.error === undefined &&
-      event.status !== undefined &&
-      event.status >= 200 &&
-      event.status < 400
-    ) {
-      const previous = events
-        .slice(this.evidenceGroupStart.get(event.step) ?? 0)
-        .find(
-          (item) =>
-            item.kind === "network" &&
-            item.error === undefined &&
-            item.view === event.view &&
-            item.method === event.method &&
-            item.url === event.url &&
-            item.status === event.status
-        );
-      if (previous?.kind === "network") {
-        const summary = {
-          ...previous,
-          occurrences: (previous.occurrences ?? 1) + 1,
-          lastSeq: event.seq,
-          lastT: event.t,
-          maxMs: Math.max(previous.maxMs ?? previous.ms, event.ms),
-        };
-        if (
-          JSON.stringify(events).length +
-            JSON.stringify(summary).length -
-            JSON.stringify(previous).length >
-          MAX_STEP_EVIDENCE_CHARS
-        )
-          this.evidenceOverflow.add(event.step);
-        else Object.assign(previous, summary);
-        return;
-      }
+    let evidence = this.stepEvidence.get(event.step);
+    if (!evidence) {
+      evidence = new StepEvidence();
+      this.stepEvidence.set(event.step, evidence);
     }
-    if (
-      events.length >= MAX_STEP_EVIDENCE_EVENTS ||
-      JSON.stringify([...events, event]).length > MAX_STEP_EVIDENCE_CHARS
-    ) {
-      this.evidenceOverflow.add(event.step);
-      return;
-    }
-    events.push(structuredClone(event));
-    this.evidenceEvents.set(event.step, events);
+    evidence.add(event);
   }
 
   private async captureStepInput(
@@ -2014,7 +1951,7 @@ class Attempt {
     const sendImages =
       (step.judge !== undefined && this.deps.judgeScreenshots !== false) ||
       (!!this.deps.reviewer && this.deps.reviewerScreenshots !== false);
-    let incomplete = this.evidenceOverflow.has(step.id);
+    let incomplete = false;
     if (lane.views.length) {
       try {
         if (!this.stage?.captureEvidence) throw new Error("Evidence collection is unavailable");
@@ -2055,14 +1992,16 @@ class Attempt {
           }));
       }
     }
-    incomplete ||= !views.length && !this.evidenceEvents.get(step.id)?.length;
+    const retained = this.stepEvidence.get(step.id)?.snapshot();
+    incomplete ||= !!retained?.incomplete || (!views.length && !retained?.events.length);
     // Freeze both variables and observations before a later step changes either.
     const evidence: EvidenceBundle = this.redactor.json({
       schemaVersion: 1,
       actor: lane.actor,
       step: step.id,
       method: this.replayed.has(step.id) ? "replay" : "agent",
-      events: this.evidenceEvents.get(step.id) ?? [],
+      events: retained?.events ?? [],
+      ...(retained?.omittedEvents && { omittedEvents: retained.omittedEvents }),
       views,
       incomplete,
     });
@@ -2101,8 +2040,7 @@ class Attempt {
           }),
         },
       });
-    this.evidenceEvents.delete(step.id);
-    this.evidenceGroupStart.delete(step.id);
+    this.stepEvidence.delete(step.id);
   }
 
   private async review(external?: AbortSignal): Promise<void> {
