@@ -512,9 +512,11 @@ WHERE channel LIKE 'event-%'
 
 The built-in adapter sends JSON over HTTPS with a five-second deadline and refuses
 redirects. Supply the URL and a secret of at least 32 UTF-8 bytes through trusted
-deployment configuration. The adapter omits the destination and signing secret
-from stored receipts, errors and reports. Delivery succeeds on an HTTP `2xx`
-response. Other outcomes use the queue retry policy.
+deployment configuration. Restrict destination configuration to deployment operators
+and reject destination URLs from project files, submission data and other user input.
+The adapter omits the destination and signing secret from stored receipts, errors and
+reports. Delivery succeeds on an HTTP `2xx` response. Other outcomes use the queue retry
+policy.
 
 The adapter sends `X-Open-QA-Timestamp` in Unix seconds and `X-Open-QA-Signature`
 as `v1=` followed by lowercase HMAC-SHA256 hex. The signed message is the ASCII
