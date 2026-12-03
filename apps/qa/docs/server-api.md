@@ -227,18 +227,24 @@ probes remain **待 orch 實跑** with the deployment composition.
 ## Failure classification and human labels
 
 `startQaServer` binds a project-scoped `PgClassificationStore`. Direct app assembly
-must inject `classifications(project)`. Apply migration
-`0008_classification_labels.sql` first; the existing run classification column
-holds the category, run metadata retains the complete automatic/human decision,
-and `qa.classification_labels` appends each correction with its original prediction.
+must inject `classifications(project)`. Apply migration `0018_classification_registry`
+before deploying these readers and writers. Run metadata retains the complete
+automatic or human decision. `qa.classification_labels` retains each correction
+with its original prediction. See [failure classification](classification.md)
+for registry configuration and upgrades.
 
 - `GET /projects/:project/runs/:id/classification` requires `read` and returns
-  `{ classification: null | { category, confidence, reason, source }, labels: [...] }`.
+  `{ classification, labels }`. Older values retain their recorded category.
+  New decisions include the taxonomy identity and review axes. A decision can
+  have `category: null` when it needs review.
 - `PATCH /projects/:project/runs/:id/classification` requires `review`, a verified
   **human** identity and `X-QA-Request: 1`. Body is strictly
-  `{ "category": "test-case", "reason": "Intentional UI change" }`. Categories are
-  product-bug/test-case/env/flaky/agent; reason is trimmed, nonempty and <=2,000
-  characters. Client-supplied modifier/time/prediction fields are rejected.
+  `{ "category": "test-case", "reason": "Intentional UI change" }` with optional
+  `taxonomy: { project, version }`, `origin`, `cause` and `flakiness`. The category
+  must be active for the authorized project and any supplied identity must match
+  its active version. Invalid membership or identity returns 400. The reason is
+  trimmed, nonempty and at most 2,000 characters. The server supplies modifier,
+  time and prediction fields.
   Only failed/error runs are eligible (409 otherwise); missing/cross-project runs
   return 404. The response is the complete updated record.
 
