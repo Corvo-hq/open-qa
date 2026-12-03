@@ -150,12 +150,12 @@ it.each(["{", "null", "{}", '{"version":22}', '{"version":""}'])(
   }
 );
 
-it("writes v6 with independent agent placement and immutable target revisions", () => {
+it("writes v7 with independent agent placement and immutable target revisions", () => {
   const request = input();
-  expect(captureExecutionSnapshot(request).schemaVersion).toBe(6);
+  expect(captureExecutionSnapshot(request).schemaVersion).toBe(7);
   request.config.targets!.local.revision = "a".repeat(40);
   expect(captureExecutionSnapshot(request)).toMatchObject({
-    schemaVersion: 6,
+    schemaVersion: 7,
     target: { revision: "a".repeat(40) },
     declared: { agentAt: "host", modelAccess: "login" },
   });
@@ -168,7 +168,7 @@ it("keeps target revision alongside stage env access in v6", () => {
   request.placement = "e2b";
   request.modelAccess = "env";
   expect(captureExecutionSnapshot(request)).toMatchObject({
-    schemaVersion: 6,
+    schemaVersion: 7,
     target: { revision: "b".repeat(40) },
     declared: { agentAt: "stage", placement: "e2b", modelAccess: "env" },
   });
@@ -178,7 +178,7 @@ it("captures the effective USD limit before starting a local Pi healing run", ()
   const request = input();
   request.plan.budget = { actions: 50, minutes: 3, usd: 1 };
   expect(captureExecutionSnapshot(request)).toMatchObject({
-    schemaVersion: 6,
+    schemaVersion: 7,
     effective: { budget: { actions: 50, minutes: 3, usd: 1 } },
   });
 });
@@ -188,7 +188,7 @@ it("records configured heal identity separately in v6 and redacts its free-text 
   request.config.heal = { runtime: "pi", model: "demo-secret-model" };
   request.systemSecrets = ["secret"];
   expect(captureExecutionSnapshot(request)).toMatchObject({
-    schemaVersion: 6,
+    schemaVersion: 7,
     declared: {
       runtime: "claude-code",
       modelAccess: "login",

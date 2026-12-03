@@ -85,6 +85,8 @@ export const resultNotifications = qa.table(
     projectId: project(),
     batchId: text("batch_id").notNull(),
     channel: text("channel").notNull(),
+    kind: text("kind"),
+    provider: text("provider"),
     context: jsonb("context").notNull(),
     completedAt: timestamp("completed_at", { withTimezone: true }),
     abandonedAt: timestamp("abandoned_at", { withTimezone: true }),
@@ -97,7 +99,15 @@ export const resultNotifications = qa.table(
       columns: [t.projectId, t.batchId],
       foreignColumns: [batches.projectId, batches.id],
     }),
-    check("result_notification_channel", sql`${t.channel} IN ('commit','pr','discord')`),
+    check("result_notification_channel", sql`${t.channel} ~ '^[a-z][a-z0-9-]{0,69}$'`),
+    check(
+      "result_notification_route",
+      sql`(${t.kind} IS NULL AND ${t.provider} IS NULL) OR (
+        ${t.kind} IS NOT NULL AND ${t.provider} IS NOT NULL
+        AND ${t.kind} ~ '^[a-z][a-z0-9.-]{0,63}$'
+        AND ${t.provider} ~ '^[a-z][a-z0-9-]{0,63}$'
+      )`
+    ),
     check("result_notification_attempts", sql`${t.attempts} BETWEEN 0 AND 5`),
     index("result_notifications_pending")
       .on(t.availableAt)

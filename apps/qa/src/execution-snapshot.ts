@@ -74,7 +74,7 @@ export function captureExecutionSnapshot(input: {
     zone = value ? { value, source: "machine" } : { value: "UTC", source: "fallback" };
   }
   const snapshot = executionSnapshotSchema.parse({
-    schemaVersion: 6,
+    schemaVersion: 7,
     capturedAt: Date.now(),
     projectId: config.projectId,
     timeZone: zone,
@@ -108,6 +108,7 @@ export function captureExecutionSnapshot(input: {
       placement: input.placement ?? "local-host",
       capabilities: {
         surfaces: [...new Set(Object.values(plan.views).map((view) => view.surface))],
+        providers: plan.providers ?? [],
         recording: ["rrweb"],
         levels: ["semantic", "pixel", "hybrid"],
       },
@@ -147,31 +148,27 @@ export function captureExecutionSnapshot(input: {
       "Execution snapshot contains sensitive configuration in public identity fields"
     );
   if (
-    (snapshot.schemaVersion === 5 || snapshot.schemaVersion === 6) &&
+    (snapshot.schemaVersion === 5 ||
+      snapshot.schemaVersion === 6 ||
+      snapshot.schemaVersion === 7) &&
     snapshot.declared.heal.model
   )
     snapshot.declared.heal.model = redactor.text(snapshot.declared.heal.model);
   // Only free text is masked. Never rewrite keys, enums, digests or source versions.
   const revision = (value: ExecutionSnapshot["definitions"]["suite"]) =>
     value ? { ...value, source: redactor.text(value.source) } : null;
-  return {
-    ...snapshot,
-    definitions: {
-      flow: {
-        ...snapshot.definitions.flow,
-        source: redactor.text(snapshot.definitions.flow.source),
-      },
-      suite: revision(snapshot.definitions.suite),
-      config: revision(snapshot.definitions.config),
+  snapshot.definitions = {
+    flow: {
+      ...snapshot.definitions.flow,
+      source: redactor.text(snapshot.definitions.flow.source),
     },
-    target: {
-      ...snapshot.target,
-      name: redactor.text(snapshot.target.name),
-      origin:
-        snapshot.target.origin && redactor.text(snapshot.target.origin) === snapshot.target.origin
-          ? snapshot.target.origin
-          : null,
-      allow: snapshot.target.allow.map((host) => redactor.text(host)),
-    },
+    suite: revision(snapshot.definitions.suite),
+    config: revision(snapshot.definitions.config),
   };
+  const { target: snapshotTarget } = snapshot;
+  snapshotTarget.name = redactor.text(snapshotTarget.name);
+  if (snapshotTarget.origin && redactor.text(snapshotTarget.origin) !== snapshotTarget.origin)
+    snapshotTarget.origin = null;
+  snapshotTarget.allow = snapshotTarget.allow.map((host) => redactor.text(host));
+  return snapshot;
 }

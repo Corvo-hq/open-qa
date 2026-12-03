@@ -1003,7 +1003,7 @@ describe.skipIf(!fixture)(integrationSuite, () => {
       await db!.pool.query(`DROP DATABASE ${database}`);
     }
   });
-  it.each([0, 6, 13, 14, 15])(
+  it.each([0, 6, 13, 14, 15, 16])(
     "upgrades schema index %d additively and keeps its explicit-column writes working",
     async (lastMigration) => {
       const database = `upgrade_${randomUUID().replaceAll("-", "")}`;
@@ -1018,7 +1018,7 @@ describe.skipIf(!fixture)(integrationSuite, () => {
           await readFile(join(migrationsFolder, "meta/_journal.json"), "utf8")
         );
         const entries = journal.entries;
-        expect(entries.at(-1)).toMatchObject({ idx: 16, tag: "0016_open_qa_classification" });
+        expect(entries.at(-1)).toMatchObject({ idx: 17, tag: "0017_provider_notifications" });
         expect(entries.at(-1).when).toBeGreaterThan(
           Math.max(...entries.slice(0, -1).map((entry: { when: number }) => entry.when))
         );
@@ -1077,8 +1077,8 @@ describe.skipIf(!fixture)(integrationSuite, () => {
               "INSERT INTO qa.flow_statuses(project_id,flow,latest_repeat) VALUES('compat',$1,$2)",
               [`repeat-${index}`, repeat]
             );
-          const next = entries.at(-1)!;
-          journal.entries = entries;
+          const next = entries[lastMigration + 1];
+          journal.entries = entries.slice(0, lastMigration + 2);
           await writeFile(join(folder, "meta/_journal.json"), JSON.stringify(journal));
           const sql = await readFile(join(migrationsFolder, `${next.tag}.sql`), "utf8");
           await writeFile(

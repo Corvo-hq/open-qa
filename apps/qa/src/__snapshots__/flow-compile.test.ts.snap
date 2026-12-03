@@ -88,6 +88,14 @@ exports[`compiles the changelog handbook example 1`] = `
   ],
   "name": "訪客從首頁看到最新的 changelog",
   "prod": "safe",
+  "providers": [
+    {
+      "id": "web",
+      "kind": "surface",
+      "provider": "open-qa",
+      "version": "1.0.0",
+    },
+  ],
   "record": [],
   "story": "身為還沒註冊的訪客，我想知道 Sample app 最近改了什麼，
 所以會從首頁找到 changelog，看最新一則的說明和示意圖。
@@ -265,6 +273,26 @@ exports[`compiles the single-alert handbook example 1`] = `
   ],
   "name": "告警送到值班的人",
   "prod": "never",
+  "providers": [
+    {
+      "id": "web",
+      "kind": "surface",
+      "provider": "open-qa",
+      "version": "1.0.0",
+    },
+    {
+      "id": "telegram",
+      "kind": "surface",
+      "provider": "open-qa",
+      "version": "1.0.0",
+    },
+    {
+      "id": "testapp",
+      "kind": "surface",
+      "provider": "open-qa",
+      "version": "1.0.0",
+    },
+  ],
   "record": [],
   "story": "我負責值班。客戶服務出錯時，我要在 Telegram 收到 Sample app 的告警卡片，
 點進去能在網頁上看到 Sample app 正在調查，摘要說得出可能的原因。

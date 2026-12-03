@@ -7,7 +7,8 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import type { Executor, ProvisionSpec, StageHandle } from "@corvo/qa-engine";
-import type { SystemConfig } from "@corvo/qa-engine/protocol";
+import type { z } from "zod";
+import type { accessHeadersSchema, SystemConfig } from "@corvo/qa-engine/protocol";
 import { HttpStageClient } from "./http-stage-client";
 import { stageEnvironment } from "./stage-environment";
 
@@ -23,6 +24,7 @@ export interface LocalHostExecutorOptions {
     allowedHosts?: string[];
     targetOrigin?: string;
     access?: { origin: string; clientId: string; clientSecret: string };
+    accessHeaders?: z.infer<typeof accessHeadersSchema>;
     permissions: Record<string, string[]>;
   };
   startupTimeoutMs?: number;
@@ -80,9 +82,12 @@ export class LocalHostExecutor implements Executor {
         cwd: directory,
         env: {
           ...stageEnvironment(),
+          OPEN_QA_PROVIDER_MODULES:
+            process.env.OPEN_QA_STAGE_PROVIDER_MODULES ?? process.env.OPEN_QA_PROVIDER_MODULES,
           QA_STAGE_CONFIG: JSON.stringify({
             host: "127.0.0.1",
             port: 0,
+            providers: spec.providers,
             dir: directory,
             conductorToken,
             actorTokens,

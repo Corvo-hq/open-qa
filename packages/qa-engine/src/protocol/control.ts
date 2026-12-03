@@ -110,6 +110,13 @@ export const openViewRequestSchema = z.discriminatedUnion("type", [
   z.strictObject({
     actor: idSchema,
     view: idSchema,
+    type: z.literal("provider"),
+    surface: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/),
+    url: z.url(),
+  }),
+  z.strictObject({
+    actor: idSchema,
+    view: idSchema,
     type: z.literal("rendered"),
     template: z.enum(["chat", "email", "telegram"]),
     email: z.strictObject({ address: z.email() }).optional(),

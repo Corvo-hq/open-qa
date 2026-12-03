@@ -1,7 +1,15 @@
 import { createHash } from "node:crypto";
 import type { PoolClient } from "pg";
 import { z } from "zod";
-import type { BatchSummary } from "@corvo/qa-engine";
+import {
+  notificationKindSchema,
+  type BatchSummary,
+  type NotificationEvent,
+  type NotificationKind,
+  type NotificationProvider,
+  type ProviderRegistry,
+} from "@corvo/qa-engine";
+import { publicReportUrl } from "../public-report-url";
 import { verdictSchema } from "@corvo/qa-engine/protocol";
 import { QaDatabase, publicId } from "../db/database";
 import { drainQuarantineNotifications } from "./quarantine-notifications";
@@ -16,7 +24,16 @@ import {
 
 export interface ResultNotificationOptions {
   projects: readonly string[];
-  transports: (projectId: string) => ResultTransports;
+  transports?: (projectId: string) => ResultTransports;
+  notifications?: Readonly<
+    Record<
+      string,
+      {
+        registry: ProviderRegistry;
+        routes: Partial<Record<NotificationKind, readonly string[]>>;
+      }
+    >
+  >;
   onError?: (message: string) => void;
   presentation: (
     projectId: string,
@@ -27,7 +44,26 @@ export interface ResultNotificationOptions {
     runs: Readonly<Record<string, { reportUrl?: string; replayUrl?: string }>>;
   }>;
 }
-type Pending = { project_id: string; batch_id: string; channel: ResultChannel; source: string };
+type Pending = {
+  project_id: string;
+  batch_id: string;
+  channel: string;
+  source: string | null;
+  kind: string | null;
+  provider: string | null;
+};
+type NotificationRun = {
+  id: string;
+  flow: string;
+  verdict: unknown;
+  quarantined: number;
+  error_reason: "budget" | null;
+};
+type Route = { kind: NotificationKind; provider: string; channel: string };
+type Presentation = Awaited<ReturnType<ResultNotificationOptions["presentation"]>>;
+function receiptId(...parts: string[]) {
+  return createHash("sha256").update(JSON.stringify(parts)).digest("hex");
+}
 type DeliveryFailure = { attempts: number; abandoned: boolean; flow?: string };
 // Keep this cap aligned with the persisted attempts constraint (migration 0011).
 export const RESULT_DELIVERY_MAX_ATTEMPTS = 5;
@@ -43,19 +79,38 @@ const terminal = `EXISTS (SELECT 1 FROM qa.runs r WHERE r.project_id=n.project_i
   )`;
 
 export class PgResultNotifications {
+  private readonly routes = new Map<string, Map<string, Route>>();
+  private readonly registries = new Map<string, ProviderRegistry>();
+
   constructor(
     private readonly db: QaDatabase,
     private readonly options: ResultNotificationOptions
   ) {
     if (!z.array(publicId).min(1).safeParse(options.projects).success)
       throw new Error("Invalid result notification projects");
+    for (const [project, configuration] of Object.entries(options.notifications ?? {})) {
+      if (!options.projects.includes(project))
+        throw new Error("Unknown result notification project");
+      this.registries.set(project, configuration.registry);
+      const routes = new Map<string, Route>();
+      for (const [event, ids] of Object.entries(configuration.routes)) {
+        const kind = notificationKindSchema.parse(event);
+        for (const id of ids) {
+          const provider = configuration.registry.notification(id);
+          const channel = `event-${receiptId(kind, provider.id)}`;
+          if (routes.has(channel)) throw new Error(`Duplicate notification route: ${kind}/${id}`);
+          routes.set(channel, { kind, provider: provider.id, channel });
+        }
+      }
+      this.routes.set(project, routes);
+    }
   }
   // Only trusted trigger assembly calls this; it is deliberately absent from the public submission API.
-  async enqueue(projectId: string, batchId: string, context: ResultContext): Promise<void> {
+  async enqueue(projectId: string, batchId: string, context?: ResultContext): Promise<void> {
     try {
       if (!this.options.projects.includes(projectId)) throw new Error("Unknown project");
       publicId.parse(batchId);
-      context = resultContextSchema.parse(context);
+      if (context !== undefined) context = resultContextSchema.parse(context);
       await this.db.transaction(async (client) => {
         const batch = await client.query<{ commit: string | null; target: string | null }>(
           "SELECT commit,target FROM qa.batches WHERE project_id=$1 AND id=$2 FOR UPDATE",
@@ -63,19 +118,28 @@ export class PgResultNotifications {
         );
         if (
           !batch.rows[0] ||
-          (batch.rows[0].commit && batch.rows[0].commit !== context.commit) ||
-          (batch.rows[0].target && batch.rows[0].target !== context.target)
+          (context && batch.rows[0].commit && batch.rows[0].commit !== context.commit) ||
+          (context && batch.rows[0].target && batch.rows[0].target !== context.target)
         )
           throw new Error("Batch context mismatch");
-        const mismatch = await client.query(
-          "SELECT channel FROM qa.result_notifications WHERE project_id=$1 AND batch_id=$2 AND context<>$3::jsonb",
-          [projectId, batchId, context]
-        );
-        if (mismatch.rowCount) throw new Error("Result context already registered");
-        for (const channel of resultChannels(context))
+        if (context) {
+          const mismatch = await client.query(
+            "SELECT channel FROM qa.result_notifications WHERE project_id=$1 AND batch_id=$2 AND channel IN ('commit','pr','discord') AND context<>$3::jsonb",
+            [projectId, batchId, context]
+          );
+          if (mismatch.rowCount) throw new Error("Result context already registered");
+          for (const channel of resultChannels(context))
+            await client.query(
+              `INSERT INTO qa.result_notifications(project_id,batch_id,channel,kind,provider,context)
+               VALUES($1,$2,$3,'batch.completed',$3,$4) ON CONFLICT DO NOTHING`,
+              [projectId, batchId, channel, context]
+            );
+        }
+        for (const { channel, kind, provider } of this.routes.get(projectId)?.values() ?? [])
           await client.query(
-            "INSERT INTO qa.result_notifications(project_id,batch_id,channel,context) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING",
-            [projectId, batchId, channel, context]
+            `INSERT INTO qa.result_notifications(project_id,batch_id,channel,kind,provider,context)
+             VALUES($1,$2,$3,$4,$5,'{}') ON CONFLICT DO NOTHING`,
+            [projectId, batchId, channel, kind, provider]
           );
       });
     } catch {
@@ -104,6 +168,7 @@ export class PgResultNotifications {
         reportUrl: presentation.runs[run.id]?.reportUrl,
       })),
     };
+    if (!this.options.transports) throw new Error("Missing legacy notification transports");
     const notifier = resultNotifiers(
       row.project_id,
       { ...context, checkContext: context.checkContext ?? "open-qa/smoke" },
@@ -117,10 +182,61 @@ export class PgResultNotifications {
           ])
         ),
       }
-    )[row.channel];
+    )[row.channel as ResultChannel];
     if (!notifier) throw new Error("Notification channel mismatch");
     await notifier.notify(summary);
   }
+  private async deliverEvent(row: Pending, runs: NotificationRun[]) {
+    const registry = this.registries.get(row.project_id);
+    const kind = notificationKindSchema.parse(row.kind);
+    if (!registry || !row.provider || row.channel !== `event-${receiptId(kind, row.provider)}`)
+      throw new Error("Missing notification route");
+    const provider: NotificationProvider = registry.notification(row.provider);
+    const selected =
+      kind === "flow.failed"
+        ? runs.filter((run) => run.verdict === "failed" || run.verdict === "error")
+        : runs;
+    if (!selected.length) return;
+    const presentation: Presentation = await this.options.presentation(
+      row.project_id,
+      row.batch_id,
+      selected.map((run) => run.id)
+    );
+    const event: NotificationEvent = {
+      version: 1,
+      id: receiptId(row.project_id, row.batch_id, kind, provider.id),
+      kind,
+      project: row.project_id,
+      batch: row.batch_id,
+      flows: selected.map((run) => ({
+        flow: run.flow,
+        run: run.id,
+        verdict: verdictSchema.parse(run.verdict),
+        quarantined: Boolean(run.quarantined),
+        links: {
+          report: publicReportUrl(presentation.runs[run.id]?.reportUrl, presentation.publicOrigins),
+          replay: publicReportUrl(presentation.runs[run.id]?.replayUrl, presentation.publicOrigins),
+        },
+      })),
+    };
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        provider.deliver(event, controller.signal),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            controller.abort();
+            reject(new Error("QA result delivery timed out"));
+          }, 5000);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+      controller.abort();
+    }
+  }
+
   private async summarizeFlows(client: PoolClient, row: Pending) {
     await client.query(
       `UPDATE qa.result_notifications n SET
@@ -277,16 +393,16 @@ export class PgResultNotifications {
   async drain(): Promise<void> {
     try {
       const pending = await this.db.pool.query<Pending>(
-        `SELECT n.project_id,n.batch_id,n.channel,n.context->>'source' AS source FROM qa.result_notifications n
+        `SELECT n.project_id,n.batch_id,n.channel,n.kind,n.provider,n.context->>'source' AS source FROM qa.result_notifications n
         JOIN qa.batches b ON b.project_id=n.project_id AND b.id=n.batch_id
-        WHERE n.project_id=ANY($1::text[]) AND n.completed_at IS NULL AND n.abandoned_at IS NULL AND (n.context->>'source'='new-flow' OR n.attempts<${RESULT_DELIVERY_MAX_ATTEMPTS})
+        WHERE n.project_id=ANY($1::text[]) AND n.completed_at IS NULL AND n.abandoned_at IS NULL AND ((n.channel='pr' AND n.context->>'source'='new-flow') OR n.attempts<${RESULT_DELIVERY_MAX_ATTEMPTS})
         AND n.available_at<=clock_timestamp() AND ${terminal}
         ORDER BY b.created_at DESC,b.id DESC,n.channel LIMIT 100`,
         [this.options.projects]
       );
       let failed = false;
       for (const row of pending.rows) {
-        if (row.source === "new-flow") {
+        if (row.channel === "pr" && row.source === "new-flow") {
           if ((await this.drainNewFlows(row)).length) failed = true;
           continue;
         }
@@ -300,8 +416,9 @@ export class PgResultNotifications {
             key
           );
           if (!locked.rows[0]) return true;
-          const context = resultContextSchema.parse(locked.rows[0].context);
-          if (context.source === "pr-label") {
+          const generic = row.channel.startsWith("event-");
+          const context = generic ? undefined : resultContextSchema.parse(locked.rows[0].context);
+          if (row.channel === "pr" && context?.source === "pr-label") {
             const lock = await client.query<{ ok: boolean }>(
               "SELECT pg_try_advisory_xact_lock(hashtextextended($1,1045)) AS ok",
               [
@@ -341,13 +458,7 @@ export class PgResultNotifications {
           }
           try {
             // Only the final attempt contributes to the batch verdict; queued retries block the whole batch above.
-            const runs = await client.query<{
-              id: string;
-              flow: string;
-              verdict: unknown;
-              quarantined: number;
-              error_reason: "budget" | null;
-            }>(
+            const runs = await client.query<NotificationRun>(
               `SELECT r.id,r.flow,r.verdict,r.error_reason,COALESCE(f.quarantined,CASE WHEN fs.status='quarantined' THEN 1 ELSE 0 END) AS quarantined FROM qa.runs r
               LEFT JOIN qa.flow_results f ON f.project_id=r.project_id AND f.execution_id=r.id
               LEFT JOIN qa.flow_statuses fs ON fs.project_id=r.project_id AND fs.flow=r.flow
@@ -356,12 +467,14 @@ export class PgResultNotifications {
               ORDER BY r.started_at,r.id`,
               [row.project_id, row.batch_id]
             );
-            await this.notifyRuns(
-              row,
-              context,
-              runs.rows.filter((run) => !run.quarantined),
-              runs.rows.filter((run) => run.quarantined).length
-            );
+            if (context)
+              await this.notifyRuns(
+                row,
+                context,
+                runs.rows.filter((run) => !run.quarantined),
+                runs.rows.filter((run) => run.quarantined).length
+              );
+            else await this.deliverEvent(row, runs.rows);
             await client.query(
               "UPDATE qa.result_notifications SET completed_at=clock_timestamp() WHERE project_id=$1 AND batch_id=$2 AND channel=$3",
               key
@@ -385,7 +498,11 @@ export class PgResultNotifications {
           if (failure) this.reportFailure(row, failure);
         }
       }
-      await drainQuarantineNotifications(this.db, this.options);
+      if (this.options.transports)
+        await drainQuarantineNotifications(this.db, {
+          ...this.options,
+          transports: this.options.transports,
+        });
       if (failed) throw new Error("QA result delivery failed");
     } catch {
       throw new Error("QA result delivery failed");

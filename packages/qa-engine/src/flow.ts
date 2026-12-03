@@ -1,3 +1,4 @@
+import { ProviderRegistry, providerIdSchema } from "./providers";
 import { judgeConfigSchema } from "./judge";
 import { z } from "zod";
 import type { ProgramContext, ProgramRun } from "./program-flow";
@@ -152,7 +153,7 @@ const actorSchema = z.strictObject({
     .positive()
     .max(MAX_ACTOR_COUNT, `actor count must be at most ${MAX_ACTOR_COUNT}`)
     .optional(),
-  tools: z.array(z.enum(["db", "logs", "github", "http"])).optional(),
+  tools: z.array(providerIdSchema).optional(),
 });
 const viewSchema = z.strictObject({
   surface: text,
@@ -216,7 +217,7 @@ export const targetSchema = z.strictObject({
         )
     )
     .min(1),
-  access: z.literal("cloudflare").optional(),
+  access: providerIdSchema.optional(),
   prodSafeOnly: z.boolean().optional(),
   systems: z
     .strictObject({
@@ -280,33 +281,26 @@ const stepSchema = z
     "step requires do, run, expect, or wait_for"
   );
 
-export const BUILTIN_SURFACES = [
-  "web",
-  "telegram",
-  "discord",
-  "email",
-  "testapp",
-  "desktop",
-] as const;
-export const flowSchema = z
-  .strictObject({
-    ...defaultsShape,
-    key: text,
-    status: z.enum(["draft", "active"]).optional(),
-    name: text,
-    story: text,
-    version: z.number().int().positive().default(1),
-    prod: z.enum(["never", "safe"]).default("never"),
-    actors: z
-      .record(text, actorSchema)
-      .refine((value) => Object.keys(value).length > 0, "at least one actor is required"),
-    views: z.record(text, viewSchema),
-    steps: z.array(stepSchema).default([]),
-    run: z
-      .custom<ProgramRun>((value) => typeof value === "function", "run must be a function")
-      .optional(),
-  })
-  .superRefine((flow, ctx) => {
+const flowDeclarationSchema = z.strictObject({
+  ...defaultsShape,
+  key: text,
+  status: z.enum(["draft", "active"]).optional(),
+  name: text,
+  story: text,
+  version: z.number().int().positive().default(1),
+  prod: z.enum(["never", "safe"]).default("never"),
+  actors: z
+    .record(text, actorSchema)
+    .refine((value) => Object.keys(value).length > 0, "at least one actor is required"),
+  views: z.record(text, viewSchema),
+  steps: z.array(stepSchema).default([]),
+  run: z
+    .custom<ProgramRun>((value) => typeof value === "function", "run must be a function")
+    .optional(),
+});
+
+export function createFlowSchema(providers: ProviderRegistry) {
+  return flowDeclarationSchema.superRefine((flow, ctx) => {
     validateHealPolicy(flow, ctx);
     if (flow.run ? flow.steps.length > 0 : flow.steps.length === 0)
       ctx.addIssue({ code: "custom", path: ["steps"], message: "provide either steps or run" });
@@ -322,19 +316,25 @@ export const flowSchema = z
       if (!Object.hasOwn(choices, value))
         ctx.addIssue({ code: "custom", path, message: `unknown ${label} ${value}` });
     };
+    const checkCapability = (kind: "surface" | "tool", id: string, path: (string | number)[]) => {
+      try {
+        providers.resolve(kind, id);
+      } catch (error) {
+        ctx.addIssue({ code: "custom", path, message: (error as Error).message });
+      }
+    };
     for (const [name, view] of Object.entries(flow.views)) {
-      if (!(BUILTIN_SURFACES as readonly string[]).includes(view.surface))
-        ctx.addIssue({
-          code: "custom",
-          path: ["views", name, "surface"],
-          message: `unknown surface ${view.surface}`,
-        });
+      checkCapability("surface", view.surface, ["views", name, "surface"]);
       if (view.owner) check(view.owner, flow.actors, ["views", name, "owner"], "actor");
     }
-    for (const [name, actor] of Object.entries(flow.actors))
+    for (const [name, actor] of Object.entries(flow.actors)) {
       actor.views?.forEach((view, i) =>
         check(view, flow.views, ["actors", name, "views", i], "view")
       );
+      actor.tools?.forEach((tool, i) =>
+        checkCapability("tool", tool, ["actors", name, "tools", i])
+      );
+    }
     const checkExpect = (expect: ExpectSpec, path: (string | number)[]) => {
       for (const [kind, params] of Object.entries(expect))
         if (params.view) check(params.view, flow.views, [...path, kind, "view"], "view");
@@ -400,6 +400,8 @@ export const flowSchema = z
         checkExpect(step.wait_for, ["steps", i, "wait_for"]);
     });
   });
+}
+export const flowSchema = createFlowSchema(new ProviderRegistry());
 export type FlowSpec = z.output<typeof flowSchema>;
 export type FlowInput = z.input<typeof flowSchema>;
 
@@ -457,10 +459,17 @@ export function mergeFlowDefaults(...layers: unknown[]): unknown {
   return result;
 }
 
-export function parseFlow(input: unknown, config: unknown = {}, suite: unknown = {}): FlowSpec {
+export function parseFlow(
+  input: unknown,
+  config: unknown = {},
+  suite: unknown = {},
+  providers?: ProviderRegistry
+): FlowSpec {
   const parsedConfig = qaConfigSchema.parse(config);
   const parsedSuite = suiteSchema.parse(suite);
-  return flowSchema.parse(resolveFlowDefaults(input, parsedConfig, parsedSuite));
+  return (providers ? createFlowSchema(providers) : flowSchema).parse(
+    resolveFlowDefaults(input, parsedConfig, parsedSuite)
+  );
 }
 
 export function resolveFlowDefaults(

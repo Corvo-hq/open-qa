@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { BrowserContext, Page } from "playwright";
-import { idSchema } from "@corvo/qa-engine/protocol";
+import { accessHeadersSchema, idSchema } from "@corvo/qa-engine/protocol";
 import { targetSchema, targetAllowsUrl } from "@corvo/qa-engine";
 import { StageError } from "./drivers";
 
@@ -25,10 +25,16 @@ export const pageConfigSchema = z
         clientSecret: z.string().min(3).max(4096),
       })
       .optional(),
+    accessHeaders: accessHeadersSchema.optional(),
     headed: z.boolean().default(false),
     timeoutMs: z.number().int().min(100).max(60000).default(10000),
     permissions: z.record(idSchema, z.array(idSchema)).default({}),
   })
+  .refine(
+    (value) =>
+      !value.accessHeaders || (!value.access && value.accessHeaders.origin === value.targetOrigin),
+    "Credential headers require the exact selected target origin"
+  )
   .refine(
     (value) => value.allowedOrigins.length > 0 || !!value.allowedHosts?.length,
     "At least one allowed origin or host is required"
@@ -55,6 +61,18 @@ export function assertPageUrl(value: string, config: PageConfig): void {
     throw new StageError(403, "url_forbidden", "URL is outside the allowed origins");
 }
 
+export function credentialHeaders(config: PageConfig): Record<string, string> {
+  return {
+    "cf-access-client-id": config.access?.clientId ?? "",
+    "cf-access-client-secret": config.access?.clientSecret ?? "",
+    ...config.accessHeaders?.headers,
+  };
+}
+
+export function credentialOrigin(config: PageConfig): string | undefined {
+  return config.access?.origin ?? config.accessHeaders?.origin;
+}
+
 export async function installPagePolicy(context: BrowserContext, config: PageConfig, page: Page) {
   await context.route("**/*", async (route) => {
     const request = route.request();
@@ -69,12 +87,12 @@ export async function installPagePolicy(context: BrowserContext, config: PageCon
         return;
       }
       const headers = { ...request.headers() };
-      delete headers["cf-access-client-id"];
-      delete headers["cf-access-client-secret"];
-      if (config.access && new URL(request.url()).origin === config.access.origin) {
-        headers["cf-access-client-id"] = config.access.clientId;
-        headers["cf-access-client-secret"] = config.access.clientSecret;
-      }
+      const credentials = credentialHeaders(config);
+      for (const header of Object.keys(headers))
+        if (Object.hasOwn(credentials, header.toLowerCase())) delete headers[header];
+      if (new URL(request.url()).origin === credentialOrigin(config))
+        for (const [header, value] of Object.entries(credentials))
+          if (value) headers[header] = value;
       await route.continue({ headers });
     } catch {
       await route.abort("blockedbyclient").catch(() => {});
@@ -137,9 +155,8 @@ export async function installRedirectPolicy(page: Page, config: PageConfig) {
           // Route headers persist across redirects. Never forward service tokens
           // from the credential origin to another (even allowlisted) origin.
           if (
-            config.access &&
-            new URL(event.request.url).origin === config.access.origin &&
-            destination.origin !== config.access.origin
+            new URL(event.request.url).origin === credentialOrigin(config) &&
+            destination.origin !== credentialOrigin(config)
           )
             throw new Error("Access credentials cannot follow cross-origin redirects");
         }

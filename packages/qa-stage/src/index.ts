@@ -40,3 +40,4 @@ export {
   type RenderViewRequest,
   type RenderViewResponse,
 } from "@corvo/qa-engine/protocol";
+export type { ProviderSurfaceAdapter, StageProvider } from "./providers";

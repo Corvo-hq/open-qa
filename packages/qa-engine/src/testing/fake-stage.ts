@@ -103,9 +103,9 @@ export class FakeStage implements StageClient {
     const response: OpenViewResponse = {
       actor: request.actor,
       view: request.view,
-      type: request.type,
-      url: request.type === "page" ? request.url : "http://stage.invalid/rendered",
-      ...(request.viewport ? { viewport: request.viewport } : {}),
+      type: request.type === "rendered" ? "rendered" : "page",
+      url: request.type === "rendered" ? "http://stage.invalid/rendered" : request.url,
+      ...("viewport" in request && request.viewport ? { viewport: request.viewport } : {}),
     };
     this.views.set(request.view, structuredClone(response));
     if (request.type === "rendered") this.templates.set(request.view, request.template);
@@ -114,7 +114,7 @@ export class FakeStage implements StageClient {
       by: "conductor",
       actor: request.actor,
       view: request.view,
-      type: request.type,
+      type: response.type,
       url: response.url,
     });
     return structuredClone(response);

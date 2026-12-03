@@ -1,3 +1,4 @@
+import { resolveAccessBinding } from "./access-binding";
 import { RunSetupError } from "./run-setup-error";
 import { isProtectedTarget } from "@corvo/qa-engine";
 import { confirmRunEstimate, type BudgetPrompt } from "./budget-confirmation";
@@ -11,6 +12,8 @@ import { readFile, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import {
   compile,
+  CompileError,
+  loadProviderRegistry,
   sumRunUsage,
   type RunUsage,
   SecretRedactor,
@@ -126,7 +129,8 @@ export async function runCommand(
   if (options.replay !== undefined && options.replay !== "off")
     throw new Error("--replay only accepts off");
   const root = options.root ? resolve(options.root) : findQaRoot(path);
-  const config = await loadConfig(root);
+  const providers = await loadProviderRegistry();
+  const config = await loadConfig(root, providers);
   if (!config.projectId)
     throw new Error(
       "Missing projectId in config.yaml; configure a persistent opaque projectId once and commit it with the project"
@@ -145,8 +149,8 @@ export async function runCommand(
   const trigger = (await stat(path)).isDirectory() ? "suite" : "manual";
   let flows =
     trigger === "suite"
-      ? await loadFlowDocuments(root, path)
-      : [await loadFlowDocument(path, root)];
+      ? await loadFlowDocuments(root, path, undefined, providers)
+      : [await loadFlowDocument(path, root, providers)];
   if (adapters.studio) {
     if (trigger !== "manual" || isProtectedTarget(targetName, target) || flows.length !== 1)
       throw new Error("Target unavailable in Studio");
@@ -161,42 +165,57 @@ export async function runCommand(
   if (!flows.length) throw new Error("No flows match the selection");
   if (options.repeat !== undefined && flows.length !== 1)
     throw new Error("--repeat requires exactly one selected flow");
-  const plans = flows.map(({ flow }) =>
-    compile({
-      ...flow,
-      ...(cloud ? { budget: { ...flow.budget, minutes: flow.budget?.minutes ?? 15 } } : {}),
-      actors: Object.fromEntries(
-        Object.entries(flow.actors).map(([name, actor]) => [
-          name,
-          {
-            ...actor,
-            ...(actor.kind !== "system"
-              ? { persona: options.persona ?? actor.persona ?? "default" }
-              : {}),
+  const plans = flows.map((document) => {
+    const { flow } = document;
+    try {
+      return compile(
+        {
+          ...flow,
+          ...(cloud ? { budget: { ...flow.budget, minutes: flow.budget?.minutes ?? 15 } } : {}),
+          actors: Object.fromEntries(
+            Object.entries(flow.actors).map(([name, actor]) => [
+              name,
+              {
+                ...actor,
+                ...(actor.kind !== "system"
+                  ? { persona: options.persona ?? actor.persona ?? "default" }
+                  : {}),
+              },
+            ])
+          ),
+        },
+        undefined,
+        {
+          providers,
+          target: {
+            name: targetName,
+            access: target.access,
+            protected: isProtectedTarget(targetName, target),
+            placement,
           },
-        ])
-      ),
-    })
-  );
+        }
+      );
+    } catch (error) {
+      if (!(error instanceof CompileError)) throw error;
+      const message = error.issues.map((issue) => document.diagnostic(issue, "compile")).join("\n");
+      if (
+        error.issues.some(
+          (issue) => issue.message.startsWith("Unsupported ") && issue.path[0] === "views"
+        )
+      )
+        throw new RunSetupError("unsupported-surface", message, { cause: error });
+      throw new Error(message, { cause: error });
+    }
+  });
   const personas = await loadPersonas(
     root,
     plans.flatMap((plan) =>
       plan.lanes.filter((lane) => lane.kind === "user").map((lane) => lane.spec.persona!)
     )
   );
-  for (const plan of plans) {
+  for (const plan of plans)
     if (isProtectedTarget(targetName, target) && plan.prod !== "safe")
       throw new Error(`Flow ${plan.key} must declare prod: safe for target ${targetName}`);
-    for (const view of Object.values(plan.views)) {
-      if (!["web", "telegram", "discord", "email"].includes(view.surface))
-        throw new RunSetupError(
-          "unsupported-surface",
-          `Unsupported local view surface: ${view.surface}`
-        );
-      if (view.surface === "telegram" && isProtectedTarget(targetName, target))
-        throw new Error("Telegram requires a non-production target");
-    }
-  }
   const store = adapters.runStore ?? new FileRunStore(root);
   await confirmRunEstimate({
     ...adapters,
@@ -230,6 +249,27 @@ export async function runCommand(
       clientId: env.QA_CF_ACCESS_CLIENT_ID,
       clientSecret: env.QA_CF_ACCESS_CLIENT_SECRET,
     };
+  }
+  const accessBinding =
+    target.access && target.access !== "cloudflare"
+      ? resolveAccessBinding(providers, target.access, targetName, target.url, {
+          ...process.env,
+          ...env,
+        })
+      : undefined;
+  for (const [plan, config] of systems) {
+    for (const capability of plan.providers ?? []) {
+      if (
+        capability.kind === "tool" &&
+        ["db", "logs", "github"].includes(capability.id) &&
+        capability.provider === "open-qa" &&
+        !config?.[capability.id as "db" | "logs" | "github"]
+      )
+        throw new RunSetupError(
+          "configuration",
+          `Tool ${capability.id} requires target.systems configuration`
+        );
+    }
   }
   const output = adapters.output ?? console.log;
   const subscriptionToken =
@@ -298,7 +338,10 @@ export async function runCommand(
         env,
         publicEnv: readConsumerManifest(root)?.publicEnv,
         subscriptionToken,
-        systemSecrets: systemSecretValues(systems.get(plan)),
+        systemSecrets: [
+          ...systemSecretValues(systems.get(plan)),
+          ...(accessBinding?.secrets ?? []),
+        ],
       });
       const runStore: RunStore = {
         ...(store.listRuns && { listRuns: store.listRuns.bind(store) }),
@@ -425,6 +468,7 @@ export async function runCommand(
             ? { email: requiredEmail(env) }
             : {}),
           systems: systems.get(plan),
+          redactions: accessBinding?.secrets,
           headed: options.headed,
           ...(Object.values(plan.views).some((view) => view.surface === "discord")
             ? { discord: { botToken: requiredDiscordToken(env) } }
@@ -435,7 +479,8 @@ export async function runCommand(
             allowedHosts: target.allow,
             targetOrigin: new URL(target.url).origin,
             access,
-            permissions: actorPermissions(plan),
+            accessHeaders: accessBinding?.accessHeaders,
+            permissions: actorPermissions(plan, providers),
           },
         },
       });

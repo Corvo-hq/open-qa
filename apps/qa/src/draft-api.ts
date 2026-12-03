@@ -12,6 +12,7 @@ import {
   DRAFT_DIRECTORY,
   isDraftPath,
   compile,
+  loadProviderRegistry,
   draftIssueSchema,
   generateDraft,
   parseFlow,
@@ -141,7 +142,8 @@ async function createDraft(request: DraftRequest, dependencies: DraftDependencie
   const root = resolve(request.root);
   const suite = await directories(root, request.suite ?? ".");
   const qaMarkdown = await readText(join(root, "qa.md"));
-  const config = await loadConfig(root);
+  const providers = await loadProviderRegistry();
+  const config = await loadConfig(root, providers);
   let defaults: SuiteSpec = {};
   for (let directory = suite; ; directory = dirname(directory)) {
     try {
@@ -212,8 +214,13 @@ async function createDraft(request: DraftRequest, dependencies: DraftDependencie
         throw new Error("Expected a flow object");
       if (["setup", "teardown", "run"].some((field) => Object.hasOwn(source, field)))
         throw new Error("Model-authored hooks and run are not allowed in drafts");
-      const flow = parseFlow({ ...source, key, status: "draft", prod: "never" }, config, defaults);
-      compile(flow);
+      const flow = parseFlow(
+        { ...source, key, status: "draft", prod: "never" },
+        config,
+        defaults,
+        providers
+      );
+      compile(flow, undefined, { providers });
       const warnings = lintFlow(flow);
       if (warnings.length)
         throw new Error(
