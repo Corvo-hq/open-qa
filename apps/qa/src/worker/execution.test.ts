@@ -90,41 +90,58 @@ const plan = compile(
     steps: [{ id: "read", do: "Read heading", expect: [{ "web.visible": { text: "Hello" } }] }],
   })
 );
-it("exports prepared suite coverage from PostgreSQL even when revision preflight fails", async () => {
-  const deps = assembly();
-  const prepared = await deps.prepare(job, new AbortController().signal);
-  prepared.plan = {
-    ...prepared.plan,
-    acceptance: {
-      source: "_suite.yaml",
-      revision: "a".repeat(64),
-      criteria: [
-        { id: "heading", text: "A heading is visible" },
-        { id: "title", text: "Title matches" },
-      ],
-      flows: [{ flow: "flow", covers: ["heading"] }],
-    },
-    covers: ["heading"],
-  };
-  deps.prepare = async () => ({ ...prepared, verifyRevision: async () => null });
-  const error: unknown = await createJobExecution(deps)(job, new AbortController().signal).catch(
-    (cause: unknown) => cause
-  );
-  expect(error).toBeInstanceOf(JobExecutionError);
-  if (!(error instanceof JobExecutionError)) throw new Error("Expected revision preflight failure");
-  await queue.finish(job, error.outcome);
-  const attempts = await new PgQueries(db, job.projectId).reportAttempts(job.batchId, true);
-  const report = buildCtrfReport(selectReportAttempts(attempts, job.batchId, true), {
-    id: job.batchId,
-  });
-  expect(report.results.tests).toMatchObject([
-    { status: "pending", extra: { openQa: { rawVerdict: "error", startedAt: null } } },
-  ]);
-  expect(report.extra.openQa.acceptance[0].criteria).toMatchObject([
-    { id: "heading", status: "unexecuted" },
-    { id: "title", status: "uncovered" },
-  ]);
-});
+it.each([0, 1] as const)(
+  "exports prepared suite coverage and case identity after preflight fails (retries: %d)",
+  async (retries) => {
+    await db.pool.query(
+      "UPDATE qa.server_submissions SET response=jsonb_set(response,'{request,retries}',to_jsonb($1::int))",
+      [retries]
+    );
+    job = { ...job, request: { ...job.request, retries } };
+    const deps = assembly();
+    const prepared = await deps.prepare(job, new AbortController().signal);
+    prepared.plan = {
+      ...prepared.plan,
+      acceptance: {
+        source: "_suite.yaml",
+        revision: "a".repeat(64),
+        criteria: [
+          { id: "heading", text: "A heading is visible" },
+          { id: "title", text: "Title matches" },
+        ],
+        flows: [{ flow: "flow", covers: ["heading"] }],
+      },
+      covers: ["heading"],
+      traceability: { caseId: "heading-check" },
+    };
+    deps.prepare = async () => ({ ...prepared, verifyRevision: async () => null });
+    const error: unknown = await createJobExecution(deps)(job, new AbortController().signal).catch(
+      (cause: unknown) => cause
+    );
+    expect(error).toBeInstanceOf(JobExecutionError);
+    if (!(error instanceof JobExecutionError))
+      throw new Error("Expected revision preflight failure");
+    await queue.finish(job, error.outcome);
+    const attempts = await new PgQueries(db, job.projectId).reportAttempts(job.batchId, true);
+    const report = buildCtrfReport(selectReportAttempts(attempts, job.batchId, true), {
+      id: job.batchId,
+    });
+    expect(report.results.tests).toMatchObject([
+      {
+        testId: "case:project:heading-check",
+        status: "pending",
+        extra: { openQa: { rawVerdict: retries ? null : "error", startedAt: null } },
+        ...(retries && {
+          retryAttempts: [{ status: "pending", extra: { openQa: { rawVerdict: "error" } } }],
+        }),
+      },
+    ]);
+    expect(report.extra.openQa.acceptance[0].criteria).toMatchObject([
+      { id: "heading", status: "unexecuted" },
+      { id: "title", status: "uncovered" },
+    ]);
+  }
+);
 function assembly(): WorkerExecution {
   return {
     queue,

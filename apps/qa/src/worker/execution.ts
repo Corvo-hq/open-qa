@@ -107,7 +107,7 @@ export function createJobExecution(deps: WorkerExecution) {
         },
         environment: { suite: plan.acceptance?.revision, node: process.version },
       };
-      if (plan.acceptance)
+      if (plan.acceptance || plan.traceability?.caseId)
         await deps.queue.recordPreparedTrace(
           job,
           buildResultTrace({ ...resultInput, started: false })

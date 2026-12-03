@@ -4,6 +4,7 @@ import type { PoolClient } from "pg";
 import { z } from "zod";
 import { classifyFailure } from "@corvo/qa-engine";
 import {
+  readResultTrace,
   verdictSchema,
   batchDtoSchema,
   submitBatchSchema,
@@ -454,8 +455,13 @@ export class PgJobQueue {
       flow: string;
       batch_id: string;
       request: SubmitBatch;
+      prior_trace: unknown;
     }>(
-      "SELECT j.attempts,j.retry_of,j.verified_revision,r.verdict,r.flow,r.batch_id,s.response->'request' AS request FROM qa.jobs j JOIN qa.runs r ON r.project_id=j.project_id AND r.id=j.run_id JOIN qa.server_submissions s ON s.project_id=r.project_id AND s.batch_id=r.batch_id WHERE j.project_id=$1 AND j.id=$2",
+      `SELECT j.attempts,j.retry_of,j.verified_revision,r.verdict,r.flow,r.batch_id,
+        s.response->'request' AS request,r.metadata->'resultTrace' AS prior_trace
+        FROM qa.jobs j JOIN qa.runs r ON r.project_id=j.project_id AND r.id=j.run_id
+        JOIN qa.server_submissions s ON s.project_id=r.project_id AND s.batch_id=r.batch_id
+        WHERE j.project_id=$1 AND j.id=$2`,
       [job.projectId, job.jobId]
     );
     const row = rows[0]!;
@@ -471,9 +477,17 @@ export class PgJobQueue {
       if (!existing.rowCount) {
         const id = randomUUID();
         const request = row.request;
+        const prior = readResultTrace(row.prior_trace);
+        const trace =
+          prior.status === "recorded" &&
+          prior.trace.projectId === job.projectId &&
+          prior.trace.attemptId === job.runId
+            ? prior.trace
+            : undefined;
         const resultTrace = buildResultTrace({
           projectId: job.projectId,
           flow: row.flow,
+          plan: trace,
           attemptId: id,
           started: false,
           retryOf: job.runId,
