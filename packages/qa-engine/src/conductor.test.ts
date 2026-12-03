@@ -17,7 +17,12 @@ import type {
 } from "./ports";
 import { staleEditEvidence } from "./testing/stale-edit-evidence";
 import type { ExpectResponse, JsonObject, ReviewEvidence, RunEvent, ToolResult } from "./protocol";
-import { evidenceBundleSchema, jsonObjectSchema, reviewEvidenceSchema } from "./protocol";
+import {
+  evidenceBundleSchema,
+  jsonObjectSchema,
+  MAX_STEP_EVIDENCE_EVENTS,
+  reviewEvidenceSchema,
+} from "./protocol";
 import { StaleLeaseError } from "./stale-lease";
 import {
   FakeClock,
@@ -4162,42 +4167,198 @@ describe("passed step replay cache", () => {
 });
 
 describe("independent run reviewer", () => {
-  it.each(["distinct", "server-error", "request-error", "unknown-status", "client-error", "bytes"])(
-    "keeps overflowing %s network evidence incomplete",
-    async (mode) => {
-      const complete = vi.fn<IndependentModel["complete"]>();
+  const passReview: IndependentModel["complete"] = async ({ input }) => {
+    const { steps } = input.evidence as unknown as ReviewEvidence;
+    return {
+      source: "fake-model",
+      text: JSON.stringify({
+        nonce: input.nonce,
+        confidence: 0.95,
+        reason: "Observed",
+        checks: steps.flatMap(({ evidence }) =>
+          ["do", "evidence", "wait", "scope", "other"].map((item) => ({
+            actor: evidence.actor,
+            step: evidence.step,
+            item,
+            status: "pass",
+            reason: "Observed",
+            eventSeqs: [],
+            shots: [],
+          }))
+        ),
+        findings: [],
+      }),
+    };
+  };
+
+  it.each(["events", "characters"])(
+    "keeps decisive evidence after polling exceeds the %s limit",
+    async (limit) => {
+      const complete = vi.fn(passReview);
       const f = setup({
-        flow: { steps: [{ id: "act", do: "Read", expect: [{ "web.images_loaded": {} }] }] },
+        flow: { steps: [{ id: "act", do: "Click Undo", expect: [{ "web.images_loaded": {} }] }] },
         turns: [tool],
         onToolCall: async () => {
-          for (let i = 0; i < (mode === "bytes" ? 1 : 257); i++)
-            f.stages[0].append({
+          const stage = f.stages[0];
+          const polls = limit === "events" ? 260 : 40;
+          for (let i = 0; i < polls; i++) {
+            stage.append({
               kind: "network",
               by: "system",
               actor: "visitor",
               step: "act",
               view: "web",
-              url: `https://example.test/${mode === "bytes" ? "x".repeat(96_000) : mode === "distinct" ? i : "same"}`,
+              url: `https://example.test/poll/${i}${limit === "characters" ? "x".repeat(3000) : ""}`,
               method: "GET",
+              status: 200,
               ms: 1,
-              ...(mode === "request-error"
-                ? { error: "" }
-                : mode === "unknown-status"
-                  ? {}
-                  : {
-                      status: mode === "server-error" ? 500 : mode === "client-error" ? 404 : 200,
-                    }),
             });
-          f.stages[0].append({
+            stage.append({
+              kind: "console",
+              by: "system",
+              actor: "visitor",
+              step: "act",
+              view: "web",
+              level: "debug",
+              text: `poll ${i}`,
+            });
+            if (i === Math.floor(polls / 2))
+              stage.append({
+                kind: "network",
+                by: "system",
+                actor: "visitor",
+                step: "act",
+                view: "web",
+                url: "https://example.test/items/42",
+                method: "DELETE",
+                status: 200,
+                ms: 1,
+              });
+          }
+          stage.append({
             kind: "action",
             by: "agent",
             actor: "visitor",
             step: "act",
             tool: "web_click",
-            args: {},
+            args: { ref: "undo" },
             ok: true,
             ms: 1,
+            shot: "shots/undo.webp",
           });
+          stage.append({
+            kind: "network",
+            by: "system",
+            actor: "visitor",
+            step: "act",
+            view: "web",
+            url: "https://example.test/undo",
+            method: "POST",
+            status: 500,
+            ms: 2,
+          });
+          stage.append({
+            kind: "console",
+            by: "system",
+            actor: "visitor",
+            step: "act",
+            view: "web",
+            level: "error",
+            text: "Undo request failed once",
+          });
+          return { ok: true, data: {}, ms: 1 };
+        },
+        deps: { reviewer: new ModelReviewer({ complete }), retries: 0 },
+      });
+      const view = { view: "web", text: "Restored", truncated: false, unavailable: false };
+      const connect = f.deps.connectStage;
+      f.deps.connectStage = (handle) =>
+        Object.assign(connect(handle), {
+          captureEvidence: async () => ({ views: [view] }),
+        });
+      expect((await runFlow(f.plan, f.deps)).verdict).toBe("passed");
+      const { steps } = complete.mock.calls[0]![0].input.evidence as unknown as ReviewEvidence;
+      const bundle = steps[0]!.evidence;
+      const polls = limit === "events" ? 260 : 40;
+      const network = kinds(f.store, "run-1", "network").filter(
+        (event) => event.kind === "network" && event.method === "GET"
+      );
+      const consoleEvents = kinds(f.store, "run-1", "console").filter(
+        (event) => event.kind === "console" && event.level === "debug"
+      );
+      expect(network).toHaveLength(polls);
+      expect(consoleEvents).toHaveLength(polls);
+      const events = bundle.events;
+      const retainedPolls = events.filter(
+        (event) => event.kind === "network" && event.method === "GET"
+      );
+      const retainedLogs = events.filter(
+        (event) => event.kind === "console" && event.level === "debug"
+      );
+      expect(bundle).toMatchObject({
+        incomplete: false,
+        views: [view],
+        omittedEvents: {
+          network: polls - retainedPolls.length,
+          console: polls - retainedLogs.length,
+        },
+      });
+      const sequences = events.map(({ seq }) => seq);
+      expect(sequences).toEqual([...sequences].sort((a, b) => Number(a) - Number(b)));
+      expect(sequences).toEqual(
+        expect.arrayContaining([
+          network[0]!.seq,
+          network[polls - 1]!.seq,
+          consoleEvents[0]!.seq,
+          consoleEvents[polls - 1]!.seq,
+        ])
+      );
+      expect(events).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ kind: "network", method: "DELETE", status: 200 }),
+          expect.objectContaining({ kind: "network", method: "POST", status: 500 }),
+          expect.objectContaining({ kind: "console", level: "error" }),
+        ])
+      );
+      expect(JSON.stringify(events).length).toBeLessThanOrEqual(96_000);
+      if (limit === "events") expect(events).toHaveLength(MAX_STEP_EVIDENCE_EVENTS);
+      expect(bundle.events).toContainEqual(
+        expect.objectContaining({ tool: "web_click", shot: "shots/undo.webp" })
+      );
+      expect(bundle.events).toContainEqual(
+        expect.objectContaining({ kind: "expect_result", result: pass })
+      );
+      expect(evidenceBundleSchema.safeParse(bundle).success).toBe(true);
+    }
+  );
+
+  it.each(["events", "characters"])(
+    "marks the step incomplete when actions exceed the %s limit",
+    async (limit) => {
+      const complete = vi.fn(passReview);
+      const count = limit === "events" ? 257 : 2;
+      const f = setup({
+        flow: { steps: [{ id: "act", do: "Read" }] },
+        turns: [
+          [tool[0]!, { kind: "tool_call", id: "drain", tool: "view_snapshot", args: {} }, tool[1]!],
+        ],
+        onToolCall: async (call) => {
+          if (call.id === "drain") {
+            await vi.waitFor(() => expect(kinds(f.store, "run-1", "action")).toHaveLength(count));
+            return { ok: true, data: {}, ms: 1 };
+          }
+          for (let i = 0; i < count; i++) {
+            f.stages[0].append({
+              kind: "action",
+              by: "agent",
+              actor: "visitor",
+              step: "act",
+              tool: "web_click",
+              args: { ref: limit === "characters" ? "x".repeat(48_000) : "e1" },
+              ok: true,
+              ms: 1,
+            });
+          }
           return { ok: true, data: {}, ms: 1 };
         },
         deps: { reviewer: new ModelReviewer({ complete }), retries: 0 },
@@ -4212,11 +4373,22 @@ describe("independent run reviewer", () => {
       expect((await runFlow(f.plan, f.deps)).verdict).toBe("inconclusive");
       expect(complete).not.toHaveBeenCalled();
       expect(kinds(f.store, "run-1", "reviewer_result")[0]).toMatchObject({
-        result: { status: "incomplete", reason: "Reviewer evidence is incomplete" },
+        result: {
+          status: "incomplete",
+          reason: "Reviewer evidence is incomplete",
+          evidence: {
+            input: {
+              evidence: {
+                steps: [{ evidence: { incomplete: true, omittedEvents: { action: 1 } } }],
+              },
+            },
+          },
+        },
       });
     }
   );
-  it("keeps successful requests on both sides of action and expect boundaries", async () => {
+
+  it("aggregates interleaved endpoint requests across actions and assertions", async () => {
     const evaluate = vi.fn<NonNullable<ConductorDeps["reviewer"]>["evaluate"]>(async () => ({
       status: "completed",
       reason: "Observed",
@@ -4245,10 +4417,10 @@ describe("independent run reviewer", () => {
               actor: "visitor",
               step: "act",
               view: "web",
-              url: "https://example.test/data",
+              url: `https://example.test/data/${i}`,
               method: "GET",
               status: 200,
-              ms: i + 1,
+              ms: boundary === "end" ? 9 : i + 1,
             });
           if (boundary === "action")
             f.stages[0].append({
@@ -4286,39 +4458,19 @@ describe("independent run reviewer", () => {
     const bundle = evaluate.mock.calls[0]![0].steps[0]!.evidence;
     expect(bundle.events.map((event) => event.kind)).toEqual([
       "network",
+      "network",
       "action",
-      "network",
       "expect_result",
-      "network",
     ]);
-    for (const event of bundle.events.filter((item) => item.kind === "network"))
-      expect(event).toMatchObject({ occurrences: 2, maxMs: 2, lastSeq: expect.any(Number) });
+    const requests = kinds(f.store, "run-1", "network");
+    expect(bundle.events.slice(0, 2)).toMatchObject([
+      { seq: requests[0]!.seq, occurrences: 3, maxMs: 9, lastSeq: requests[4]!.seq },
+      { seq: requests[1]!.seq, occurrences: 3, maxMs: 9, lastSeq: requests[5]!.seq },
+    ]);
   });
 
-  it("reviews the recorded stale-edit traffic shape without losing action boundaries", async () => {
-    const complete = vi.fn<IndependentModel["complete"]>(async ({ input }) => {
-      const { steps } = input.evidence as unknown as ReviewEvidence;
-      return {
-        source: "fake-model",
-        text: JSON.stringify({
-          nonce: input.nonce,
-          confidence: 0.95,
-          reason: "Observed",
-          checks: steps.flatMap(({ evidence }) =>
-            ["do", "evidence", "wait", "scope", "other"].map((item) => ({
-              actor: evidence.actor,
-              step: evidence.step,
-              item,
-              status: "pass",
-              reason: "Observed",
-              eventSeqs: [],
-              shots: [],
-            }))
-          ),
-          findings: [],
-        }),
-      };
-    });
+  it("reviews the recorded stale-edit traffic shape across action boundaries", async () => {
+    const complete = vi.fn(passReview);
     const f = setup({
       flow: { steps: [{ id: "act", do: "Read", expect: [{ "web.images_loaded": {} }] }] },
       turns: [
@@ -4375,13 +4527,13 @@ describe("independent run reviewer", () => {
     const input = complete.mock.calls[0]![0].input.evidence as unknown as ReviewEvidence;
     const evidence = input.steps[0]!.evidence;
     expect(evidence.incomplete).toBe(false);
-    expect(evidence.events).toHaveLength(211);
+    expect(evidence.events).toHaveLength(132);
     expect(evidenceBundleSchema.safeParse(evidence).success).toBe(true);
     expect(reviewEvidenceSchema.safeParse(input).success).toBe(true);
     expect(evidence.events.filter((event) => event.kind === "action")).toHaveLength(16);
     expect(evidence.events.filter((event) => event.kind === "expect_result")).toHaveLength(1);
     const network = evidence.events.filter((event) => event.kind === "network");
-    expect(network).toHaveLength(194);
+    expect(network).toHaveLength(115);
     expect(new Set(network.map((event) => event.url)).size).toBe(115);
     expect(kinds(f.store, "run-1", "network")).toHaveLength(303);
   });
