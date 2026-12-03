@@ -1,9 +1,8 @@
 import type { PoolClient } from "pg";
+import { z } from "zod";
 import {
-  classificationCorrection,
   ClassificationRegistryError,
-  defaultClassificationRegistry,
-  validateClassificationWrite,
+  loadClassificationRegistry,
   type ClassificationStore,
   type ProjectClassificationRegistry,
 } from "@corvo/qa-engine";
@@ -16,6 +15,10 @@ import {
 } from "@corvo/qa-engine/protocol";
 import { QaDatabase, assertPostgresText, publicId } from "../db/database";
 import { Conflict } from "../server/repository";
+import { classificationCorrection, validateClassificationWrite } from "./classification-write";
+
+const { taxonomy, origin, cause, flakiness } = classificationLabelSchema.shape;
+const labelDetailsSchema = z.object({ taxonomy, origin, cause, flakiness });
 
 async function lockClassifiableRun(client: PoolClient, project: string, id: string) {
   publicId.parse(id);
@@ -78,9 +81,9 @@ export class PgClassificationStore implements ClassificationStore {
     private readonly db: QaDatabase,
     private readonly project: string,
     private readonly guard?: (client: PoolClient) => Promise<unknown>,
-    private readonly scope: ProjectClassificationRegistry | null = defaultClassificationRegistry.forProject(
+    private readonly scope: ProjectClassificationRegistry | null = loadClassificationRegistry().findProject(
       project
-    )
+    ) ?? null
   ) {
     publicId.parse(project);
     if (scope && scope.project !== project) throw new Error("Classification project mismatch");
@@ -112,9 +115,10 @@ export class PgClassificationStore implements ClassificationStore {
               reason: "Legacy classification",
             })
           : null),
-      labels: labels.rows.map(({ details, ...row }) =>
-        classificationLabelSchema.parse({ ...details, ...row })
-      ),
+      labels: labels.rows.map(({ details, ...row }) => {
+        const parsed = labelDetailsSchema.safeParse(details);
+        return classificationLabelSchema.parse({ ...(parsed.success ? parsed.data : {}), ...row });
+      }),
     };
   }
   getClassification(id: string) {

@@ -1,4 +1,7 @@
 import { randomUUID, createHash } from "node:crypto";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createClassificationRegistry,
@@ -240,7 +243,7 @@ describe.skipIf(!fixture)("QA API PostgreSQL contract (disposable local database
       [taxonomy, "delivery-gap"],
       [foreign, "reply-loop"],
     ] as const;
-    const registry = createClassificationRegistry({
+    const document = {
       projects: Object.fromEntries(
         definitions.map(([identity, category]) => [
           identity.project,
@@ -255,7 +258,8 @@ describe.skipIf(!fixture)("QA API PostgreSQL contract (disposable local database
           },
         ])
       ),
-    });
+    };
+    const registry = createClassificationRegistry(document);
     const store = (scope: string) =>
       new PgClassificationStore(db!, scope, undefined, registry.forProject(scope));
     app = newApp({ classifications: store });
@@ -278,7 +282,23 @@ describe.skipIf(!fixture)("QA API PostgreSQL contract (disposable local database
     await expect(
       store(project).saveClassification(runId, { ...prediction, taxonomy: foreign })
     ).rejects.toThrow(/version/);
-    await store(project).saveClassification(runId, prediction);
+    const directory = await mkdtemp(join(tmpdir(), "qa-pg-registry-"));
+    try {
+      const registryPath = join(directory, "registry.json");
+      await writeFile(registryPath, JSON.stringify(document));
+      vi.stubEnv("OPEN_QA_CLASSIFICATION_REGISTRY", registryPath);
+      const defaults = new PgClassificationStore(db!, project);
+      await expect(
+        defaults.saveClassification(runId, { ...prediction, taxonomy: undefined, category: "env" })
+      ).rejects.toThrow(/unknown/);
+      await expect(
+        new PgClassificationStore(db!, "missing-project").saveClassification(runId, prediction)
+      ).rejects.toThrow(/no classification taxonomy/);
+      await defaults.saveClassification(runId, { ...prediction, taxonomy: undefined });
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(directory, { recursive: true, force: true });
+    }
     const patch = {
       category: "delivery-gap",
       reason: "Reviewed failure",
@@ -295,6 +315,12 @@ describe.skipIf(!fixture)("QA API PostgreSQL contract (disposable local database
       expect((await store(project).getClassification(runId))?.labels).toEqual([]);
     }
     expect((await request(path, { method: "PATCH", body: patch })).status).toBe(200);
+    await db!.transaction((client) =>
+      client.query(
+        "UPDATE qa.classification_labels SET details = details || $3::jsonb WHERE project_id=$1 AND run_id=$2",
+        [project, runId, { extension: "ignored by this reader", category: "reply-loop" }]
+      )
+    );
     expect(await (await request(path)).json()).toMatchObject({
       classification: {
         category: patch.category,
@@ -302,7 +328,7 @@ describe.skipIf(!fixture)("QA API PostgreSQL contract (disposable local database
         origin: "harness",
         cause: "fixture-changed",
       },
-      labels: [{ taxonomy, predicted: prediction }],
+      labels: [{ category: patch.category, taxonomy, predicted: prediction }],
     });
     expect((await request(path, { project: other })).status).toBe(404);
     app = newApp({

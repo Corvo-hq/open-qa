@@ -8,10 +8,8 @@ import {
   type ClassificationRecord,
   type ClassificationCorrection,
 } from "./protocol";
-import {
-  defaultProjectClassification,
-  type ProjectClassificationRegistry,
-} from "./classification-registry";
+import type { ProjectClassificationRegistry } from "./classification-registry";
+import { loadClassificationRegistry } from "./load-classification-registry";
 
 /** Only this port's adapter may inspect the source diff. Actors/reviewers stay black box. */
 export interface Classifier {
@@ -51,7 +49,7 @@ export async function classifyFailure(
   context: FailureContext,
   model: Classifier,
   signal?: AbortSignal,
-  scope = defaultProjectClassification
+  scope = loadClassificationRegistry().forProject("local")
 ): Promise<Classification> {
   const taxonomy = { project: scope.project, version: scope.current.version };
   const flakiness = context.sameVersionRetryPassed ? "observed" : "unknown";
@@ -162,7 +160,7 @@ export async function classifyFailure(
 }
 export function classificationMetrics(
   rows: readonly { expected: FailureCategory; predicted: FailureCategory | null }[],
-  scope: ProjectClassificationRegistry = defaultProjectClassification
+  scope: ProjectClassificationRegistry = loadClassificationRegistry().forProject("local")
 ) {
   return Object.fromEntries(
     scope.current.categories

@@ -1,9 +1,7 @@
 import { publicReportUrl } from "./public-report-url";
 import {
-  classificationStatus,
   loadClassificationRegistry,
   type BatchSummary,
-  type ClassificationChannel,
   type Notifier,
   type ProjectClassificationRegistry,
 } from "@corvo/qa-engine";
@@ -14,7 +12,7 @@ export type ClassificationNotice = {
   category: FailureCategory;
   reason?: string;
   owner: string;
-  channel: ClassificationChannel;
+  channel: string;
   reportUrl?: string;
 };
 export interface ClassificationTransport {
@@ -37,10 +35,18 @@ export class ClassificationNotifier implements Notifier {
       const scope =
         this.scope ?? registry?.findProject(classification?.taxonomy?.project ?? "local");
       if (!scope) continue;
-      if (classification) {
-        const status = classificationStatus(scope, classification);
-        if (status !== "active" && status !== "unversioned" && status !== "needs-review") continue;
-        if (classification.taxonomy?.project && classification.taxonomy.project !== scope.project)
+      const taxonomy = classification?.taxonomy;
+      const recorded = classification?.category;
+      if (taxonomy && taxonomy.project !== scope.project) continue;
+      if (recorded != null) {
+        if (!scope.current.categories.some(({ id, retired }) => id === recorded && !retired))
+          continue;
+        if (
+          taxonomy &&
+          !scope
+            .resolve(taxonomy.version)
+            ?.categories.some(({ id, retired }) => id === recorded && !retired)
+        )
           continue;
       }
       const category = budgetBlocked

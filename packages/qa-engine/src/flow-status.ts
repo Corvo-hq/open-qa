@@ -22,6 +22,7 @@ export function nextFlowStatus(
   if (verdict === "canceled" || current.status === "retired") return current;
   if (current.status === "draft" || current.status === "review")
     return isFirstRun(verdict, revision) ? { status: "review", flakyStreak: 0 } : current;
+  // Historical records predate the flakiness axis and carry retry evidence in the category.
   const observed = flakiness === undefined ? category === "flaky" : flakiness === "observed";
   const flakyStreak = observed ? current.flakyStreak + 1 : 0;
   return {

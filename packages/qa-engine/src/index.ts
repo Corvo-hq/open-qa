@@ -87,5 +87,12 @@ export * from "./draft";
 export * from "./draft-path";
 
 export { ARTIFACT_NAMESPACES } from "./compatibility";
-export * from "./classification-registry";
+export {
+  ClassificationRegistryError,
+  createClassificationRegistry,
+  neutralClassificationPreset,
+  type ClassificationRegistry,
+  type ClassificationRegistryConfig,
+  type ProjectClassificationRegistry,
+} from "./classification-registry";
 export { loadClassificationRegistry } from "./load-classification-registry";

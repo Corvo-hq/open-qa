@@ -8,7 +8,6 @@ import {
   classifyFailure,
   compile,
   createClassificationRegistry,
-  defaultProjectClassification,
   parseFlow,
   qaConfigSchema,
   SecretRedactor,
@@ -87,7 +86,7 @@ it("classifies, reviews, evaluates and exports two independent consumer taxonomi
                   id: prediction,
                   description: "Observed product regression",
                   origin: "product",
-                  notification: { owner: "area", channels: ["dashboard"] },
+                  notification: { owner: "area", channels: ["incident-intake"] },
                 },
                 { id: correction, description: "Reviewed failure", evaluation: { minSamples: 1 } },
                 {
@@ -165,7 +164,7 @@ it("classifies, reviews, evaluates and exports two independent consumer taxonomi
       ],
     });
     expect(send).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ runId: "first", channel: "dashboard", owner: "team" })
+      expect.objectContaining({ runId: "first", channel: "incident-intake", owner: "team" })
     );
     for (const id of ["first", "second", "legacy"]) {
       await store.createRun({ id, flow: "smoke", startedAt: 0 });
@@ -252,8 +251,10 @@ it("classifies, reviews, evaluates and exports two independent consumer taxonomi
 it("accepts the old consumer category only when the consumer explicitly registers it", async () => {
   const category = "corvo-bug";
   const { root, store: neutral } = await fixture();
-  expect(() => defaultProjectClassification.requireCategory(category)).toThrow(/unknown/);
-  const registry = createClassificationRegistry({
+  expect(() =>
+    createClassificationRegistry().forProject("local").requireCategory(category)
+  ).toThrow(/unknown/);
+  const document = {
     projects: {
       local: {
         activeVersion: "migration-v1",
@@ -265,13 +266,18 @@ it("accepts the old consumer category only when the consumer explicitly register
         ],
       },
     },
-  });
-  const store = new FileRunStore(root, registry.forProject("local"));
-  await store.createRun({ id: "legacy", flow: "smoke", startedAt: 0 });
-  await store.finishRun("legacy", { verdict: "failed", finishedAt: 1 });
+  };
+  await neutral.createRun({ id: "legacy", flow: "smoke", startedAt: 0 });
+  await neutral.finishRun("legacy", { verdict: "failed", finishedAt: 1 });
   await expect(neutral.saveClassification("legacy", { ...original, category })).rejects.toThrow(
     /unknown/
   );
+  const path = join(root, "registry.json");
+  await writeFile(path, JSON.stringify(document));
+  vi.stubEnv("OPEN_QA_CLASSIFICATION_REGISTRY", path);
+  const store = new FileRunStore(root);
+  await expect(store.saveClassification("legacy", original)).rejects.toThrow(/unknown/);
+  await store.saveClassification("legacy", { ...original, category });
   await store.labelClassification("legacy", {
     category,
     reason: "Retain consumer label",

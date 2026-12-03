@@ -8,7 +8,7 @@ import {
   SecretRedactor,
   ModelJudge,
   ModelReviewer,
-  defaultProjectClassification,
+  loadClassificationRegistry,
   type ProjectClassificationRegistry,
   type Classifier,
   type Notifier,
@@ -273,7 +273,7 @@ export function createEngine(options: EngineOptions) {
     options.classificationScope ??
     (options.runStore instanceof FileRunStore
       ? options.runStore.classificationScope
-      : defaultProjectClassification);
+      : loadClassificationRegistry().forProject("local"));
   const store = options.runStore ?? new FileRunStore(options.root, scope);
   const history =
     options.runHistory ?? (store.listRuns ? { listRuns: store.listRuns.bind(store) } : undefined);

@@ -3,7 +3,7 @@ import { parseFlow, defineFlow, FLOW_SCHEMA_VERSION } from "./flow";
 import { compile } from "./compile";
 import { leaseVariables } from "./lease-variables";
 import { classificationRecordSchema, failureCategorySchema } from "./protocol/classification";
-import { defaultProjectClassification } from "./classification-registry";
+import { createClassificationRegistry } from "./classification-registry";
 
 it("accepts neutral declarative/TS flow inputs", () => {
   const flow = parseFlow(
@@ -72,7 +72,9 @@ it("reads historical categories as recorded and checks active membership at writ
   expect(record.labels[0]?.category).toBe("product-bug");
   for (const category of ["product_bug", "product-bug-extra"]) {
     expect(failureCategorySchema.parse(category)).toBe(category);
-    expect(() => defaultProjectClassification.requireCategory(category)).toThrow(/unknown/);
+    expect(() =>
+      createClassificationRegistry().forProject("local").requireCategory(category)
+    ).toThrow(/unknown/);
   }
   for (const value of [{}, null])
     expect(failureCategorySchema.safeParse(value).success).toBe(false);

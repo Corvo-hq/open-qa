@@ -1,23 +1,11 @@
 import { z } from "zod";
 import {
   classificationIdSchema,
-  classificationLabelSchema,
   classificationOriginSchema,
-  classificationSchema,
   taxonomyIdentitySchema,
-  type Classification,
-  type ClassificationCorrection,
   type TaxonomyIdentity,
 } from "./protocol";
 
-const channelSchema = z.enum([
-  "discord-qa",
-  "pr-comment",
-  "dashboard",
-  "weekly-digest",
-  "agent-quality",
-  "quarantine-candidate",
-]);
 const categorySchema = z
   .strictObject({
     id: classificationIdSchema,
@@ -34,7 +22,7 @@ const categorySchema = z
     notification: z
       .strictObject({
         owner: z.enum(["area", "flow", "infra"]),
-        channels: z.array(channelSchema).min(1).max(6).readonly(),
+        channels: z.array(classificationIdSchema).min(1).max(6).readonly(),
         minFlakyStreak: z.number().int().min(1).optional(),
       })
       .readonly()
@@ -65,7 +53,6 @@ const registrySchema = z.strictObject({
 });
 export type ClassificationCategory = z.infer<typeof categorySchema>;
 export type ClassificationTaxonomy = z.infer<typeof taxonomySchema>;
-export type ClassificationChannel = z.infer<typeof channelSchema>;
 export type ClassificationRegistryConfig = z.input<typeof registrySchema>;
 
 export const neutralClassificationPreset = {
@@ -173,7 +160,10 @@ export function createClassificationRegistry(input?: unknown): ClassificationReg
       current,
       resolve,
       requireCategory(category, identity) {
-        requireCurrentTaxonomy(scope, identity);
+        if (identity && (identity.project !== project || identity.version !== current.version))
+          throw new ClassificationRegistryError(
+            "Classification taxonomy does not match the active project and version"
+          );
         const definition = current.categories.find(({ id }) => id === category);
         if (!definition || definition.retired)
           throw new ClassificationRegistryError("Classification category is unknown or retired");
@@ -190,100 +180,4 @@ export function createClassificationRegistry(input?: unknown): ClassificationReg
       return scope;
     },
   };
-}
-
-export const defaultClassificationRegistry = createClassificationRegistry();
-export const defaultProjectClassification = defaultClassificationRegistry.forProject("local");
-
-function requireCurrentTaxonomy(scope: ProjectClassificationRegistry, identity?: TaxonomyIdentity) {
-  if (
-    identity &&
-    (identity.project !== scope.project || identity.version !== scope.current.version)
-  )
-    throw new ClassificationRegistryError(
-      "Classification taxonomy does not match the active project and version"
-    );
-  return { project: scope.project, version: scope.current.version };
-}
-
-/** Validate a new effective classification and attach identity for callers using the older input shape. */
-export function validateClassificationWrite(
-  scope: ProjectClassificationRegistry,
-  value: Classification
-) {
-  const parsed = classificationSchema.parse(value);
-  const taxonomy = requireCurrentTaxonomy(scope, parsed.taxonomy);
-  const category =
-    parsed.category === null ? undefined : scope.requireCategory(parsed.category, taxonomy);
-  if (parsed.source === "human")
-    throw new ClassificationRegistryError("Human classifications require an audit label");
-  const classifierVersion =
-    parsed.classifierVersion ?? parsed.rawPrediction?.modelVersion ?? "unrecorded";
-  const rawPrediction =
-    parsed.rawPrediction ??
-    (parsed.source === "model"
-      ? {
-          category: parsed.category,
-          confidence: parsed.confidence,
-          reason: parsed.reason,
-          origin: parsed.origin,
-          cause: parsed.cause,
-          modelVersion: classifierVersion,
-        }
-      : undefined);
-  return classificationSchema.parse({
-    ...parsed,
-    taxonomy,
-    origin: parsed.origin ?? category?.origin ?? "unknown",
-    cause: parsed.cause ?? "unknown",
-    flakiness: parsed.flakiness ?? "unknown",
-    needsReview: parsed.category === null || (parsed.needsReview ?? false),
-    classifierVersion,
-    ...(rawPrediction && { rawPrediction }),
-  });
-}
-
-export function classificationCorrection(
-  scope: ProjectClassificationRegistry,
-  input: ClassificationCorrection,
-  predicted: Classification | null
-) {
-  const category = scope.requireCategory(input.category, input.taxonomy);
-  const taxonomy = requireCurrentTaxonomy(scope, input.taxonomy);
-  const label = classificationLabelSchema.parse({
-    ...input,
-    taxonomy,
-    modifiedAt: Date.now(),
-    predicted,
-  });
-  const classification: Classification = {
-    category: category.id,
-    taxonomy,
-    reason: label.reason,
-    confidence: 1,
-    source: "human",
-    origin: label.origin ?? category.origin ?? "unknown",
-    cause: label.cause ?? "unknown",
-    flakiness: label.flakiness ?? predicted?.flakiness ?? "unknown",
-    needsReview: false,
-  };
-  return { label, classification };
-}
-
-export function classificationStatus(
-  scope: ProjectClassificationRegistry | undefined,
-  value: Classification
-) {
-  if (value.category === null) return "needs-review";
-  if (!value.taxonomy) {
-    const category = scope?.current.categories.find(({ id }) => id === value.category);
-    return category?.retired ? "retired" : category ? "unversioned" : "unknown";
-  }
-  if (!scope || scope.project !== value.taxonomy.project) return "unknown";
-  const category = scope
-    .resolve(value.taxonomy.version)
-    ?.categories.find(({ id }) => id === value.category);
-  if (!category) return "unknown";
-  const current = scope.current.categories.find(({ id }) => id === value.category);
-  return category.retired || !current || current.retired ? "retired" : "active";
 }

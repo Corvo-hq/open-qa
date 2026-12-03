@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { createClassificationRegistry, defaultClassificationRegistry } from "@corvo/qa-engine";
+import { createClassificationRegistry } from "@corvo/qa-engine";
 import { DbLeasePool } from "../adapters/db-lease-pool";
 import { PgClassificationStore } from "../adapters/pg-classification-store";
 import { PgRunStore } from "../adapters/pg-run-store";
@@ -348,7 +348,7 @@ it.each([false, true])(
             },
           },
         })
-      : defaultClassificationRegistry;
+      : createClassificationRegistry();
     const q = new PgJobQueue(a, ["project"], registry);
     const original = (await q.claim("worker", 8))!;
     await q.finish(original, {

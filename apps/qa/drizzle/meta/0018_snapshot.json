@@ -58,14 +58,8 @@
           "tableFrom": "artifacts",
           "tableTo": "runs",
           "schemaTo": "qa",
-          "columnsFrom": [
-            "project_id",
-            "run_id"
-          ],
-          "columnsTo": [
-            "project_id",
-            "id"
-          ],
+          "columnsFrom": ["project_id", "run_id"],
+          "columnsTo": ["project_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -73,11 +67,7 @@
       "compositePrimaryKeys": {
         "artifacts_project_id_run_id_path_pk": {
           "name": "artifacts_project_id_run_id_path_pk",
-          "columns": [
-            "project_id",
-            "run_id",
-            "path"
-          ]
+          "columns": ["project_id", "run_id", "path"]
         }
       },
       "uniqueConstraints": {},
@@ -138,10 +128,7 @@
       "compositePrimaryKeys": {
         "batches_project_id_id_pk": {
           "name": "batches_project_id_id_pk",
-          "columns": [
-            "project_id",
-            "id"
-          ]
+          "columns": ["project_id", "id"]
         }
       },
       "uniqueConstraints": {},
@@ -190,11 +177,7 @@
       "compositePrimaryKeys": {
         "cache_entries_project_id_cache_key_version_pk": {
           "name": "cache_entries_project_id_cache_key_version_pk",
-          "columns": [
-            "project_id",
-            "cache_key",
-            "version"
-          ]
+          "columns": ["project_id", "cache_key", "version"]
         }
       },
       "uniqueConstraints": {},
@@ -273,14 +256,8 @@
           "tableFrom": "classification_labels",
           "tableTo": "runs",
           "schemaTo": "qa",
-          "columnsFrom": [
-            "project_id",
-            "run_id"
-          ],
-          "columnsTo": [
-            "project_id",
-            "id"
-          ],
+          "columnsFrom": ["project_id", "run_id"],
+          "columnsTo": ["project_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -288,11 +265,7 @@
       "compositePrimaryKeys": {
         "classification_labels_project_id_run_id_ordinal_pk": {
           "name": "classification_labels_project_id_run_id_ordinal_pk",
-          "columns": [
-            "project_id",
-            "run_id",
-            "ordinal"
-          ]
+          "columns": ["project_id", "run_id", "ordinal"]
         }
       },
       "uniqueConstraints": {},
@@ -353,11 +326,7 @@
       "compositePrimaryKeys": {
         "credentials_project_id_user_id_provider_pk": {
           "name": "credentials_project_id_user_id_provider_pk",
-          "columns": [
-            "project_id",
-            "user_id",
-            "provider"
-          ]
+          "columns": ["project_id", "user_id", "provider"]
         }
       },
       "uniqueConstraints": {},
@@ -479,14 +448,8 @@
           "tableFrom": "event_chunks",
           "tableTo": "runs",
           "schemaTo": "qa",
-          "columnsFrom": [
-            "project_id",
-            "run_id"
-          ],
-          "columnsTo": [
-            "project_id",
-            "id"
-          ],
+          "columnsFrom": ["project_id", "run_id"],
+          "columnsTo": ["project_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -494,11 +457,7 @@
       "compositePrimaryKeys": {
         "event_chunks_project_id_run_id_id_pk": {
           "name": "event_chunks_project_id_run_id_id_pk",
-          "columns": [
-            "project_id",
-            "run_id",
-            "id"
-          ]
+          "columns": ["project_id", "run_id", "id"]
         }
       },
       "uniqueConstraints": {},
@@ -581,16 +540,8 @@
           "tableFrom": "events",
           "tableTo": "event_chunks",
           "schemaTo": "qa",
-          "columnsFrom": [
-            "project_id",
-            "run_id",
-            "chunk_id"
-          ],
-          "columnsTo": [
-            "project_id",
-            "run_id",
-            "id"
-          ],
+          "columnsFrom": ["project_id", "run_id", "chunk_id"],
+          "columnsTo": ["project_id", "run_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -598,11 +549,7 @@
       "compositePrimaryKeys": {
         "events_project_id_run_id_seq_pk": {
           "name": "events_project_id_run_id_seq_pk",
-          "columns": [
-            "project_id",
-            "run_id",
-            "seq"
-          ]
+          "columns": ["project_id", "run_id", "seq"]
         }
       },
       "uniqueConstraints": {},
@@ -689,14 +636,8 @@
           "tableFrom": "findings",
           "tableTo": "runs",
           "schemaTo": "qa",
-          "columnsFrom": [
-            "project_id",
-            "run_id"
-          ],
-          "columnsTo": [
-            "project_id",
-            "id"
-          ],
+          "columnsFrom": ["project_id", "run_id"],
+          "columnsTo": ["project_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -704,11 +645,7 @@
       "compositePrimaryKeys": {
         "findings_project_id_run_id_ordinal_pk": {
           "name": "findings_project_id_run_id_ordinal_pk",
-          "columns": [
-            "project_id",
-            "run_id",
-            "ordinal"
-          ]
+          "columns": ["project_id", "run_id", "ordinal"]
         }
       },
       "uniqueConstraints": {},
@@ -763,10 +700,7 @@
       "compositePrimaryKeys": {
         "flow_results_project_id_execution_id_pk": {
           "name": "flow_results_project_id_execution_id_pk",
-          "columns": [
-            "project_id",
-            "execution_id"
-          ]
+          "columns": ["project_id", "execution_id"]
         }
       },
       "uniqueConstraints": {},
@@ -870,10 +804,7 @@
       "compositePrimaryKeys": {
         "flow_statuses_project_id_flow_pk": {
           "name": "flow_statuses_project_id_flow_pk",
-          "columns": [
-            "project_id",
-            "flow"
-          ]
+          "columns": ["project_id", "flow"]
         }
       },
       "uniqueConstraints": {},
@@ -1054,14 +985,8 @@
           "tableFrom": "jobs",
           "tableTo": "runs",
           "schemaTo": "qa",
-          "columnsFrom": [
-            "project_id",
-            "run_id"
-          ],
-          "columnsTo": [
-            "project_id",
-            "id"
-          ],
+          "columnsFrom": ["project_id", "run_id"],
+          "columnsTo": ["project_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1069,10 +994,7 @@
       "compositePrimaryKeys": {
         "jobs_project_id_id_pk": {
           "name": "jobs_project_id_id_pk",
-          "columns": [
-            "project_id",
-            "id"
-          ]
+          "columns": ["project_id", "id"]
         }
       },
       "uniqueConstraints": {},
@@ -1133,14 +1055,8 @@
           "tableFrom": "lanes",
           "tableTo": "runs",
           "schemaTo": "qa",
-          "columnsFrom": [
-            "project_id",
-            "run_id"
-          ],
-          "columnsTo": [
-            "project_id",
-            "id"
-          ],
+          "columnsFrom": ["project_id", "run_id"],
+          "columnsTo": ["project_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1148,11 +1064,7 @@
       "compositePrimaryKeys": {
         "lanes_project_id_run_id_actor_pk": {
           "name": "lanes_project_id_run_id_actor_pk",
-          "columns": [
-            "project_id",
-            "run_id",
-            "actor"
-          ]
+          "columns": ["project_id", "run_id", "actor"]
         }
       },
       "uniqueConstraints": {},
@@ -1190,14 +1102,8 @@
           "tableFrom": "lease_claims",
           "tableTo": "leases",
           "schemaTo": "qa",
-          "columnsFrom": [
-            "project_id",
-            "lease_id"
-          ],
-          "columnsTo": [
-            "project_id",
-            "id"
-          ],
+          "columnsFrom": ["project_id", "lease_id"],
+          "columnsTo": ["project_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1205,10 +1111,7 @@
       "compositePrimaryKeys": {
         "lease_claims_project_id_identity_pk": {
           "name": "lease_claims_project_id_identity_pk",
-          "columns": [
-            "project_id",
-            "identity"
-          ]
+          "columns": ["project_id", "identity"]
         }
       },
       "uniqueConstraints": {},
@@ -1278,10 +1181,7 @@
       "compositePrimaryKeys": {
         "lease_resources_project_id_id_pk": {
           "name": "lease_resources_project_id_id_pk",
-          "columns": [
-            "project_id",
-            "id"
-          ]
+          "columns": ["project_id", "id"]
         }
       },
       "uniqueConstraints": {},
@@ -1354,10 +1254,7 @@
       "compositePrimaryKeys": {
         "leases_project_id_id_pk": {
           "name": "leases_project_id_id_pk",
-          "columns": [
-            "project_id",
-            "id"
-          ]
+          "columns": ["project_id", "id"]
         }
       },
       "uniqueConstraints": {},
@@ -1436,11 +1333,7 @@
       "compositePrimaryKeys": {
         "quarantine_notifications_project_id_flow_generation_pk": {
           "name": "quarantine_notifications_project_id_flow_generation_pk",
-          "columns": [
-            "project_id",
-            "flow",
-            "generation"
-          ]
+          "columns": ["project_id", "flow", "generation"]
         }
       },
       "uniqueConstraints": {},
@@ -1481,10 +1374,7 @@
       "compositePrimaryKeys": {
         "read_publications_project_id_kind_pk": {
           "name": "read_publications_project_id_kind_pk",
-          "columns": [
-            "project_id",
-            "kind"
-          ]
+          "columns": ["project_id", "kind"]
         }
       },
       "uniqueConstraints": {},
@@ -1584,16 +1474,8 @@
           "tableFrom": "result_notification_flows",
           "tableTo": "result_notifications",
           "schemaTo": "qa",
-          "columnsFrom": [
-            "project_id",
-            "batch_id",
-            "channel"
-          ],
-          "columnsTo": [
-            "project_id",
-            "batch_id",
-            "channel"
-          ],
+          "columnsFrom": ["project_id", "batch_id", "channel"],
+          "columnsTo": ["project_id", "batch_id", "channel"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1601,11 +1483,7 @@
       "compositePrimaryKeys": {
         "result_notification_flows_project_id_batch_id_flow_pk": {
           "name": "result_notification_flows_project_id_batch_id_flow_pk",
-          "columns": [
-            "project_id",
-            "batch_id",
-            "flow"
-          ]
+          "columns": ["project_id", "batch_id", "flow"]
         }
       },
       "uniqueConstraints": {},
@@ -1721,14 +1599,8 @@
           "tableFrom": "result_notifications",
           "tableTo": "batches",
           "schemaTo": "qa",
-          "columnsFrom": [
-            "project_id",
-            "batch_id"
-          ],
-          "columnsTo": [
-            "project_id",
-            "id"
-          ],
+          "columnsFrom": ["project_id", "batch_id"],
+          "columnsTo": ["project_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1736,11 +1608,7 @@
       "compositePrimaryKeys": {
         "result_notifications_project_id_batch_id_channel_pk": {
           "name": "result_notifications_project_id_batch_id_channel_pk",
-          "columns": [
-            "project_id",
-            "batch_id",
-            "channel"
-          ]
+          "columns": ["project_id", "batch_id", "channel"]
         }
       },
       "uniqueConstraints": {},
@@ -1927,14 +1795,8 @@
           "tableFrom": "runs",
           "tableTo": "batches",
           "schemaTo": "qa",
-          "columnsFrom": [
-            "project_id",
-            "batch_id"
-          ],
-          "columnsTo": [
-            "project_id",
-            "id"
-          ],
+          "columnsFrom": ["project_id", "batch_id"],
+          "columnsTo": ["project_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1942,10 +1804,7 @@
       "compositePrimaryKeys": {
         "runs_project_id_id_pk": {
           "name": "runs_project_id_id_pk",
-          "columns": [
-            "project_id",
-            "id"
-          ]
+          "columns": ["project_id", "id"]
         }
       },
       "uniqueConstraints": {},
@@ -2070,14 +1929,8 @@
           "tableFrom": "server_submissions",
           "tableTo": "batches",
           "schemaTo": "qa",
-          "columnsFrom": [
-            "project_id",
-            "batch_id"
-          ],
-          "columnsTo": [
-            "project_id",
-            "id"
-          ],
+          "columnsFrom": ["project_id", "batch_id"],
+          "columnsTo": ["project_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -2085,11 +1938,7 @@
       "compositePrimaryKeys": {
         "server_submissions_project_id_principal_id_idempotency_key_pk": {
           "name": "server_submissions_project_id_principal_id_idempotency_key_pk",
-          "columns": [
-            "project_id",
-            "principal_id",
-            "idempotency_key"
-          ]
+          "columns": ["project_id", "principal_id", "idempotency_key"]
         }
       },
       "uniqueConstraints": {},
@@ -2157,14 +2006,8 @@
           "tableFrom": "step_runs",
           "tableTo": "runs",
           "schemaTo": "qa",
-          "columnsFrom": [
-            "project_id",
-            "run_id"
-          ],
-          "columnsTo": [
-            "project_id",
-            "id"
-          ],
+          "columnsFrom": ["project_id", "run_id"],
+          "columnsTo": ["project_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -2172,11 +2015,7 @@
       "compositePrimaryKeys": {
         "step_runs_project_id_run_id_seq_pk": {
           "name": "step_runs_project_id_run_id_seq_pk",
-          "columns": [
-            "project_id",
-            "run_id",
-            "seq"
-          ]
+          "columns": ["project_id", "run_id", "seq"]
         }
       },
       "uniqueConstraints": {},

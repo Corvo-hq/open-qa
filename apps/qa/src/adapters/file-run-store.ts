@@ -5,12 +5,11 @@ import { artifactScanSchema, type ArtifactScan } from "../artifact-scan";
 import {
   withExecutionObservation,
   type CreateRun,
-  classificationCorrection,
   ClassificationRegistryError,
   readExecutionSnapshot,
-  defaultProjectClassification,
-  validateClassificationWrite,
+  loadClassificationRegistry,
   type FinishRun,
+  type ProjectClassificationRegistry,
   type RunStore,
 } from "@corvo/qa-engine";
 import {
@@ -39,6 +38,7 @@ import {
   withRunLock,
 } from "./local-files.ts";
 import { assertNewRunMetadata } from "./run-metadata";
+import { classificationCorrection, validateClassificationWrite } from "./classification-write";
 
 const runSchema = z.strictObject({
   classification: classificationSchema.nullable().default(null),
@@ -72,9 +72,13 @@ export class FileRunStore implements RunStore {
   private readonly qaRoot: string;
   constructor(
     qaRoot = ".qa",
-    readonly classificationScope = defaultProjectClassification
+    private scope?: ProjectClassificationRegistry
   ) {
     this.qaRoot = resolve(qaRoot);
+  }
+
+  get classificationScope(): ProjectClassificationRegistry {
+    return (this.scope ??= loadClassificationRegistry().forProject("local"));
   }
 
   async createRun(run: CreateRun): Promise<void> {

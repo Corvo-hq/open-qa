@@ -1,7 +1,7 @@
 import { z } from "zod";
 import {
   assessIndependent,
-  defaultProjectClassification,
+  loadClassificationRegistry,
   SecretRedactor,
   type Classifier,
   type IndependentModel,
@@ -23,7 +23,7 @@ export class ModelClassifier implements Classifier {
     this.version = options.modelVersion ?? "classifier-prompt-v1";
   }
   async classify(context: { gitDiff: string; failure: string }, signal?: AbortSignal) {
-    const scope = this.options.scope ?? defaultProjectClassification;
+    const scope = this.options.scope ?? loadClassificationRegistry().forProject("local");
     const categories = scope.current.categories.filter(({ retired }) => !retired);
     const output = z.strictObject({
       nonce: z.string().length(36),
