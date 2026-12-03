@@ -124,10 +124,16 @@ export function createJobExecution(deps: WorkerExecution) {
       if (!revision || (job.commit && job.commit !== revision))
         throw new Error("Worker target revision is unavailable or changed");
       await deps.queue.recordRevision(job, revision);
+      const scope = deps.queue.classificationScope(job.projectId);
       const notifier = prepared.options.notifier;
       if (notifier)
         deps.queue.deferClassificationNotification(job, async (runIds) => {
-          const classifications = new PgClassificationStore(deps.queue.db, job.projectId);
+          const classifications = new PgClassificationStore(
+            deps.queue.db,
+            job.projectId,
+            undefined,
+            scope
+          );
           for (const runId of runIds) {
             const classification = (await classifications.getClassification(runId))?.classification;
             if (!classification) continue;
@@ -218,7 +224,8 @@ export function createJobExecution(deps: WorkerExecution) {
         // Queue-managed retry completion owns quarantine transitions and notifications.
         flowStatus: undefined,
         notifier: undefined,
-        classifications: new PgClassificationStore(deps.queue.db, job.projectId, guard),
+        classificationScope: scope,
+        classifications: new PgClassificationStore(deps.queue.db, job.projectId, guard, scope),
         targetRevision: prepared.verifyRevision,
         runStore: {
           ...store,

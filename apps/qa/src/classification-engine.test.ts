@@ -282,7 +282,7 @@ it.each([
       );
       expect(prediction).toMatchObject(
         fallback
-          ? { category: "test-case", source: "fallback" }
+          ? { category: null, source: "fallback", needsReview: true }
           : { category: "product-bug", source: "model" }
       );
       expect(classify).toHaveBeenCalledTimes(fallback ? 0 : 1);
@@ -295,10 +295,7 @@ it.each([
       if (fallback) expect(prediction!.reason).toContain(reasons[mode]);
       expect(send.mock.calls).toMatchObject(
         fallback
-          ? [
-              [{ owner: "flow-owner", channel: "dashboard" }],
-              [{ owner: "flow-owner", channel: "weekly-digest" }],
-            ]
+          ? []
           : [
               [{ owner: "feature-owner", channel: "discord-qa" }],
               [{ owner: "feature-owner", channel: "pr-comment" }],

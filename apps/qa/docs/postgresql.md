@@ -23,6 +23,8 @@ pnpm --filter @corvo/qa db:migrate
 
 `migrateQa` 使用獨立 session advisory lock，避免多個 worker 同時 migration。migration 連線停用 runtime 的 10 秒 statement timeout，完成後恢復原值；維護作業的總時間由呼叫端或部署 job 限制。runtime 用明確欄位寫入，新增欄位應有 default 或允許 null。`0002_bounded_cleanup` 新增 nullable `cleaned_at`，為既有 cleaned tombstone 補上一次重掃窗口，並重建符合查詢方向的 runs_recent 索引。
 
+`0018_classification_registry` 保留既有分類與人工標籤，為新的標籤明細增加 nullable JSON 欄位，並以形狀與列內一致性檢查取代固定分類清單。部署時序、備份與回滾限制見 [失敗分類](classification.md#postgresql-upgrade-and-rollback)。
+
 ## 連線與權限
 
 `QA_DATABASE_URL` 由執行者傳入，不會自動讀 `.env.qa` 或 `.qa/.env.local`。`QA_PROJECT_ID` 是 metadata scope，所有 repository 查詢及唯一鍵都包含它；它不是對不受信任 SQL 使用者的安全隔離。不同安全邊界使用不同 database／DB role，不把 pool 暴露給 agent。

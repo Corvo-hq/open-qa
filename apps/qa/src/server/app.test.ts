@@ -1,6 +1,14 @@
 import { randomUUID, createHash } from "node:crypto";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { replayCacheId, SecretRedactor, type ReplayCacheDraft } from "@corvo/qa-engine";
+import {
+  createClassificationRegistry,
+  replayCacheId,
+  SecretRedactor,
+  type ReplayCacheDraft,
+} from "@corvo/qa-engine";
 import type { RunEvent } from "@corvo/qa-engine/protocol";
 import { QaDatabase, migrateQa } from "../db/database";
 import { postgresFixture } from "../db/testing/postgres";
@@ -196,6 +204,8 @@ describe.skipIf(!fixture)("QA API PostgreSQL contract (disposable local database
       reason: "Heading removed",
     };
     await predictions.saveClassification(runId, original);
+    const prediction = (await predictions.getClassification(runId))?.classification;
+    expect(prediction).toMatchObject({ ...original, taxonomy: { project, version: "neutral-v1" } });
     for (const user of ["bob", "github", "scheduler"])
       expect((await request(path, { method: "PATCH", body: patch, user })).status).toBe(403);
     expect(
@@ -220,11 +230,114 @@ describe.skipIf(!fixture)("QA API PostgreSQL contract (disposable local database
     expect(record.labels).toHaveLength(2);
     expect(record.classification.source).toBe("human");
     expect(record.labels.map((label: { predicted: unknown }) => label.predicted)).toEqual([
-      original,
-      original,
+      prediction,
+      prediction,
     ]);
     expect(record.labels[0].modifiedBy).not.toBe("spoof");
     expect(await new PgClassificationStore(db!, other).getClassification(runId)).toBeUndefined();
+  });
+  it("validates classification writes against the project and version of the request", async () => {
+    const taxonomy = { project, version: "shipping-v2" };
+    const foreign = { project: other, version: "dialog-v7" };
+    const definitions = [
+      [taxonomy, "delivery-gap"],
+      [foreign, "reply-loop"],
+    ] as const;
+    const document = {
+      projects: Object.fromEntries(
+        definitions.map(([identity, category]) => [
+          identity.project,
+          {
+            activeVersion: identity.version,
+            versions: [
+              {
+                version: identity.version,
+                categories: [{ id: category, description: "Synthetic scope" }],
+              },
+            ],
+          },
+        ])
+      ),
+    };
+    const registry = createClassificationRegistry(document);
+    const store = (scope: string) =>
+      new PgClassificationStore(db!, scope, undefined, registry.forProject(scope));
+    app = newApp({ classifications: store });
+    const { runId } = await submittedRun();
+    await new PgRunStore(db!, project, objects).finishRun(runId, {
+      verdict: "failed",
+      finishedAt: 3,
+    });
+    const path = `/runs/${runId}/classification`;
+    const prediction = {
+      category: "delivery-gap",
+      source: "model" as const,
+      reason: "Observed change",
+      confidence: 0.9,
+      taxonomy,
+    };
+    await expect(
+      store(project).saveClassification(runId, { ...prediction, category: "reply-loop" })
+    ).rejects.toThrow(/unknown/);
+    await expect(
+      store(project).saveClassification(runId, { ...prediction, taxonomy: foreign })
+    ).rejects.toThrow(/version/);
+    const directory = await mkdtemp(join(tmpdir(), "qa-pg-registry-"));
+    try {
+      const registryPath = join(directory, "registry.json");
+      await writeFile(registryPath, JSON.stringify(document));
+      vi.stubEnv("OPEN_QA_CLASSIFICATION_REGISTRY", registryPath);
+      const defaults = new PgClassificationStore(db!, project);
+      await expect(
+        defaults.saveClassification(runId, { ...prediction, taxonomy: undefined, category: "env" })
+      ).rejects.toThrow(/unknown/);
+      await expect(
+        new PgClassificationStore(db!, "missing-project").saveClassification(runId, prediction)
+      ).rejects.toThrow(/no classification taxonomy/);
+      await defaults.saveClassification(runId, { ...prediction, taxonomy: undefined });
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(directory, { recursive: true, force: true });
+    }
+    const patch = {
+      category: "delivery-gap",
+      reason: "Reviewed failure",
+      origin: "harness",
+      cause: "fixture-changed",
+      taxonomy,
+    };
+    for (const body of [
+      { ...patch, taxonomy: foreign },
+      { ...patch, category: "reply-loop" },
+      { ...patch, taxonomy: { ...taxonomy, version: "shipping-v1" } },
+    ]) {
+      expect((await request(path, { method: "PATCH", body })).status).toBe(400);
+      expect((await store(project).getClassification(runId))?.labels).toEqual([]);
+    }
+    expect((await request(path, { method: "PATCH", body: patch })).status).toBe(200);
+    await db!.transaction((client) =>
+      client.query(
+        "UPDATE qa.classification_labels SET details = details || $3::jsonb WHERE project_id=$1 AND run_id=$2",
+        [project, runId, { extension: "ignored by this reader", category: "reply-loop" }]
+      )
+    );
+    expect(await (await request(path)).json()).toMatchObject({
+      classification: {
+        category: patch.category,
+        taxonomy,
+        origin: "harness",
+        cause: "fixture-changed",
+      },
+      labels: [{ category: patch.category, taxonomy, predicted: prediction }],
+    });
+    expect((await request(path, { project: other })).status).toBe(404);
+    app = newApp({
+      classifications: (scope) => new PgClassificationStore(db!, scope, undefined, null),
+    });
+    expect(await (await request(path)).json()).toMatchObject({
+      classification: { category: patch.category, taxonomy },
+    });
+    expect((await request(path, { method: "PATCH", body: patch })).status).toBe(400);
   });
   it("restricts cache review to project-authorized humans and atomically approves once", async () => {
     const cache = new PgReplayCache(db!, project);

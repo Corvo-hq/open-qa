@@ -1,4 +1,5 @@
 export { FileRunReader, RunReadError } from "./reader";
+export { readClassificationHistory, type ClassificationHistory } from "./classification";
 export { readArtifact, hasCode, ArtifactReader } from "./files";
 export { ReplayReader } from "./replay";
 export { parseTypeScriptSource, parseYamlSource, sourceError } from "./flow-source";
