@@ -4,7 +4,6 @@ import { z } from "zod";
 import { artifactScanSchema, type ArtifactScan } from "../artifact-scan";
 import {
   withExecutionObservation,
-  readExecutionSnapshot,
   type CreateRun,
   type FinishRun,
   type RunStore,
@@ -33,6 +32,7 @@ import {
   runDirectory,
   withRunLock,
 } from "./local-files.ts";
+import { assertNewRunMetadata } from "./run-metadata";
 
 const runSchema = z.strictObject({
   classification: classificationSchema.nullable().default(null),
@@ -69,11 +69,7 @@ export class FileRunStore implements RunStore {
   }
 
   async createRun(run: CreateRun): Promise<void> {
-    if (
-      run.metadata?.executionSnapshot !== undefined &&
-      readExecutionSnapshot(run.metadata.executionSnapshot).status !== "recorded"
-    )
-      throw new Error("Invalid execution snapshot");
+    assertNewRunMetadata(run.metadata);
     const directory = runDirectory(this.qaRoot, run.id);
     await withRunLock(this.qaRoot, run.id, async () => {
       if (await this.getRun(run.id)) throw new Error(`Run already exists: ${run.id}`);

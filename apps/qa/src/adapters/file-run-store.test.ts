@@ -120,6 +120,19 @@ it("rejects unsafe new snapshots with a fixed diagnostic", async () => {
   expect(await store.getRun("unsafe")).toBeUndefined();
 });
 
+it("rejects classifications supplied as new run metadata", async () => {
+  const { store } = await fixture();
+  await expect(
+    store.createRun({
+      id: "invalid-classification",
+      flow: "test",
+      startedAt: 0,
+      metadata: { failureClassification: { category: "product-bug" } },
+    })
+  ).rejects.toThrow("Set failure classification through the classification store");
+  expect(await store.getRun("invalid-classification")).toBeUndefined();
+});
+
 it("atomically retains findings with outcomes and reads older files without findings", async () => {
   const { root, store } = await fixture();
   await store.createRun({ id: "review", flow: "fake", startedAt: 0 });

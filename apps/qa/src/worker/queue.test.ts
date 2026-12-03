@@ -1,6 +1,7 @@
 import { EventEmitter } from "node:events";
 import { DbLeasePool } from "../adapters/db-lease-pool";
 import { PgClassificationStore } from "../adapters/pg-classification-store";
+import { PgRunStore } from "../adapters/pg-run-store";
 import { importResources } from "../db/resources";
 import { MemoryEventObjects } from "../db/testing/event-objects";
 import { jobRunStore } from "./store";
@@ -64,6 +65,30 @@ async function seed(count: number, project = "project") {
   }
 }
 const queue = (db = a) => new PgJobQueue(db, ["project", "other"]);
+it("rejects generic PostgreSQL run metadata as a classification write", async () => {
+  await seed(1);
+  const q = queue();
+  const job = (await q.claim("worker", 1))!;
+  const objects = new MemoryEventObjects();
+  const input = {
+    flow: job.flow,
+    startedAt: 0,
+    metadata: { failureClassification: { category: "product-bug" } },
+  };
+  const pgStore = new PgRunStore(a, job.projectId, objects);
+  await expect(pgStore.createRun({ ...input, id: "other-run" })).rejects.toThrow(
+    "Set failure classification through the classification store"
+  );
+  expect(await pgStore.getRun("other-run")).toBeUndefined();
+
+  await expect(jobRunStore(q, job, objects).createRun({ ...input, id: job.runId })).rejects.toThrow(
+    "Set failure classification through the classification store"
+  );
+  const run = await pgStore.getRun(job.runId);
+  expect(run?.run.id).toBe(job.runId);
+  expect(run?.run.metadata?.failureClassification).toBeUndefined();
+});
+
 describe("PostgreSQL job ownership", () => {
   it("releases deferred callbacks after another live queue recovers cleanup", async () => {
     await seed(1);
