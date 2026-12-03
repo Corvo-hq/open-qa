@@ -229,7 +229,12 @@ back off and abandon after five recorded failures; new-flow uses per-flow receip
 with independent budgets and five-second deadlines. Each success commits immediately
 and retries skip it, even if another flow is abandoned. Parent new-flow receipts are
 aggregates; use the child/parent recovery SQL in the notification guide. Stop old
-notification workers before applying 0011/0012; old/new workers cannot run together.
+notification workers before applying 0011/0012 or 0017. Old and new workers cannot run
+together. Before rolling back to a worker that predates 0017, disable generic routes,
+stop newer workers and event producers, and run the
+[rollback SQL](result-notifications.md#roll-back-after-migration-0017) to abandon
+pending `event-*` receipts. Keep 0017 applied and generic routes disabled on the older
+version.
 No destination comes from the public submit body, and no network client is created by default. See
 [result notifications](result-notifications.md) for completion/retry semantics,
 app-owned PR marker updates and operator acceptance.

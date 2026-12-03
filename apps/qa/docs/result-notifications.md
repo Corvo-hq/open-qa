@@ -439,7 +439,8 @@ and the delivery-before-receipt crash limitation.
 ## Project event routes
 
 Stop older notification workers and apply `0017_provider_notifications.sql` before
-registering generic providers. The migration
+registering generic providers. Run only one worker version against the notification
+queue during the cutover. The migration
 backfills `kind` and `provider` on existing deliveries and retains the PR comment
 and per-flow receipts. Generic routes use a stable receipt for each
 project, batch, event kind and provider. They share the existing queue, terminal
@@ -486,6 +487,26 @@ replay links. Both kinds use `NotificationEvent` version 1, with `id`, `kind`,
 `project`, `batch` and `flows`. A project can route each event to multiple providers.
 Changing routes affects later registrations. Keep a provider installed until its
 existing receipts settle.
+
+### Roll back after migration 0017
+
+An older worker can stop draining the entire queue when it reads a pending `event-*`
+receipt, including when legacy PR comments are waiting. Before starting an older worker:
+
+1. Disable all generic event routes and stop the newer notification workers and any
+   producers that can still enqueue generic event receipts. Wait for in-flight work to stop.
+2. Run the following SQL and commit it before starting the older worker. It abandons
+   pending generic events and preserves their receipts, completed deliveries and legacy
+   commit, PR and Discord notifications. The abandoned events will no longer be retried.
+3. Keep migration `0017` applied and generic routes disabled while the older workers run.
+
+```sql
+UPDATE qa.result_notifications
+SET abandoned_at = clock_timestamp()
+WHERE channel LIKE 'event-%'
+  AND completed_at IS NULL
+  AND abandoned_at IS NULL;
+```
 
 ## Webhook signature and replay protection
 
