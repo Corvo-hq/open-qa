@@ -14,6 +14,7 @@ import { openCommand } from "./open-command";
 import { FixedLeasePool } from "./adapters/fixed-lease-pool";
 import { FileRunStore } from "./adapters/file-run-store";
 import {
+  createClassificationRegistry,
   readExecutionSnapshot,
   ModelReviewer,
   type AgentRuntime,
@@ -442,7 +443,10 @@ it.each(["passed", "failed", "error"] as const)(
         await symlink(root, join(root, "runs", run.id, "stage"));
       }
     }
-    const store = new BrokenRecordingStore(root);
+    const store = new BrokenRecordingStore(
+      root,
+      createClassificationRegistry().forProject("test-project")
+    );
     const executor = new FakeExecutor();
     const lines: string[] = [];
     const code = await runCommand(
