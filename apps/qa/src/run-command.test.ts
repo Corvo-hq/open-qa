@@ -1,4 +1,4 @@
-import { mkdtemp, writeFile, readFile, rm, stat, symlink } from "node:fs/promises";
+import { appendFile, mkdtemp, writeFile, readFile, rm, stat, symlink } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { createServer } from "node:http";
 import { promisify } from "node:util";
@@ -19,7 +19,7 @@ import {
   type AgentRuntime,
   type Executor,
 } from "@corvo/qa-engine";
-import type { RunEvent } from "@corvo/qa-engine/protocol";
+import { readResultTrace, type RunEvent } from "@corvo/qa-engine/protocol";
 import { reportData } from "./report/data";
 import { generateReport } from "./report/generate";
 
@@ -1309,6 +1309,7 @@ it.each([
   "keeps completed-run diagnostics and repeat subsets after quarantine metadata failure (scan blocked=$blocked, iteration=$failAt)",
   async ({ blocked, failAt, saveFails }) => {
     const root = await fixture();
+    await appendFile(join(root, "test.flow.yaml"), "traceability: { caseId: stable-smoke }\n");
     const lines: string[] = [];
     const store = new FileRunStore(root);
     const saveRepeat = vi.fn<import("@corvo/qa-engine").FlowStatusStore["saveRepeat"]>(async () => {
@@ -1346,8 +1347,21 @@ it.each([
       }
     );
     expect(code).toBe(2);
-    const [saved] = await store.listRuns();
+    const runs = await store.listRuns();
+    const [saved] = runs;
     expect(saved.result?.verdict).toBe("passed");
+    expect(
+      runs
+        .map(({ run }) => {
+          const read = readResultTrace(run.metadata?.resultTrace);
+          if (read.status !== "recorded") throw new Error("Expected recorded trial");
+          const { trial, batchId, caseId } = read.trace;
+          expect(caseId).toBe("case:test-project:stable-smoke");
+          expect(trial).toMatchObject({ groupId: `trial:${batchId}:${caseId}`, count: 3 });
+          return trial?.index;
+        })
+        .sort()
+    ).toEqual(Array.from({ length: failAt }, (_, index) => index + 1));
     expect(record).toHaveBeenCalledTimes(failAt);
     expect(saveRepeat).toHaveBeenCalledWith(
       "local.smoke",

@@ -33,7 +33,7 @@ import { hasCode, runDirectory } from "./adapters/local-files";
 import { readLocalEnv } from "./adapters/local-env";
 import { generateReport } from "./report/generate";
 import { captureExecutionSnapshot, sourceVersions } from "./execution-snapshot";
-import { buildResultTrace, readRunContext } from "./result-trace";
+import { buildResultTrace, readRunContext, resultCaseId } from "./result-trace";
 import { readConsumerManifest } from "./hooks/consumer";
 import { TerminalReporter } from "./terminal-reporter";
 import { scanRunArtifacts } from "./artifact-scan";
@@ -349,6 +349,7 @@ export async function runCommand(
           ...(accessBinding?.secrets ?? []),
         ],
       });
+      const caseId = resultCaseId(snapshot.projectId, plan.traceability?.caseId ?? plan.key);
       const runStore: RunStore = {
         ...(store.listRuns && { listRuns: store.listRuns.bind(store) }),
         createRun: async (run) => {
@@ -364,7 +365,7 @@ export async function runCommand(
             trial:
               options.repeat === undefined
                 ? null
-                : { groupId: `trial:${batchId}`, index, count: repeat },
+                : { groupId: `trial:${batchId}:${caseId}`, index, count: repeat },
             caseRevision: snapshot.definitions.flow.sha256,
             target: snapshot.target.name,
             targetRevision: "revision" in snapshot.target ? snapshot.target.revision : null,
