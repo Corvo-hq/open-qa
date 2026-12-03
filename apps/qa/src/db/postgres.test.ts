@@ -1003,7 +1003,7 @@ describe.skipIf(!fixture)(integrationSuite, () => {
       await db!.pool.query(`DROP DATABASE ${database}`);
     }
   });
-  it.each([0, 6, 13, 14, 15, 16])(
+  it.each([0, 6, 13, 14, 15, 16, 17])(
     "upgrades schema index %d additively and keeps its explicit-column writes working",
     async (lastMigration) => {
       const database = `upgrade_${randomUUID().replaceAll("-", "")}`;
@@ -1018,7 +1018,7 @@ describe.skipIf(!fixture)(integrationSuite, () => {
           await readFile(join(migrationsFolder, "meta/_journal.json"), "utf8")
         );
         const entries = journal.entries;
-        expect(entries.at(-1)).toMatchObject({ idx: 17, tag: "0017_provider_notifications" });
+        expect(entries.at(-1)).toMatchObject({ idx: 18, tag: "0018_classification_registry" });
         expect(entries.at(-1).when).toBeGreaterThan(
           Math.max(...entries.slice(0, -1).map((entry: { when: number }) => entry.when))
         );
@@ -1114,7 +1114,57 @@ describe.skipIf(!fixture)(integrationSuite, () => {
           await previous.pool.query(
             "INSERT INTO qa.flow_statuses(project_id,flow) VALUES('compat','recorded-before-lifecycle')"
           );
-        await Promise.all([migrateQa(previous), migrateQa(previous)]);
+        let legacyRows;
+        if (lastMigration === 17) {
+          const prediction = {
+            category: "product-bug",
+            reason: "before 0018",
+            source: "model",
+            confidence: 0.9,
+          };
+          await previous.pool.query(
+            "UPDATE qa.runs SET classification='product-bug',metadata=$1 WHERE id='before'",
+            [{ failureClassification: prediction, extra: "keep" }]
+          );
+          await previous.pool.query(
+            `INSERT INTO qa.classification_labels(project_id,run_id,ordinal,category,reason,modified_by,modified_at,predicted)
+             VALUES('compat','before',0,'test-case','legacy label','reviewer',0,$1)`,
+            [prediction]
+          );
+          legacyRows = (
+            await previous.pool.query(
+              `SELECT r.classification,r.metadata,l.category,l.predicted FROM qa.runs r
+             JOIN qa.classification_labels l ON (l.project_id,l.run_id)=(r.project_id,r.id)`
+            )
+          ).rows;
+          const next = entries.at(-1);
+          journal.entries = entries;
+          await writeFile(join(folder, "meta/_journal.json"), JSON.stringify(journal));
+          const sql = await readFile(join(migrationsFolder, `${next.tag}.sql`), "utf8");
+          await writeFile(
+            join(folder, `${next.tag}.sql`),
+            sql + "\n--> statement-breakpoint\nSELECT missing_taxonomy_function();"
+          );
+          await expect(migrateQa(previous, folder)).rejects.toThrow();
+          await expect(
+            previous.pool.query("SELECT details FROM qa.classification_labels")
+          ).rejects.toMatchObject({ code: "42703" });
+          await expect(
+            previous.pool.query("UPDATE qa.runs SET classification='custom-bug'")
+          ).rejects.toMatchObject({ code: "23514" });
+        }
+        if (lastMigration === 15) {
+          journal.entries = entries.slice(0, 18);
+          await writeFile(join(folder, "meta/_journal.json"), JSON.stringify(journal));
+          for (const entry of entries.slice(16, 18))
+            await copyFile(
+              join(migrationsFolder, `${entry.tag}.sql`),
+              join(folder, `${entry.tag}.sql`)
+            );
+          await migrateQa(previous, folder);
+        } else {
+          await Promise.all([migrateQa(previous), migrateQa(previous)]);
+        }
         await oldWrite("after");
         if (lastMigration === 15) {
           await previous.pool.query(
@@ -1192,6 +1242,64 @@ describe.skipIf(!fixture)(integrationSuite, () => {
           await expect(
             previous.pool.query("UPDATE qa.classification_labels SET category='unknown'")
           ).rejects.toThrow();
+          await migrateQa(previous);
+        }
+        if (lastMigration === 17) {
+          const preserved = await previous.pool.query(
+            `SELECT r.classification,r.metadata,l.category,l.predicted FROM qa.runs r
+             JOIN qa.classification_labels l ON (l.project_id,l.run_id)=(r.project_id,r.id)`
+          );
+          expect(preserved.rows).toEqual(legacyRows);
+          const details = { taxonomy: { project: "compat", version: "test-v1" } };
+          const prediction = { category: "custom-bug", ...details };
+          await previous.pool.query(
+            "UPDATE qa.runs SET classification='custom-bug',metadata=$1 WHERE id='after'",
+            [{ failureClassification: prediction }]
+          );
+          await previous.pool.query(
+            `INSERT INTO qa.classification_labels(project_id,run_id,ordinal,category,reason,modified_by,modified_at,predicted,details)
+             VALUES('compat','after',0,'custom-bug','custom label','reviewer',0,$1,$2)`,
+            [prediction, details]
+          );
+          const inconsistent = [
+            ["UPDATE qa.runs SET classification='' WHERE id='after'", []],
+            ["UPDATE qa.runs SET classification='other' WHERE id='after'", []],
+            [
+              "UPDATE qa.runs SET metadata=$1 WHERE id='after'",
+              [
+                {
+                  failureClassification: {
+                    ...prediction,
+                    taxonomy: { ...details.taxonomy, project: "other" },
+                  },
+                },
+              ],
+            ],
+            [
+              "UPDATE qa.runs SET metadata=$1 WHERE id='after'",
+              [{ failureClassification: { ...prediction, taxonomy: { project: "compat" } } }],
+            ],
+            [
+              "UPDATE qa.runs SET metadata=$1 WHERE id='after'",
+              [{ failureClassification: { category: false, ...details } }],
+            ],
+            [
+              "UPDATE qa.classification_labels SET predicted=$1 WHERE run_id='after'",
+              [JSON.stringify(1)],
+            ],
+            [
+              "UPDATE qa.classification_labels SET details=$1 WHERE run_id='after'",
+              [JSON.stringify([])],
+            ],
+          ] as const;
+          for (const [sql, values] of inconsistent)
+            await expect(previous.pool.query(sql, [...values])).rejects.toMatchObject({
+              code: "23514",
+            });
+          await previous.pool.query(
+            "UPDATE qa.runs SET classification=NULL,metadata=$1 WHERE id='after'",
+            [{ failureClassification: { category: null, ...details } }]
+          );
           await migrateQa(previous);
         }
         await previous.pool.query(

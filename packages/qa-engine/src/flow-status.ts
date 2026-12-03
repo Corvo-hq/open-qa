@@ -1,4 +1,4 @@
-import type { FailureCategory, Verdict } from "./protocol";
+import type { Classification, FailureCategory, TaxonomyIdentity, Verdict } from "./protocol";
 
 export const FLOW_LIFECYCLE = ["draft", "review", "active", "quarantined", "retired"] as const;
 export type FlowLifecycle = (typeof FLOW_LIFECYCLE)[number];
@@ -16,12 +16,15 @@ export function nextFlowStatus(
   current: FlowState,
   verdict: Verdict,
   category: FailureCategory | null,
-  revision?: string
+  revision?: string,
+  flakiness?: Classification["flakiness"]
 ): FlowState {
   if (verdict === "canceled" || current.status === "retired") return current;
   if (current.status === "draft" || current.status === "review")
     return isFirstRun(verdict, revision) ? { status: "review", flakyStreak: 0 } : current;
-  const flakyStreak = category === "flaky" ? current.flakyStreak + 1 : 0;
+  // Historical records predate the flakiness axis and carry retry evidence in the category.
+  const observed = flakiness === undefined ? category === "flaky" : flakiness === "observed";
+  const flakyStreak = observed ? current.flakyStreak + 1 : 0;
   return {
     status: current.status === "quarantined" || flakyStreak >= 3 ? "quarantined" : "active",
     flakyStreak,
@@ -63,7 +66,12 @@ export interface RepeatResult {
   finishedAt: number;
   target: string;
   requested: number;
-  runs: { runId: string; verdict: Verdict; category: FailureCategory | null }[];
+  runs: {
+    runId: string;
+    verdict: Verdict;
+    category: FailureCategory | null;
+    taxonomy?: TaxonomyIdentity;
+  }[];
 }
 export interface FlowStatus extends FlowState {
   flow: string;
@@ -82,6 +90,7 @@ export interface FlowStatusStore {
     executionId: string;
     verdict: Verdict;
     category: FailureCategory | null;
+    flakiness?: Classification["flakiness"];
     owner?: string;
     revision?: string;
   }): Promise<{ quarantined: boolean; status?: FlowLifecycle }>;

@@ -1,6 +1,10 @@
 import type { ScreenAccess } from "../screen-url";
 import { serve } from "@hono/node-server";
-import { SecretRedactor } from "@corvo/qa-engine";
+import {
+  loadClassificationRegistry,
+  SecretRedactor,
+  type ClassificationRegistry,
+} from "@corvo/qa-engine";
 import { QaDatabase } from "../db/database";
 import { PgClassificationStore } from "../adapters/pg-classification-store";
 import { PgReplayCache } from "../adapters/pg-replay-cache";
@@ -23,6 +27,7 @@ export function startQaServer(options: {
   auth: AuthPolicy;
   objects: EventObjects;
   secrets: CredentialSecrets;
+  classificationRegistry?: ClassificationRegistry;
   projects: Readonly<Record<string, { secretProject: string }>>;
   alert: (event: LeaseAlert) => Promise<void>;
   screenAccess?: (project: string, runId: string) => Promise<ScreenAccess | undefined>;
@@ -49,10 +54,16 @@ export function startQaServer(options: {
       new PgReplayCache(options.db, project, redactor),
     ])
   );
+  const registry = options.classificationRegistry ?? loadClassificationRegistry();
   const classifications = new Map(
     Object.keys(options.projects).map((project) => [
       project,
-      new PgClassificationStore(options.db, project),
+      new PgClassificationStore(
+        options.db,
+        project,
+        undefined,
+        registry.findProject(project) ?? null
+      ),
     ])
   );
   const credentials = new Map(

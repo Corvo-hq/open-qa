@@ -51,9 +51,17 @@ export class RunAdapter {
       capturedAt: new Date().toISOString(),
     } as const;
     try {
-      const reader = new FileRunReader(this.root);
+      const reader = new FileRunReader(this.root, this.projectId);
       const stored = await reader.readRun(id);
-      const { run, target, result, projection: p, executionSnapshot } = stored;
+      const {
+        run,
+        target,
+        result,
+        projection: p,
+        executionSnapshot,
+        classificationHistory,
+      } = stored;
+      const classification = classificationHistory.classification;
       const acceptance = (await reader.readAcceptance(stored)).map((suite) => ({
         ...suite,
         criteria: suite.criteria.map((criterion) => ({
@@ -130,6 +138,14 @@ export class RunAdapter {
           timeZone,
           status: p.status,
           reason: p.reason ? text(p.reason) : null,
+          ...(classification && {
+            classification: {
+              category: classification.category,
+              taxonomy: classification.taxonomy,
+              status: classificationHistory.status,
+              reason: text(classification.reason),
+            },
+          }),
           target,
           runDuration:
             result && result.finishedAt >= run.startedAt ? result.finishedAt - run.startedAt : null,

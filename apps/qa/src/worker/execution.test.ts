@@ -819,6 +819,7 @@ it.each([0, 2])(
       const prepared = await prepare(...args);
       return {
         ...prepared,
+        plan: { ...prepared.plan, traceability: { caseId: "heading-check" } },
         options: {
           ...prepared.options,
           notifier: { notify },
@@ -844,6 +845,26 @@ it.each([0, 2])(
     expect(retry.retryOf).toBe("run");
     await queue.start(retry);
     await queue.finish(retry, await execute(retry, new AbortController().signal));
+    const attempts = await new PgQueries(db, job.projectId).reportAttempts(job.batchId, true);
+    expect(attempts.find(({ run }) => run.id === job.runId)?.run.metadata).toMatchObject({
+      failureClassification: {
+        category: "flaky",
+        taxonomy: { project: job.projectId, version: "neutral-v1" },
+        flakiness: "observed",
+      },
+      resultTrace: { caseId: "case:project:heading-check", engineResult: { verdict: "failed" } },
+    });
+    const report = buildCtrfReport(attempts, { id: job.batchId });
+    expect(report.results.tests).toMatchObject([
+      {
+        testId: "case:project:heading-check",
+        executionId: "execution:run",
+        attemptId: retry.runId,
+        status: "passed",
+        flaky: true,
+        retryAttempts: [{ attemptId: job.runId, status: "failed" }],
+      },
+    ]);
     expect(notify).toHaveBeenCalledTimes(streak === 2 ? 0 : 1);
     if (!streak)
       expect(notify).toHaveBeenCalledWith(

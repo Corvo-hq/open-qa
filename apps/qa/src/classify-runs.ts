@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import {
   classifyFailure,
+  type ProjectClassificationRegistry,
   readExecutionSnapshot,
   type ClassificationStore,
   type Classifier,
@@ -94,6 +95,7 @@ export class ClassifyingRuns {
       store: RunStore;
       classifications: ClassificationStore;
       classifier: Classifier;
+      scope?: ProjectClassificationRegistry;
       redactor: SecretRedactor;
       diff: (flow: string) => Promise<string | null | { gitDiff: string | null; reason: string }>;
       targetRevision?: () => Promise<string | null>;
@@ -154,7 +156,12 @@ export class ClassifyingRuns {
           gitDiff: null as string | null,
           failure: JSON.stringify({ reason: run.reason, reviews: evidence?.reviews }),
         };
-        let classification = await classifyFailure(context, this.options.classifier, signal);
+        let classification = await classifyFailure(
+          context,
+          this.options.classifier,
+          signal,
+          this.options.scope
+        );
         if (classification.source === "fallback") {
           if (diff === undefined) diff = await this.options.diff(flow);
           classification = await classifyFailure(
@@ -165,12 +172,34 @@ export class ClassifyingRuns {
                 diff !== null && { gitDiffUnavailableReason: diff.reason }),
             },
             this.options.classifier,
-            signal
+            signal,
+            this.options.scope
           );
         }
+        const { reason, cause, rawPrediction, classifierVersion } = classification;
         classification = {
           ...classification,
-          reason: this.options.redactor.text(classification.reason),
+          reason: this.options.redactor.text(reason).slice(0, 8000),
+          ...(cause && { cause: this.options.redactor.text(cause).slice(0, 2000) }),
+          ...(classifierVersion && {
+            classifierVersion: this.options.redactor.text(classifierVersion).slice(0, 200),
+          }),
+          ...(rawPrediction && {
+            rawPrediction: {
+              ...rawPrediction,
+              category:
+                rawPrediction.category === null
+                  ? null
+                  : this.options.redactor.text(rawPrediction.category),
+              reason: this.options.redactor.text(rawPrediction.reason).slice(0, 8000),
+              ...(rawPrediction.modelVersion && {
+                modelVersion: this.options.redactor.text(rawPrediction.modelVersion).slice(0, 200),
+              }),
+              ...(rawPrediction.cause && {
+                cause: this.options.redactor.text(rawPrediction.cause).slice(0, 2000),
+              }),
+            },
+          }),
         };
         await this.options.classifications.saveClassification(run.runId, classification);
         const effective = await this.options.classifications.getClassification(run.runId);

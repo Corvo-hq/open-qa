@@ -1,17 +1,38 @@
 import { mkdtemp, mkdir, writeFile, readFile, rm, symlink } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { RunAdapter } from "./run-adapter";
 import { runFixture } from "../scripts/run-fixture.mjs";
 import { multiViewFixture } from "../scripts/multi-view-fixture.mjs";
 const roots: string[] = [];
 afterEach(async () => {
+  vi.unstubAllEnvs();
   await Promise.all(roots.map((r) => rm(r, { recursive: true, force: true })));
 });
 it("shows the recorded suite criteria and uses only attempts from the same batch", async () => {
   const root = await mkdtemp(join(process.cwd(), ".next-run-test-"));
   roots.push(root);
   await writeFile(join(root, "config.yaml"), "projectId: fixture\n");
+  const taxonomy = { project: "fixture", version: "checkout-v1" };
+  const category = "inventory-rule";
+  const registryPath = join(root, "registry.json");
+  await writeFile(
+    registryPath,
+    JSON.stringify({
+      projects: {
+        [taxonomy.project]: {
+          activeVersion: taxonomy.version,
+          versions: [
+            {
+              version: taxonomy.version,
+              categories: [{ id: category, description: "Inventory check failed" }],
+            },
+          ],
+        },
+      },
+    })
+  );
+  vi.stubEnv("OPEN_QA_CLASSIFICATION_REGISTRY", registryPath);
   const digest = "a".repeat(64);
   const flows = [
     { flow: "checkout", covers: ["reserve"] },
@@ -82,14 +103,23 @@ it("shows the recorded suite criteria and uses only attempts from the same batch
       finishedAt: stored.run.startedAt + 1000,
       reason: "password=PRIVATE",
     };
+    if (id === "r2")
+      stored.classification = {
+        category,
+        taxonomy,
+        source: "rule",
+        confidence: 1,
+        reason: "Inventory check failed",
+      };
     await writeFile(file, JSON.stringify(stored));
   }
   const result = await new RunAdapter(root, "fixture").detail(
     { principal: "local-owner", projectId: "fixture" },
-    "r1"
+    "r2"
   );
   expect(result.kind).toBe("success");
   if (result.kind !== "success") throw new Error("Run detail unavailable");
+  expect(result.data.classification).toMatchObject({ category, taxonomy, status: "active" });
   expect(result.data.acceptance?.[0].criteria).toMatchObject([
     { id: "reserve", status: "passed" },
     { id: "confirm", status: "failed", attempts: [{ owner: "QA", status: "failed" }] },
@@ -112,11 +142,26 @@ it("validates selected artifacts and preserves results when replay is corrupt", 
     join(root, "reservation.flow.yaml"),
     "key: Checkout confirmation\nname: Confirm reservation\nstory: Check that a seat is reserved\nactors: { visitor: {views: [web], lease: guest} }\nviews: {web: {surface: web}}\nsteps: [{id: checkout, do: Reserve a seat}]\n"
   );
-  const { stage, digest } = await runFixture(root, "r1");
+  const { stage, digest, directory } = await runFixture(root, "r1");
+  const record = JSON.parse(await readFile(join(directory, "run.json"), "utf8"));
+  const taxonomy = { project: "fixture", version: "archived-v1" };
+  record.classification = {
+    category: "unregistered-legacy",
+    taxonomy,
+    source: "rule",
+    confidence: 1,
+    reason: "Historical failure",
+  };
+  await writeFile(join(directory, "run.json"), JSON.stringify(record));
   const adapter = new RunAdapter(root, "fixture"),
     context = { principal: "local-owner", projectId: "fixture" } as const;
   const query = new URLSearchParams({ view: "web", id: "0" });
   const detail = await adapter.detail(context, "r1");
+  expect(detail.kind === "success" && detail.data.classification).toMatchObject({
+    category: "unregistered-legacy",
+    status: "unknown",
+    taxonomy,
+  });
   expect(detail.kind === "success" && detail.data.testCase).toMatchObject({
     name: "Confirm reservation",
     revision: "Current project definition",

@@ -7,6 +7,7 @@ import {
   replayCacheId,
   parseReplayCacheId,
   SecretRedactor,
+  ClassificationRegistryError,
   type ClassificationStore,
   type ReplayCache,
 } from "@corvo/qa-engine";
@@ -95,12 +96,15 @@ export function createQaServer(options: QaServerOptions) {
     })
   );
   app.onError((error, c) => {
+    const invalid =
+      error instanceof z.ZodError ||
+      error instanceof SyntaxError ||
+      error instanceof InvalidRequest ||
+      error instanceof ClassificationRegistryError;
     logFailure(
       error instanceof ServerFailure
         ? error.category
-        : error instanceof z.ZodError ||
-            error instanceof SyntaxError ||
-            error instanceof InvalidRequest
+        : invalid
           ? "invalid-request"
           : error instanceof Conflict
             ? "conflict"
@@ -108,12 +112,7 @@ export function createQaServer(options: QaServerOptions) {
       c.req.routePath,
       c.get("project")
     );
-    if (
-      error instanceof z.ZodError ||
-      error instanceof SyntaxError ||
-      error instanceof InvalidRequest
-    )
-      return c.json({ error: "Invalid request" }, 400);
+    if (invalid) return c.json({ error: "Invalid request" }, 400);
     if (error instanceof Conflict) return c.json({ error: "Conflicting request" }, 409);
     return c.json({ error: "QA service unavailable" }, 503);
   });

@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import {
-  readExecutionSnapshot,
   withExecutionObservation,
   type CreateRun,
   type FinishRun,
@@ -27,6 +26,7 @@ import {
   type EventObjects,
 } from "../db/event-chunks";
 import { PgQueries, type RunRow } from "../db/queries";
+import { assertNewRunMetadata } from "./run-metadata";
 
 const createSchema = z.strictObject({
   id: publicId,
@@ -58,11 +58,7 @@ export class PgRunStore implements RunStore {
   async createRun(input: CreateRun): Promise<void> {
     const run = createSchema.parse(input);
     assertPostgresText(run);
-    if (
-      run.metadata?.executionSnapshot !== undefined &&
-      readExecutionSnapshot(run.metadata.executionSnapshot).status !== "recorded"
-    )
-      throw new Error("Invalid execution snapshot");
+    assertNewRunMetadata(run.metadata);
     try {
       await this.db.pool.query(
         `INSERT INTO qa.runs(project_id,id,flow,started_at,metadata) VALUES($1,$2,$3,$4,$5)`,

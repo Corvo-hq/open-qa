@@ -15,6 +15,12 @@ export type RunDetail = {
   timeZone: string;
   status: RunProjection["status"];
   reason: string | null;
+  classification?: {
+    category: string | null;
+    status: string;
+    taxonomy?: { project: string; version: string };
+    reason: string;
+  };
   duration: number | null;
   target: string | null;
   runDuration: number | null;

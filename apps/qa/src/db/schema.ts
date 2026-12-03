@@ -34,6 +34,17 @@ export const batches = qa.table(
   },
   (t) => [primaryKey({ columns: [t.projectId, t.id] })]
 );
+// These checks describe persisted JSON only. The project registry owns membership.
+const taxonomyShape = (document: ReturnType<typeof sql>, projectId: unknown) =>
+  sql`NOT (${document} ? 'taxonomy') OR (
+    jsonb_typeof(${document}->'taxonomy') = 'object'
+    AND jsonb_typeof(${document}->'taxonomy'->'project') = 'string'
+    AND ${document}->'taxonomy'->>'project' = ${projectId}
+    AND jsonb_typeof(${document}->'taxonomy'->'version') = 'string'
+    AND length(${document}->'taxonomy'->>'version') BETWEEN 1 AND 70
+  ) IS TRUE`;
+const categoryShape = (document: ReturnType<typeof sql>) =>
+  sql`NOT (${document} ? 'category') OR jsonb_typeof(${document}->'category') IN ('null', 'string')`;
 export const runs = qa.table(
   "runs",
   {
@@ -65,13 +76,18 @@ export const runs = qa.table(
       foreignColumns: [batches.projectId, batches.id],
     }),
     index("runs_recent").on(t.projectId, t.startedAt.desc(), sql`${t.id} COLLATE "C"`),
-    check(
-      "run_classification",
-      sql`${t.classification} IN ('product-bug','test-case','env','flaky','agent')`
-    ),
+    check("run_classification", sql`length(${t.classification}) BETWEEN 1 AND 70`),
     check(
       "run_classification_metadata",
-      sql`${t.metadata}->'failureClassification'->>'category' IN ('product-bug','test-case','env','flaky','agent')`
+      sql`NOT (${t.metadata} ? 'failureClassification')
+        OR jsonb_typeof(${t.metadata}->'failureClassification') = 'null'
+        OR (jsonb_typeof(${t.metadata}->'failureClassification') = 'object'
+          AND (${categoryShape(sql`(${t.metadata}->'failureClassification')`)})
+          AND (NOT (${t.metadata}->'failureClassification' ? 'taxonomy') OR (
+            (${taxonomyShape(sql`(${t.metadata}->'failureClassification')`, t.projectId)})
+            AND (${t.metadata}->'failureClassification' ? 'category')
+            AND ${t.metadata}->'failureClassification'->>'category' IS NOT DISTINCT FROM ${t.classification}
+          )))`
     ),
     check(
       "run_cursor_nonnegative",
@@ -469,17 +485,22 @@ export const classificationLabels = qa.table(
     modifiedBy: text("modified_by").notNull(),
     modifiedAt: time("modified_at"),
     predicted: jsonb("predicted").$type<import("@corvo/qa-engine/protocol").Classification>(),
+    details: jsonb("details").$type<JsonObject>(),
   },
   (t) => [
     primaryKey({ columns: [t.projectId, t.runId, t.ordinal] }),
     foreignKey({ columns: [t.projectId, t.runId], foreignColumns: [runs.projectId, runs.id] }),
-    check(
-      "classification_label_category",
-      sql`${t.category} IN ('product-bug','test-case','env','flaky','agent')`
-    ),
+    check("classification_label_category", sql`length(${t.category}) BETWEEN 1 AND 70`),
     check(
       "classification_prediction_category",
-      sql`${t.predicted}->>'category' IN ('product-bug','test-case','env','flaky','agent')`
+      sql`jsonb_typeof(${t.predicted}) = 'null' OR (jsonb_typeof(${t.predicted}) = 'object'
+        AND (${categoryShape(sql`${t.predicted}`)})
+        AND (${taxonomyShape(sql`${t.predicted}`, t.projectId)}))`
+    ),
+    check(
+      "classification_label_details",
+      sql`jsonb_typeof(${t.details}) = 'object'
+        AND (${taxonomyShape(sql`${t.details}`, t.projectId)})`
     ),
   ]
 );

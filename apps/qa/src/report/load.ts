@@ -1,9 +1,10 @@
-import { readExecutionSnapshot } from "@corvo/qa-engine/protocol";
 import { createHash } from "node:crypto";
-import { runEventSchema, type RunEvent } from "@corvo/qa-engine/protocol";
+import { readExecutionSnapshot, runEventSchema, type RunEvent } from "@corvo/qa-engine/protocol";
 import { viewTimeline, type ReplayBundle } from "@corvo/qa-replay";
 import {
   readHealShot,
+  readClassificationHistory,
+  type ClassificationHistory,
   FileRunReader,
   ReplayReader,
   hasCode,
@@ -11,6 +12,7 @@ import {
 } from "@corvo/qa-inspect/server";
 import type { ReportAssets } from "./resource-table";
 import { assetMime, embeddedAssets } from "./assets";
+import { loadConfig } from "../flow-loader";
 
 const hash = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 function lines(bytes: Buffer) {
@@ -21,9 +23,10 @@ function lines(bytes: Buffer) {
     .map((line) => JSON.parse(line) as unknown);
 }
 
-export async function loadReport(root: string, runId: string) {
+export async function loadReport(root: string, runId: string, projectId?: string) {
   if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(runId)) throw new Error("Invalid run ID");
-  const reader = new FileRunReader(root);
+  const project = projectId ?? (await loadConfig(root).catch(() => undefined))?.projectId;
+  const reader = new FileRunReader(root, project);
   const artifacts = new ArtifactReader(root);
   const file = (directory: string, path: string, maxBytes?: number) =>
     artifacts.read(`${directory}/${path}`, maxBytes);
@@ -32,6 +35,7 @@ export async function loadReport(root: string, runId: string) {
   let committed = false;
   let result: { verdict: string; reason?: string } | null = null;
   let executionSnapshot = readExecutionSnapshot(undefined);
+  let classificationHistory: ClassificationHistory | undefined;
   try {
     const metadata: unknown = JSON.parse(
       (await file(directory, "run.json", 1024 * 1024)).toString("utf8")
@@ -47,6 +51,12 @@ export async function loadReport(root: string, runId: string) {
         ? values.executionSnapshot
         : undefined
     );
+    if (!committed && metadata && typeof metadata === "object" && "classification" in metadata)
+      classificationHistory = readClassificationHistory(
+        metadata.classification,
+        "classificationLabels" in metadata ? metadata.classificationLabels : undefined,
+        executionSnapshot.status === "recorded" ? executionSnapshot.snapshot.projectId : project
+      );
   } catch (error) {
     // Parser errors can contain credentials from a malformed snapshot.
     // eslint-disable-next-line preserve-caught-error -- Do not expose untrusted snapshot contents in error causes.
@@ -56,6 +66,7 @@ export async function loadReport(root: string, runId: string) {
     const stored = await reader.readRun(runId);
     events = stored.projection.events;
     result = stored.result;
+    classificationHistory = stored.classificationHistory;
   } else {
     try {
       events = lines(await file(directory, "events.ndjson")).map((row) =>
@@ -89,7 +100,15 @@ export async function loadReport(root: string, runId: string) {
   const manifest = await replayReader.manifest();
   if (!manifest) {
     replay.warnings.push("No replay was recorded for this run.");
-    return { events, replay, resources, healShots, executionSnapshot, result };
+    return {
+      events,
+      replay,
+      resources,
+      healShots,
+      executionSnapshot,
+      classificationHistory,
+      result,
+    };
   }
   replay.manifest = manifest;
   replay.warnings.push(...manifest.warnings);
@@ -153,5 +172,5 @@ export async function loadReport(root: string, runId: string) {
       replay.warnings.push(`${view.view}: Recording unavailable.`);
     }
   }
-  return { events, replay, resources, healShots, executionSnapshot, result };
+  return { events, replay, resources, healShots, executionSnapshot, classificationHistory, result };
 }
