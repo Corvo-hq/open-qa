@@ -4,6 +4,7 @@
 
 Place the criteria in the suite's `_suite.yaml`. A criterion ID is unique within that suite.
 `source` is optional reference text. open-qa stores it verbatim and never fetches it.
+Studio and other consumers must render it as plain text, with automatic linking disabled.
 
 ```yaml
 # checkout/_suite.yaml
@@ -91,18 +92,29 @@ The persisted schema is `metadata.resultTrace` version 1, exported as
 run metadata. Older records remain readable. The extension identifies missing, invalid or
 unsupported metadata, uses recorded legacy fields where available and emits null for unknown values.
 
+PostgreSQL creates queued runs using the flow key as the case ID suffix. When a run stops
+before the worker loads its definition, CTRF can fill in its case ID from prepared attempts
+for the same project, batch and flow. All available definitions in that scope must agree.
+The flow-key ID remains when no definition is available or the definitions disagree.
+The export preserves the stored timing, coverage and case revision. Consumers exporting
+one execution can pass related records as `relatedAttempts` for identity lookup.
+
 | Identity                                      | Meaning                                                                                                                                                      |
 | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `caseId`                                      | Project-scoped identity derived from `traceability.caseId` or the flow key.                                                                                  |
 | `caseRevision`                                | SHA-256 of the flow source, when recorded. Suite source and revision are separate.                                                                           |
 | `executionId`                                 | Derived from the first attempt ID. A retry shares that execution ID.                                                                                         |
 | `attemptId`, `retryOf`, `attempt`             | Stored run ID, preceding attempt ID, and ordinal in the execution.                                                                                           |
-| `trial.groupId`, `trial.index`, `trial.count` | Independent executions produced by `run --repeat`; retries keep their trial.                                                                                 |
+| `trial.groupId`, `trial.index`, `trial.count` | Independent executions produced by `run --repeat`. The group ID is `trial:<batchId>:<caseId>`; retries keep their trial.                                     |
 | `batchId`                                     | Invocation group for flows, trials and their retries.                                                                                                        |
 | `parameterFingerprint`                        | Versioned SHA-256 of the recorded runtime, model access, placement, agent placement, headed mode, level, device, persona override and replay policy.         |
 | `environmentFingerprint`                      | Versioned SHA-256 of the recorded target identity, revision, commit and applicable environment details such as origin, definition digests and tool versions. |
 
 Each CTRF test represents one execution. The last attempt determines its CTRF status.
+The CLI and worker allow up to one automatic retry per execution, with attempt ordinals 1
+and 2 under the same execution ID. Each `--repeat` trial starts a new execution.
+The case component lets consumers identify one trial group using its ID alone.
+Older results with `trial:<batchId>` stay readable.
 A recovered execution preserves the earlier raw verdict, reason, recorded timing and evidence
 in `retryAttempts`. The report marks a failed-then-passed execution flaky when both attempts
 have the same known target revision, target, case revision and parameter fingerprint.
@@ -117,6 +129,9 @@ have the same known target revision, target, case revision and parameter fingerp
 | Skipped                         | `skipped`   | Unexecuted      |
 | Never started or unfinished     | `pending`   | Unexecuted      |
 | Error, inconclusive or canceled | `other`     | Unexecuted      |
+
+The persisted `skipped`, `not-run` and `expected-failure` outcomes are reserved for
+future producers. Export already derives `not-run` when a trace records `started: false`.
 
 The `extra.openQa` extension retains raw verdict and reason, timing in Unix milliseconds
 and elapsed milliseconds, invocation context, and available actor, view, step and event sequence
@@ -141,8 +156,15 @@ snapshot of its own.
 ## Standards
 
 CTRF is pinned to [CTRF 0.3.0](https://github.com/ctrf-io/ctrf/tree/v0.3.0).
-Tests validate the report against its versioned JSON Schema. The independent open-qa extension
-version is 1.
+Tests validate the report against its versioned JSON Schema.
+
+- `metadata.resultTrace.schemaVersion` versions the persisted trace. Its schema is strict.
+  Bump the version for schema changes, including added optional fields and enum values,
+  and retain compatibility with earlier traces in the reader.
+- `extra.openQa.schemaVersion` versions the CTRF extension independently. Bump it when
+  the extension contract changes. The current version is 1.
+- CTRF's `specVersion` follows the pinned upstream schema. The npm release train
+  version is independent of all three schema versions.
 
 The reference mapping for an integration that emits OpenTelemetry uses
 [Semantic Conventions v1.45.0](https://github.com/open-telemetry/semantic-conventions/tree/v1.45.0/docs/registry/attributes).
