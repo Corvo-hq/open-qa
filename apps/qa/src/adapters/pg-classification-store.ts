@@ -8,6 +8,44 @@ import {
 import { QaDatabase, assertPostgresText, publicId } from "../db/database";
 import { Conflict } from "../server/repository";
 
+async function lockClassifiableRun(client: PoolClient, project: string, id: string) {
+  publicId.parse(id);
+  const { rows } = await client.query<{ verdict: string | null }>(
+    "SELECT verdict FROM qa.runs WHERE project_id=$1 AND id=$2 FOR UPDATE",
+    [project, id]
+  );
+  if (!rows[0] || !["failed", "error"].includes(rows[0].verdict ?? ""))
+    throw new Conflict("Only failed/error runs can be classified");
+}
+
+async function writeClassification(
+  client: PoolClient,
+  project: string,
+  id: string,
+  value: Classification
+) {
+  await client.query(
+    "UPDATE qa.runs SET classification=$3,metadata=jsonb_set(COALESCE(metadata,'{}'::jsonb),'{failureClassification}',$4::jsonb) WHERE project_id=$1 AND id=$2",
+    [project, id, value.category, JSON.stringify(value)]
+  );
+}
+
+export async function savePgClassificationInTransaction(
+  client: PoolClient,
+  project: string,
+  id: string,
+  value: Classification
+) {
+  const classification = classificationSchema.parse(value);
+  assertPostgresText(classification);
+  await lockClassifiableRun(client, project, id);
+  const labels = await client.query(
+    "SELECT 1 FROM qa.classification_labels WHERE project_id=$1 AND run_id=$2 LIMIT 1",
+    [project, id]
+  );
+  if (!labels.rowCount) await writeClassification(client, project, id, classification);
+}
+
 export class PgClassificationStore implements ClassificationStore {
   constructor(
     private readonly db: QaDatabase,
@@ -57,30 +95,10 @@ export class PgClassificationStore implements ClassificationStore {
       return this.read(client, id);
     });
   }
-  private async lock(client: PoolClient, id: string) {
-    publicId.parse(id);
-    const { rows } = await client.query<{ verdict: string | null }>(
-      "SELECT verdict FROM qa.runs WHERE project_id=$1 AND id=$2 FOR UPDATE",
-      [this.project, id]
-    );
-    if (!rows[0] || !["failed", "error"].includes(rows[0].verdict ?? ""))
-      throw new Conflict("Only failed/error runs can be classified");
-  }
-  private async write(client: PoolClient, id: string, value: Classification) {
-    await client.query(
-      "UPDATE qa.runs SET classification=$3,metadata=jsonb_set(COALESCE(metadata,'{}'::jsonb),'{failureClassification}',$4::jsonb) WHERE project_id=$1 AND id=$2",
-      [this.project, id, value.category, JSON.stringify(value)]
-    );
-  }
   async saveClassification(id: string, value: Classification) {
-    value = classificationSchema.parse(value);
-    assertPostgresText(value);
     await this.db.transaction(async (client) => {
       await this.guard?.(client);
-      await this.lock(client, id);
-      const record = await this.read(client, id);
-      if (record!.labels.length) return;
-      await this.write(client, id, value);
+      await savePgClassificationInTransaction(client, this.project, id, value);
     });
   }
   async labelClassification(
@@ -89,7 +107,7 @@ export class PgClassificationStore implements ClassificationStore {
   ) {
     assertPostgresText(input);
     return this.db.transaction(async (client) => {
-      await this.lock(client, id);
+      await lockClassifiableRun(client, this.project, id);
       const record = (await this.read(client, id))!;
       const label = classificationLabelSchema.parse({
         ...input,
@@ -118,7 +136,7 @@ export class PgClassificationStore implements ClassificationStore {
         confidence: 1,
         source: "human",
       };
-      await this.write(client, id, classification);
+      await writeClassification(client, this.project, id, classification);
       return { classification, labels: [...record.labels, label] };
     });
   }

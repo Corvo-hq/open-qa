@@ -14,6 +14,7 @@ import {
 import { QaDatabase, publicId } from "../db/database";
 import { PgFlowStatus } from "../db/flow-status";
 import { failureCategorySchema } from "@corvo/qa-engine/protocol";
+import { savePgClassificationInTransaction } from "../adapters/pg-classification-store";
 
 export const JOB_LEASE_MS = 120_000;
 export interface JobToken {
@@ -469,10 +470,6 @@ export class PgJobQueue {
         [job.projectId, row.retry_of, row.verified_revision]
       );
       if (original.rows[0]) {
-        await client.query("SELECT id FROM qa.runs WHERE project_id=$1 AND id=$2 FOR UPDATE", [
-          job.projectId,
-          row.retry_of,
-        ]);
         const classification = await classifyFailure(
           {
             infrastructureFailure: !!original.rows[0].infrastructure_failure,
@@ -487,9 +484,11 @@ export class PgJobQueue {
             },
           }
         );
-        await client.query(
-          "UPDATE qa.runs SET classification=$3,metadata=jsonb_set(COALESCE(metadata,'{}'::jsonb),'{failureClassification}',$4::jsonb) WHERE project_id=$1 AND id=$2 AND NOT EXISTS(SELECT 1 FROM qa.classification_labels WHERE project_id=$1 AND run_id=$2)",
-          [job.projectId, row.retry_of, classification.category, JSON.stringify(classification)]
+        await savePgClassificationInTransaction(
+          client,
+          job.projectId,
+          row.retry_of,
+          classification
         );
       }
     }

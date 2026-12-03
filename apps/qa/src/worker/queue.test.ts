@@ -1,5 +1,6 @@
 import { EventEmitter } from "node:events";
 import { DbLeasePool } from "../adapters/db-lease-pool";
+import { PgClassificationStore } from "../adapters/pg-classification-store";
 import { importResources } from "../db/resources";
 import { MemoryEventObjects } from "../db/testing/event-objects";
 import { jobRunStore } from "./store";
@@ -323,6 +324,28 @@ it("schedules exactly one retry and classifies only matching verified revisions"
       .classification
   ).toBe("flaky");
   expect(await q.claim("worker", 8)).toBeUndefined();
+});
+it("keeps a human classification when a matching retry succeeds", async () => {
+  await seed(1);
+  const q = queue();
+  const original = (await q.claim("worker", 8))!;
+  const verifiedRevision = "a".repeat(40);
+  await q.finish(original, { verdict: "failed", cleanupConfirmed: true, verifiedRevision });
+  const store = new PgClassificationStore(b, original.projectId);
+  await store.saveClassification(original.runId, {
+    category: "test-case",
+    confidence: 0.9,
+    reason: "Initial prediction",
+    source: "model",
+  });
+  const labeled = await store.labelClassification(original.runId, {
+    category: "product-bug",
+    reason: "Confirmed manually",
+    modifiedBy: "reviewer",
+  });
+  const retry = (await q.claim("worker", 8))!;
+  await q.finish(retry, { verdict: "passed", cleanupConfirmed: true, verifiedRevision });
+  expect(await store.getClassification(original.runId)).toEqual(labeled);
 });
 it("does not label changed revisions flaky and never retries the retry", async () => {
   await seed(1);
