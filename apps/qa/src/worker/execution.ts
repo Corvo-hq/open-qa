@@ -1,5 +1,7 @@
 import {
   SecretRedactor,
+  loadProviderRegistry,
+  type ProviderRegistry,
   type CredentialResolver,
   type ExecutionPlan,
   type Executor,
@@ -19,6 +21,7 @@ import { lockJob, type JobClaim, type JobOutcome, type PgJobQueue } from "./queu
 
 export interface WorkerExecution {
   queue: PgJobQueue;
+  providers?: ProviderRegistry;
   objects: EventObjects;
   resolveResource: ResourceResolver;
   credentials: (
@@ -51,6 +54,7 @@ export interface WorkerExecution {
   ) => Promise<void>;
 }
 export function createJobExecution(deps: WorkerExecution) {
+  let registry: Promise<ProviderRegistry> | undefined;
   return async (job: JobClaim, signal: AbortSignal): Promise<JobOutcome> => {
     const releases = new Map<string, Lease>();
     const acquired = new Set<string>();
@@ -77,6 +81,45 @@ export function createJobExecution(deps: WorkerExecution) {
       const prepared = await deps.prepare(job, signal);
       if (prepared.plan.key !== job.flow)
         throw new Error("Worker flow does not match the submitted flow");
+      const providers = deps.providers ?? (await (registry ??= loadProviderRegistry()));
+      const target = job.target ?? job.request.target;
+      const { plan, options } = prepared;
+      const placement = options.placement ?? "local-host";
+      const page = options.stage?.page;
+      for (const reference of plan.providers ?? []) {
+        providers.module(reference);
+        providers.resolve(reference.kind, reference.id, target, placement);
+        if (reference.provider === "open-qa") continue;
+        if (reference.kind === "access") {
+          if (page?.accessHeaders?.origin !== new URL(options.target.url).origin)
+            throw new Error(
+              `Worker access policy ${reference.id} requires headers bound to its target`
+            );
+        } else if (!page || page.target === "prod") {
+          throw new Error(
+            `Worker capability ${reference.id} requires a non-production page policy`
+          );
+        }
+      }
+      for (const view of Object.values(plan.views)) {
+        const reference = providers.resolve("surface", view.surface, target, placement);
+        if (
+          reference.provider !== "open-qa" &&
+          !plan.providers?.some((item) => item.kind === "surface" && item.id === view.surface)
+        )
+          throw new Error(
+            `Worker plan is missing its surface provider reference for ${view.surface}`
+          );
+      }
+      for (const lane of plan.lanes)
+        for (const tool of lane.spec.tools ?? []) {
+          const reference = providers.resolve("tool", tool, target, placement);
+          if (
+            reference.provider !== "open-qa" &&
+            !plan.providers?.some((item) => item.kind === "tool" && item.id === tool)
+          )
+            throw new Error(`Worker plan is missing its tool provider reference for ${tool}`);
+        }
       const revision = await prepared.verifyRevision();
       if (!revision || (job.commit && job.commit !== revision))
         throw new Error("Worker target revision is unavailable or changed");

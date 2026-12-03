@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
 import type { BrowserContext, Page } from "playwright";
+import { httpExpect } from "./http-expect";
 import {
   assertPageUrl,
   installPagePolicy,
@@ -37,6 +38,42 @@ it("matches exact hosts and dot-bounded subdomains, requiring an explicit allow 
   });
   expect(() => assertPageUrl("http://localhost:3000/x", local)).not.toThrow();
   expect(() => assertPageUrl("http://localhost:3001/x", local)).toThrow();
+});
+
+it("binds custom access headers to the exact HTTPS origin and blocks cross-origin redirects", async () => {
+  const origin = "https://app.example.test";
+  const sibling = "https://reports.example.test";
+  const config = pageConfigSchema.parse({
+    target: "staging",
+    targetOrigin: origin,
+    allowedOrigins: [origin, sibling],
+    accessHeaders: { origin, headers: { authorization: "Bearer synthetic" } },
+  });
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    .mockResolvedValueOnce(new Response(null, { status: 302, headers: { location: sibling } }));
+  const check = httpExpect(config, fetch);
+  const context = { signal: new AbortController().signal, emit: vi.fn() };
+  const request = (url: string) => ({
+    actor: "alice",
+    condition: { type: "http.status", url, equals: 204 },
+  });
+  await expect(check(request(origin), context)).resolves.toMatchObject({ passed: true });
+  await expect(check(request(sibling), context)).resolves.toMatchObject({ passed: true });
+  await expect(check(request(origin), context)).resolves.toMatchObject({ passed: false });
+  expect(fetch).toHaveBeenCalledTimes(3);
+  expect(new Headers(fetch.mock.calls[0][1]?.headers).get("authorization")).toBe(
+    "Bearer synthetic"
+  );
+  expect(new Headers(fetch.mock.calls[1][1]?.headers).get("authorization")).toBeNull();
+  expect(
+    pageConfigSchema.safeParse({
+      ...config,
+      accessHeaders: { ...config.accessHeaders, origin: sibling },
+    }).success
+  ).toBe(false);
 });
 it("injects Access headers only into the target origin and blocks credential redirects", async () => {
   const config = pageConfigSchema.parse({

@@ -11,7 +11,12 @@ import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { z } from "zod";
-import type { Clock } from "@corvo/qa-engine";
+import { loadProviderRegistry, type Clock, type ProviderRegistry } from "@corvo/qa-engine";
+import {
+  createProviderAdapters,
+  type ProviderSurfaceAdapter,
+  type StageProvider,
+} from "./providers";
 import { controlSchemas, type HealthResponse } from "@corvo/qa-engine/protocol";
 import { createAuthenticator, type Principal } from "./auth";
 import type { StageConfig } from "./config";
@@ -43,6 +48,7 @@ const STREAM_BATCH_CHARS = 256 * 1024;
 export const MAX_EVENT_STREAMS = 16;
 
 export interface StageExtensions {
+  providers?: ProviderRegistry<StageProvider>;
   telegram?: TelegramApiOptions;
   discordFetch?: typeof fetch;
   emailFetch?: typeof fetch;
@@ -373,6 +379,40 @@ export async function startStageServer(
   config: StageConfig,
   extensions: StageExtensions = {}
 ): Promise<RunningStage> {
+  const references = config.providers ?? [];
+  const registry = extensions.providers ?? (await loadProviderRegistry<StageProvider>());
+  const custom = createProviderAdapters(registry, references);
+  const customViews = new Map<string, ProviderSurfaceAdapter>();
+  if (
+    (custom.surfaces.size || custom.tools.length) &&
+    (!config.page || config.page.target === "prod")
+  )
+    throw new Error("Custom stage capabilities require a non-production page policy");
+  for (const reference of references) {
+    if (
+      reference.kind === "access" &&
+      !(reference.id === "cloudflare" ? config.page?.access : config.page?.accessHeaders)
+    )
+      throw new Error(`Unavailable stage access policy: ${reference.id}`);
+    if (reference.provider !== "open-qa") continue;
+    if (
+      reference.kind === "surface" &&
+      (!config.page ||
+        reference.id === "testapp" ||
+        reference.id === "desktop" ||
+        (reference.id === "email" && !config.email) ||
+        (reference.id === "discord" && !config.discord) ||
+        (reference.id === "telegram" && config.page.target === "prod"))
+    )
+      throw new Error(`Unavailable stage surface: ${reference.id}`);
+    if (
+      reference.kind === "tool" &&
+      (reference.id === "http"
+        ? !config.page
+        : !config.systems?.[reference.id as "db" | "logs" | "github"])
+    )
+      throw new Error(`Unavailable stage tool: ${reference.id}`);
+  }
   await mkdir(config.dir, { recursive: true });
   const clock = extensions.clock ?? createStageClock();
   const log = new EventLog(join(config.dir, "events.ndjson"), clock);
@@ -387,6 +427,7 @@ export async function startStageServer(
     ...(config.discord ? [config.discord.botToken] : []),
     ...(config.email ? Object.values(config.email) : []),
     ...(config.page?.access ? [config.page.access.clientId, config.page.access.clientSecret] : []),
+    ...Object.values(config.page?.accessHeaders?.headers ?? {}),
   ];
   const recording = config.page
     ? new PageRecording(config.dir, clock, [
@@ -466,6 +507,8 @@ export async function startStageServer(
     ...(config.systems?.logs ? [logsSurface(config.systems.logs)] : []),
     ...(config.systems?.github ? [githubSurface(config.systems.github)] : []),
     ...(extensions.gateway?.surfaces ?? []),
+    ...custom.surfaces.values(),
+    ...custom.tools,
   ];
   const expectEngine = new ExpectEngine({
     surfaces,
@@ -510,6 +553,35 @@ export async function startStageServer(
       ...(pages && telegram
         ? ({
             openView: async (request, context) => {
+              if (request.type === "provider") {
+                const adapter = custom.surfaces.get(request.surface);
+                if (!adapter || !Object.hasOwn(config.actorTokens, request.actor))
+                  throw new StageError(400, "provider_unavailable", "No provider for this view");
+                if (
+                  customViews.has(request.view) ||
+                  pages.list().some((view) => view.view === request.view)
+                )
+                  throw new StageError(409, "duplicate_view", "View is already open");
+                assertPageUrl(request.url, pages.config);
+                customViews.set(request.view, adapter);
+                try {
+                  const response = await adapter.openView(request, context);
+                  if (response.view !== request.view || response.actor !== request.actor)
+                    throw new StageError(
+                      500,
+                      "invalid_provider_view",
+                      "Provider returned an unrelated view"
+                    );
+                  assertPageUrl(response.url, pages.config);
+                  return response;
+                } catch {
+                  customViews.delete(request.view);
+                  await adapter.closeView({ view: request.view }, context).catch(() => {});
+                  throw new StageError(502, "provider_view_failed", "Provider view failed to open");
+                }
+              }
+              if (customViews.has(request.view))
+                throw new StageError(409, "duplicate_view", "View is already open");
               if (
                 request.type === "rendered" &&
                 request.source &&
@@ -567,6 +639,12 @@ export async function startStageServer(
               return (extensions.drivers?.openView ?? pages.drivers.openView)(request, context);
             },
             closeView: async (request, context) => {
+              const adapter = customViews.get(request.view);
+              if (adapter) {
+                const response = await adapter.closeView(request, context);
+                customViews.delete(request.view);
+                return response;
+              }
               const response = await (extensions.drivers?.closeView ?? pages.drivers.closeView)(
                 request,
                 context
@@ -613,6 +691,20 @@ export async function startStageServer(
     close: async () => {
       stage.close();
       const failures: unknown[] = [];
+      for (const [view, adapter] of customViews) {
+        try {
+          await adapter.closeView(
+            { view },
+            {
+              signal: AbortSignal.timeout(5000),
+              emit: (event) => log.append(event),
+            }
+          );
+        } catch (error) {
+          failures.push(error);
+        }
+      }
+      customViews.clear();
       try {
         await pages?.close();
       } catch (error) {

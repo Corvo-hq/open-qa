@@ -138,6 +138,34 @@ function assembly(): WorkerExecution {
   };
 }
 
+it("rejects provider version drift before revision checks, credentials, or provisioning", async () => {
+  const deps = assembly();
+  const prepared = await deps.prepare(job, new AbortController().signal);
+  const executor = vi.spyOn(prepared.options.executor, "provision");
+  const verifyRevision = vi.fn(prepared.verifyRevision);
+  const credentials = vi.fn(deps.credentials);
+  const execute = createJobExecution({
+    ...deps,
+    credentials,
+    prepare: async () => ({
+      ...prepared,
+      verifyRevision,
+      plan: {
+        ...prepared.plan,
+        providers: [{ kind: "surface", id: "web", provider: "open-qa", version: "9.0.0" }],
+      },
+    }),
+  });
+  await expect(execute(job, new AbortController().signal)).rejects.toMatchObject({
+    cause: expect.objectContaining({
+      message: "Missing compatible provider open-qa@9.0.0 for surface web",
+    }),
+  });
+  expect(verifyRevision).not.toHaveBeenCalled();
+  expect(credentials).not.toHaveBeenCalled();
+  expect(executor).not.toHaveBeenCalled();
+});
+
 it.each([undefined, true])(
   "loads a worker root manifest only with prepare opt-in=%s",
   async (optIn) => {

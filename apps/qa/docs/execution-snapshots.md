@@ -1,8 +1,8 @@
-# Execution snapshot v6
+# Execution snapshot v7
 
 > Framework reads neutral names only. Convert old consumer data before upgrading; see the [cutover contract](open-qa-compatibility.md).
 
-New CLI runs store v6 `run.metadata.executionSnapshot` in `runs/<id>/run.json`.
+New CLI runs store v7 `run.metadata.executionSnapshot` in `runs/<id>/run.json`.
 The shared reader also accepts original strict v1 snapshots without `target.revision`
 and v2 snapshots with optional `target.revision`. V3 adds independent agent placement
 and env model access. V4 adds optional `effective.budget.usd`. V5 adds
@@ -62,7 +62,7 @@ version makes older readers report `unsupported` safely.
 
 | Field           | Meaning                                                                                                                                                                                                        |
 | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `schemaVersion` | `6` for new writes; original `1`–`5` remain readable                                                                                                                                                           |
+| `schemaVersion` | `7` for new writes; original `1`–`6` remain readable                                                                                                                                                           |
 | `capturedAt`    | Attempt start, Unix milliseconds                                                                                                                                                                               |
 | `projectId`     | Persistent config identity                                                                                                                                                                                     |
 | `timeZone`      | `{ value, source: config \| machine \| fallback }`                                                                                                                                                             |
@@ -75,7 +75,7 @@ version makes older readers report `unsupported` safely.
 | `environment`   | Subscription-token and Cloudflare credential presence (`set`/`missing`/`unknown`), never values                                                                                                                |
 
 In v6, `declared.capabilities.surfaces` records the surfaces used by the resolved
-flow. Recording and levels describe the implementation's supported local
+flow. V7 also records the resolved capability IDs, provider IDs and versions. Recording and levels describe the implementation's supported local
 capabilities; none of these fields proves a successful run. The current stage protocol does not report
 observed capabilities, so `observed.capabilities` stays `null`. Runtime IDs outside
 the known runtime vocabulary stay `null`; the scripted test adapter is recognized
@@ -122,20 +122,20 @@ const result = readExecutionSnapshot(run.metadata?.executionSnapshot);
 
 The discriminated result is one of:
 
-- `recorded`: validated, detached `snapshot` v1–v6, preserving its original version.
+- `recorded`: validated, detached `snapshot` v1–v7, preserving its original version.
 - `not-recorded`: label `Not recorded`; no snapshot existed. Never reconstruct it from current files.
 - `unsupported`: numeric `schemaVersion` and label `Unsupported snapshot version`; no unknown fields are forwarded.
 - `invalid`: label `Invalid execution snapshot`; no input values or parser errors are forwarded.
 
 Old `run.json` files and event-only reports remain readable. The offline export
-embeds this result at `executionSnapshot` in its JSON payload, without adding UI.
+embeds this result at `executionSnapshot` in its JSON payload and shows v7 provider identities in run details.
 Future Studio consumers should use the same reader and show the recorded label
 when a snapshot is absent, unsupported or invalid.
-New writers always emit v6, including when no target revision is configured. Older
-readers report v6 as unsupported rather than invalid v1–v5. Observation merging
+New writers always emit v7, including when no target revision is configured. Older
+readers report v7 as an unsupported version. Observation merging
 preserves each recorded version; old snapshots are never silently upgraded.
-V6 writes `web` in declared/observed capabilities. V1–v5 still require `web`;
-observation merging maps to the stored version without rewriting its schema.
+V1–v5 still require `web` in their capabilities. Observation merging preserves
+each stored schema.
 
 ## Verification
 
@@ -150,5 +150,3 @@ from snapshots/logs/exports, short env flags, applicable credential presence,
 package-version fallback, shared observation merging, invalid new writes and
 legacy/future reader states.
 They use local fake runtimes and credentials and require no staging access.
-
-新 v6 的 declared surfaces 來自已解析 execution plan 的 views，完整支援 web、telegram、discord、email、testapp、desktop；不再硬編碼只有前三種。這是宣告的使用範圍，不代表所有 adapter 已在此 run 實際連線成功；observed 另外保存。v1–v5 形狀不擴張。

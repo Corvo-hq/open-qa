@@ -587,6 +587,7 @@ class Attempt {
           placement: this.deps.placement,
           actors: this.lanes.map((lane) => lane.actor),
           views: Object.values(this.plan.views),
+          ...(this.plan.providers && { providers: this.plan.providers }),
         },
         this.stageLifetime.signal
       ),
@@ -722,7 +723,13 @@ class Attempt {
         .filter(
           (view) =>
             PAGE_SURFACES.has(this.plan.views[view].surface) ||
-            ["discord", "telegram", "email"].includes(this.plan.views[view].surface)
+            ["discord", "telegram", "email"].includes(this.plan.views[view].surface) ||
+            this.plan.providers?.some(
+              (capability) =>
+                capability.kind === "surface" &&
+                capability.id === this.plan.views[view].surface &&
+                capability.provider !== "open-qa"
+            )
         )
         .map((view) => ({ actor: lane.actor, view, id: this.viewId(lane.actor, view) }))
     );
@@ -749,6 +756,27 @@ class Attempt {
     await stage.addRedactions?.({ values: [...this.stageRedactor.values()] }, this.signal);
     for (const { actor, view, id } of ownedViews) {
       const spec = this.resolveVariables(this.plan.views[view], actor);
+      const custom = this.plan.providers?.find(
+        (capability) =>
+          capability.kind === "surface" &&
+          capability.id === spec.surface &&
+          capability.provider !== "open-qa"
+      );
+      if (custom) {
+        await this.guard(
+          stage.openView(
+            {
+              actor,
+              view: id,
+              type: "provider",
+              surface: custom.id,
+              url: new URL(spec.start ?? "/", this.deps.target.url).href,
+            },
+            this.signal
+          )
+        );
+        continue;
+      }
       if (spec.surface === "telegram") {
         const telegram = telegramLease(
           this.leases.map((lease) => ({

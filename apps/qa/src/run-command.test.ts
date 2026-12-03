@@ -1,5 +1,6 @@
 import { mkdtemp, writeFile, readFile, rm, stat, symlink } from "node:fs/promises";
 import { execFile } from "node:child_process";
+import { createServer } from "node:http";
 import { promisify } from "node:util";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,6 +21,7 @@ import {
 } from "@corvo/qa-engine";
 import type { RunEvent } from "@corvo/qa-engine/protocol";
 import { reportData } from "./report/data";
+import { generateReport } from "./report/generate";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -76,6 +78,128 @@ async function fixture(prod = "never") {
   );
   return root;
 }
+async function withLocalFixture(
+  root: string,
+  run: (origin: string) => Promise<void>
+): Promise<void> {
+  const server = createServer((_request, response) => {
+    response.writeHead(200, { "content-type": "text/html" }).end("<h1>Hello</h1>");
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Expected a TCP listener");
+    const origin = `http://127.0.0.1:${address.port}`;
+    await writeFile(
+      join(root, "config.yaml"),
+      `projectId: test-project\ntargets:\n  local:\n    url: ${origin}\n    allow: [127.0.0.1]\n`
+    );
+    await run(origin);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+}
+it("runs a neutral web flow on a real local stage and retains capability identity in its offline replay", async () => {
+  const root = await fixture();
+  await withLocalFixture(root, async () => {
+    expect(
+      await runCommand(
+        root,
+        { root, retries: 0 },
+        {
+          runtime: new ScriptedRuntime([[{ kind: "turn_end", reason: "done" }]]),
+          output: () => {},
+        }
+      )
+    ).toBe(0);
+    const [run] = await new FileRunStore(root).listRuns();
+    const html = await readFile(await generateReport(root, run.run.id), "utf8");
+    const payload = /<script id="report-data" type="application\/json">([^<]+)<\/script>/.exec(
+      html
+    )?.[1];
+    expect(payload).toBeDefined();
+    expect(JSON.parse(payload!)).toMatchObject({
+      executionSnapshot: {
+        status: "recorded",
+        snapshot: {
+          schemaVersion: 7,
+          declared: {
+            capabilities: {
+              providers: [{ kind: "surface", id: "web", provider: "open-qa", version: "1.0.0" }],
+            },
+          },
+        },
+      },
+      replay: expect.any(Object),
+    });
+  });
+}, 40_000);
+it("loads a deployed module on both sides of the stage boundary and reports its version", async () => {
+  const root = await fixture();
+  const module = join(root, "demo-provider.mjs");
+  await writeFile(
+    module,
+    `
+    export default {
+      apiVersion: 1, id: "demo-provider", version: "3.2.1",
+      surfaces: [{ id: "demo-surface", placements: ["local-host"], targets: ["local"] }],
+      stage(refs) {
+        if (refs[0].id !== "demo-surface" || refs[0].version !== "3.2.1") throw new Error("wrong capability");
+        const views = new Map();
+        return [{
+          name: "demo-surface", tools: [],
+          views: {
+            list: () => [...views.values()], text: async () => "Hello",
+            snapshot: async () => "Hello", observe: async () => { throw new Error("no pixels"); },
+            screenshot: async () => { throw new Error("no pixels"); },
+          },
+          async openView({ actor, view, url }) {
+            const result = { actor, view, type: "rendered", url };
+            views.set(view, result);
+            return result;
+          },
+          async closeView({ view }) { views.delete(view); return { view, closed: true }; },
+        }];
+      },
+    };
+  `
+  );
+  await withLocalFixture(root, async (origin) => {
+    const flow = join(root, "test.flow.yaml");
+    await writeFile(
+      flow,
+      (await readFile(flow, "utf8"))
+        .replace("surface: web", "surface: demo-surface")
+        .replace(
+          "web.visible:\n          text: Hello",
+          `http.status:\n          url: ${origin}\n          equals: 200`
+        )
+    );
+    vi.stubEnv("OPEN_QA_PROVIDER_MODULES", "");
+    await expect(runCommand(root, { root })).rejects.toThrow(
+      /test\.flow\.yaml:\d+:\d+ views\.web\.surface: unknown surface demo-surface/
+    );
+    vi.stubEnv("OPEN_QA_PROVIDER_MODULES", JSON.stringify([module]));
+    vi.stubEnv("OPEN_QA_STAGE_PROVIDER_MODULES", JSON.stringify([module]));
+    const output: string[] = [];
+    expect(
+      await runCommand(
+        root,
+        { root, retries: 0 },
+        {
+          runtime: new ScriptedRuntime([[{ kind: "turn_end", reason: "done" }]]),
+          output: (message) => output.push(message),
+        }
+      ),
+      output.join("\n")
+    ).toBe(0);
+    const [run] = await new FileRunStore(root).listRuns();
+    const report = await readFile(await generateReport(root, run.run.id), "utf8");
+    expect(report).toContain(
+      '"providers":[{"kind":"surface","id":"demo-surface","provider":"demo-provider","version":"3.2.1"}]'
+    );
+  });
+}, 40_000);
 it.each(["1", "0", "en", "x", "a"])(
   "runs and records a valid snapshot when a private env value is %s",
   async (value) => {
@@ -621,7 +745,7 @@ it("round-trips immutable safe snapshots across restarts and config changes", as
     snapshot,
   });
   expect(snapshot).toMatchObject({
-    schemaVersion: 6,
+    schemaVersion: 7,
     projectId: "test-project",
     timeZone: { value: "Asia/Taipei", source: "config" },
     declared: {

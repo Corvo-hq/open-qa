@@ -1,6 +1,6 @@
 export {
-  BUILTIN_SURFACES,
   FLOW_SCHEMA_VERSION,
+  createFlowSchema,
   defineFlow,
   expectSchema,
   flowSchema,
@@ -13,6 +13,8 @@ export {
 } from "./flow";
 export type { ExpectSpec, FlowInput, FlowSpec, QaConfig, SuiteSpec } from "./flow";
 export * from "./ports";
+export * from "./providers";
+export * from "./load-provider-registry";
 export type { ModelAccess } from "./protocol";
 export { DEFAULT_MODEL_ACCESS } from "./protocol";
 export { compile, CompileError } from "./compile";

@@ -1,11 +1,10 @@
-import type { ExecutionPlan, QaConfig } from "@corvo/qa-engine";
+import { ProviderRegistry, type ExecutionPlan, type QaConfig } from "@corvo/qa-engine";
 import {
   discordToolNames,
   emailToolNames,
   pageToolNames,
   telegramToolNames,
   systemConfigSchema,
-  systemToolNames,
   type SystemConfig,
 } from "@corvo/qa-engine/protocol";
 
@@ -71,7 +70,10 @@ export function resolveSystems(
   }
 }
 
-export function actorPermissions(plan: ExecutionPlan): Record<string, string[]> {
+export function actorPermissions(
+  plan: ExecutionPlan,
+  providers = new ProviderRegistry()
+): Record<string, string[]> {
   return Object.fromEntries(
     plan.lanes.map((lane) => [
       lane.actor,
@@ -84,7 +86,8 @@ export function actorPermissions(plan: ExecutionPlan): Record<string, string[]> 
           ? discordToolNames
           : []),
         ...(lane.views.some((view) => plan.views[view].surface === "email") ? emailToolNames : []),
-        ...(lane.spec.tools ?? []).map((tool) => systemToolNames[tool]),
+        ...(lane.spec.tools ?? []).flatMap((tool) => providers.commandsFor("tool", tool)),
+        ...lane.views.flatMap((view) => providers.commandsFor("surface", plan.views[view].surface)),
       ],
     ])
   );

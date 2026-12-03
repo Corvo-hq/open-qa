@@ -41,3 +41,20 @@ export const systemConfigSchema = z.strictObject({
   secrets: z.record(z.string(), token).optional(),
 });
 export type SystemConfig = z.infer<typeof systemConfigSchema>;
+
+export const accessHeadersSchema = z.strictObject({
+  origin: z
+    .url()
+    .refine(
+      (value) =>
+        URL.canParse(value) && new URL(value).origin === value && value.startsWith("https://")
+    ),
+  headers: z
+    .record(
+      z
+        .string()
+        .regex(/^(?:authorization|cf-access-client-id|cf-access-client-secret|x-[a-z0-9-]{1,64})$/),
+      z.string().regex(/^[\x20-\x7e]{1,4096}$/)
+    )
+    .refine((headers) => Object.keys(headers).length > 0 && Object.keys(headers).length <= 16),
+});

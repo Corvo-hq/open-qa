@@ -1,3 +1,4 @@
+import type { ProviderReference } from "../providers";
 import type { FlowSpec } from "../flow";
 
 export type Placement = "local-host" | "e2b";
@@ -5,6 +6,7 @@ export interface ProvisionSpec {
   runId: string;
   placement: Placement;
   actors: readonly string[];
+  providers?: readonly ProviderReference[];
   views?: readonly Pick<FlowSpec["views"][string], "surface">[];
 }
 export interface StageHandle {

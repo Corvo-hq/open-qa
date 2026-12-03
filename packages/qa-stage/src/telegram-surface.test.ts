@@ -72,7 +72,7 @@ function fixture() {
       const response = {
         actor: request.actor,
         view: request.view,
-        type: request.type,
+        type: request.type === "page" ? ("page" as const) : ("rendered" as const),
         url: "http://stage.test/rendered",
       };
       list.push(response);

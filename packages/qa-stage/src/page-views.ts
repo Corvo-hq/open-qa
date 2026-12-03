@@ -187,13 +187,17 @@ export class PageViews implements ViewDriver {
     return entry;
   }
   open(request: OpenViewRequest, context: DriverContext): Promise<OpenViewResponse> {
+    if (request.type === "provider")
+      return Promise.reject(
+        new StageError(400, "provider_unavailable", "No provider for this view")
+      );
     const pending = this.openPage(request, context);
     this.launches.add(pending);
     void pending.finally(() => this.launches.delete(pending)).catch(() => {});
     return pending;
   }
   private async openPage(
-    request: OpenViewRequest,
+    request: Exclude<OpenViewRequest, { type: "provider" }>,
     driver: DriverContext
   ): Promise<OpenViewResponse> {
     driver.signal.throwIfAborted();

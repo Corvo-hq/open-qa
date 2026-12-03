@@ -1,5 +1,6 @@
 import type { ProgramRun } from "./program-flow";
 import type { FlowSpec } from "./flow";
+import type { ProviderReference } from "./providers";
 import type { Condition } from "./protocol";
 
 export interface CompiledStep {
@@ -49,6 +50,7 @@ export interface ExecutionPlan {
   budget?: FlowSpec["budget"];
   record: NonNullable<FlowSpec["record"]>;
   views: FlowSpec["views"];
+  providers?: readonly ProviderReference[];
   lanes: ExecutionLane[];
   barriers: ExecutionBarrier[];
   expectations: { step: string; conditions: Condition[]; judge?: string }[];

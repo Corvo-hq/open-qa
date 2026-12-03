@@ -1,4 +1,6 @@
 import { ClaudeCodeRuntime, PiRuntime, serveAgentWorker } from "@corvo/qa-agents";
+import { loadProviderRegistry } from "@corvo/qa-engine";
+import type { StageProvider } from "./providers";
 import { z } from "zod";
 import { parseArgs } from "node:util";
 import { loadStageConfig, loadStageEnvironment } from "./config";
@@ -40,7 +42,12 @@ if (values.agent) {
     const config = values.config ? await loadStageConfig(values.config) : loadStageEnvironment();
     delete process.env.QA_STAGE_CONFIG;
     if (values.headed) config.headed = true;
-    const stage = await startStageServer(config);
+    const modules = process.env.OPEN_QA_PROVIDER_MODULES;
+    delete process.env.OPEN_QA_PROVIDER_MODULES;
+    const providers = await loadProviderRegistry<StageProvider>(
+      config.providers?.some((reference) => reference.provider !== "open-qa") ? (modules ?? "") : ""
+    );
+    const stage = await startStageServer(config, { providers });
     console.log(`QA stage listening on ${stage.url}`);
     for (const signal of ["SIGINT", "SIGTERM"] as const) {
       process.once(signal, () => {

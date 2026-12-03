@@ -35,7 +35,7 @@ export async function reviewFlow(
   const doc = await loadFlowDocument(resolve(root, source), root);
   if (createHash("sha256").update(doc.flow.key).digest("hex") !== id)
     throw new StudioError("Configuration changed; review again.");
-  const plan = compile(doc.flow);
+  const plan = compile(doc.flow, undefined, { providers: doc.providers });
   const estimate: string[] = [];
   let prompt = "";
   const store = new FileRunStore(root);

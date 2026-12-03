@@ -35,7 +35,7 @@ export async function checkFlows(
   let warnings = 0;
   for (const document of documents) {
     try {
-      compile(document.flow);
+      compile(document.flow, undefined, { providers: document.providers });
     } catch (error) {
       if (!(error instanceof CompileError)) throw error;
       diagnostics.push(...error.issues.map((issue) => document.diagnostic(issue, "compile")));

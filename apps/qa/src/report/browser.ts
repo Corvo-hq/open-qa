@@ -2,7 +2,7 @@ import { usageCost, modelAccessLabel, usageSections } from "@corvo/qa-inspect";
 import { QA_STATUS } from "@corvo/qa-inspect/vocabulary";
 import { ViewPlayer } from "@corvo/qa-replay/player";
 import { runTime, actorRows, ReplayGroup, viewTimeline, type ReplayBundle } from "@corvo/qa-replay";
-import type { RunEvent } from "@corvo/qa-engine/protocol";
+import type { readExecutionSnapshot, RunEvent } from "@corvo/qa-engine/protocol";
 import { statusIcon } from "./status-icon";
 import { materializeResources, type ReportAssets } from "./resource-table";
 import type { ReportData } from "./data";
@@ -10,11 +10,13 @@ import type { ReportData } from "./data";
 const {
   data,
   replay,
+  executionSnapshot,
   resources,
   healShots = {},
 } = JSON.parse(document.getElementById("report-data")!.textContent!) as {
   data: ReportData;
   replay: ReplayBundle;
+  executionSnapshot?: ReturnType<typeof readExecutionSnapshot>;
   resources: ReportAssets;
   healShots?: Record<string, string>;
 };
@@ -24,7 +26,7 @@ for (const view of replay.views)
     for (const row of rows) row.event = resourceUrls.rewrite(row.event);
 const root = document.getElementById("report")!;
 root.innerHTML = `<header><div class="brand">open-qa <span>Run report</span></div><span class="offline">Offline report</span></header>
-<section class="summary"><div><p class="eyebrow">Run result</p><h1><span id="verdict-icon" aria-hidden="true"></span> <span id="verdict"></span></h1><button id="go-failure" hidden>Go to failure</button><details id="run-details"><summary>Details</summary><p id="reason"></p><pre id="status-sources"></pre><ul id="deadlock" hidden></ul></details></div><div id="metrics"></div></section>
+<section class="summary"><div><p class="eyebrow">Run result</p><h1><span id="verdict-icon" aria-hidden="true"></span> <span id="verdict"></span></h1><button id="go-failure" hidden>Go to failure</button><details id="run-details"><summary>Details</summary><p id="reason"></p><pre id="status-sources"></pre><div id="run-providers" hidden><p>Declared providers</p><ul></ul></div><ul id="deadlock" hidden></ul></details></div><div id="metrics"></div></section>
 <div id="warnings" role="status"></div>
 <div class="workspace"><section class="playback"><div class="section-heading"><h2>Session replay</h2><select id="view" aria-label="Replay view"></select><button id="focus-view" aria-pressed="false">Focus view</button></div><div id="screen"></div>
 <p id="recording-start" role="status" style="visibility:hidden"><span id="recording-start-text"></span> <button id="skip-recording">Skip to recording</button></p>
@@ -43,6 +45,17 @@ get("verdict-icon").append(statusIcon(data.status));
 
 text("reason", data.reason ?? "Run event log");
 text("status-sources", JSON.stringify(data.status.sources, null, 2));
+if (executionSnapshot?.status === "recorded" && executionSnapshot.snapshot.schemaVersion === 7) {
+  const providers = executionSnapshot.snapshot.declared.capabilities.providers;
+  const details = get("run-providers");
+  const list = details.querySelector("ul")!;
+  details.hidden = providers.length === 0;
+  for (const provider of providers) {
+    const item = document.createElement("li");
+    item.textContent = `${provider.kind}/${provider.id} · ${provider.provider}@${provider.version}`;
+    list.append(item);
+  }
+}
 if (data.deadlock) {
   get("deadlock").hidden = false;
   for (const lane of data.deadlock) {

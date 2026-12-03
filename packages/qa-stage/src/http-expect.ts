@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { StageDrivers } from "./drivers";
-import { assertPageUrl, type PageConfig } from "./page-policy";
+import { assertPageUrl, credentialHeaders, credentialOrigin, type PageConfig } from "./page-policy";
 import { invalidExpectation } from "./web-expect";
 import type { Fetcher } from "./system-common";
 
@@ -36,20 +36,16 @@ export function httpExpect(config: PageConfig, fetcher: Fetcher = fetch): StageD
       for (let redirects = 0; redirects <= 5; redirects++) {
         assertPageUrl(url, config);
         const headers = new Headers();
-        if (config.access && new URL(url).origin === config.access.origin) {
-          headers.set("cf-access-client-id", config.access.clientId);
-          headers.set("cf-access-client-secret", config.access.clientSecret);
-        }
+        const origin = credentialOrigin(config);
+        if (origin && new URL(url).origin === origin)
+          for (const [name, value] of Object.entries(credentialHeaders(config)))
+            if (value) headers.set(name, value);
         const response = await fetcher(url, { method: "GET", redirect: "manual", signal, headers });
         await response.body?.cancel();
         const location = response.headers.get("location");
         if (location && [301, 302, 303, 307, 308].includes(response.status)) {
           const next = new URL(location, url);
-          if (
-            config.access &&
-            new URL(url).origin === config.access.origin &&
-            next.origin !== config.access.origin
-          )
+          if (origin && new URL(url).origin === origin && next.origin !== origin)
             throw new Error("Cross-origin redirect is blocked");
           url = next.href;
           continue;

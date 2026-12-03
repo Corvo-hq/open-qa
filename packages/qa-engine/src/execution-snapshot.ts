@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { providerIdSchema, providerReferenceSchema } from "./providers";
 import type { JsonObject } from "./protocol/common";
 
 export const projectIdSchema = z
@@ -146,6 +147,18 @@ const executionSnapshotV6Schema = executionSnapshotV5Schema.extend({
   }),
   observed: legacyObservationSchema.extend({ capabilities: neutralCapabilitiesSchema.nullable() }),
 });
+const providerCapabilitiesSchema = neutralCapabilitiesSchema.extend({
+  surfaces: z.array(providerIdSchema),
+  providers: z.array(providerReferenceSchema),
+});
+const executionSnapshotV7Schema = executionSnapshotV6Schema.extend({
+  schemaVersion: z.literal(7),
+  target: executionSnapshotV6Schema.shape.target.extend({ access: providerIdSchema }),
+  declared: executionSnapshotV6Schema.shape.declared.extend({
+    capabilities: providerCapabilitiesSchema,
+  }),
+  observed: legacyObservationSchema.extend({ capabilities: providerCapabilitiesSchema.nullable() }),
+});
 export const executionSnapshotSchema = z.discriminatedUnion("schemaVersion", [
   executionSnapshotV1Schema,
   executionSnapshotV2Schema,
@@ -153,10 +166,13 @@ export const executionSnapshotSchema = z.discriminatedUnion("schemaVersion", [
   executionSnapshotV4Schema,
   executionSnapshotV5Schema,
   executionSnapshotV6Schema,
+  executionSnapshotV7Schema,
 ]);
 export type ExecutionSnapshot = z.infer<typeof executionSnapshotSchema>;
 export const executionObservationSchema = legacyObservationSchema.extend({
-  capabilities: z.union([capabilitiesSchema, neutralCapabilitiesSchema]).nullable(),
+  capabilities: z
+    .union([capabilitiesSchema, neutralCapabilitiesSchema, providerCapabilitiesSchema])
+    .nullable(),
 });
 export type ExecutionObservation = z.infer<typeof executionObservationSchema>;
 export type DefinitionRevision = z.infer<typeof revisionSchema>;
@@ -174,7 +190,8 @@ export function readExecutionSnapshot(input: unknown) {
     input.schemaVersion !== 3 &&
     input.schemaVersion !== 4 &&
     input.schemaVersion !== 5 &&
-    input.schemaVersion !== 6
+    input.schemaVersion !== 6 &&
+    input.schemaVersion !== 7
   )
     return {
       status: "unsupported",

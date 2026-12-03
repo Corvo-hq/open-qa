@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { SurfaceAdapter } from "./surface-adapter";
-import { assertPageUrl, type PageConfig } from "./page-policy";
+import { assertPageUrl, credentialHeaders, credentialOrigin, type PageConfig } from "./page-policy";
 import { httpExpect } from "./http-expect";
 import {
   checked,
@@ -32,16 +32,12 @@ export function httpSurface(config: PageConfig, fetcher: Fetcher = fetch): Surfa
         throw new SystemReadError("url_forbidden");
       }
       const headers = new Headers(args.headers);
-      if (
-        headers.has("host") ||
-        headers.has("cf-access-client-id") ||
-        headers.has("cf-access-client-secret")
-      )
+      const credentials = credentialHeaders(config);
+      if (headers.has("host") || Object.keys(credentials).some((name) => headers.has(name)))
         throw new Error("HTTP header is not allowed");
-      if (config.access && new URL(url).origin === config.access.origin) {
-        headers.set("cf-access-client-id", config.access.clientId);
-        headers.set("cf-access-client-secret", config.access.clientSecret);
-      }
+      if (new URL(url).origin === credentialOrigin(config))
+        for (const [name, value] of Object.entries(credentials))
+          if (value) headers.set(name, value);
       const response = await fetcher(url, {
         method: args.method,
         redirect: "manual",

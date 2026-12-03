@@ -1,13 +1,14 @@
 import { invariantConditions } from "./invariant-conditions";
 import { expandActorCount } from "./actor-count";
 import { createHash } from "node:crypto";
-import { flowSchema, type ExpectSpec, type FlowSpec } from "./flow";
+import { createFlowSchema, type ExpectSpec, type FlowSpec } from "./flow";
 import type {
   CompiledStep,
   ExecutionBarrier,
   ExecutionLane,
   ExecutionPlan,
 } from "./execution-plan";
+import { ProviderRegistry, type ProviderPlacement, type ProviderReference } from "./providers";
 import type { Condition } from "./protocol";
 
 export interface CompileIssue {
@@ -95,9 +96,17 @@ function dependencyPath(
   return visit(from);
 }
 
-export function compile(input: FlowSpec, source?: CompileSource): ExecutionPlan {
+export function compile(
+  input: FlowSpec,
+  source?: CompileSource,
+  options: {
+    providers?: ProviderRegistry;
+    target?: { name: string; access?: string; protected?: boolean; placement?: ProviderPlacement };
+  } = {}
+): ExecutionPlan {
+  const registry = options.providers ?? new ProviderRegistry();
   // Reuse schema checks, then detach JSON parameters that Zod may retain by reference.
-  const result = flowSchema.safeParse(input);
+  const result = createFlowSchema(registry).safeParse(input);
   if (!result.success)
     throw new CompileError(
       result.error.issues.map((issue) => ({
@@ -112,6 +121,30 @@ export function compile(input: FlowSpec, source?: CompileSource): ExecutionPlan 
   const fail = (path: CompileIssue["path"], message: string) => {
     issues.push({ path, message });
   };
+  const references = new Map<string, ProviderReference>();
+  const addCapability = (
+    kind: ProviderReference["kind"],
+    id: string,
+    path: CompileIssue["path"]
+  ) => {
+    try {
+      const target = options.target;
+      if (kind === "surface" && id === "telegram" && target?.protected)
+        throw new Error("Telegram requires a non-production target");
+      const reference = registry.resolve(kind, id, target?.name, target?.placement);
+      if (kind !== "access" && target?.protected && reference.provider !== "open-qa")
+        throw new Error(`Custom ${kind} ${id} requires a non-production target`);
+      references.set(`${kind}/${id}`, reference);
+    } catch (error) {
+      fail(path, (error as Error).message);
+    }
+  };
+  for (const [view, spec] of Object.entries(inputFlow.views))
+    addCapability("surface", spec.surface, ["views", view, "surface"]);
+  for (const [actor, spec] of Object.entries(inputFlow.actors))
+    spec.tools?.forEach((tool, i) => addCapability("tool", tool, ["actors", actor, "tools", i]));
+  if (options.target?.access)
+    addCapability("access", options.target.access, ["target", options.target.name, "access"]);
   inputFlow.steps.forEach((step, i) =>
     step.together?.forEach((actor, j) => {
       if ((inputFlow.actors[actor].count ?? 1) > 1)
@@ -376,6 +409,7 @@ export function compile(input: FlowSpec, source?: CompileSource): ExecutionPlan 
     ...(flow.budget ? { budget: flow.budget } : {}),
     record: flow.record ?? [],
     views: flow.views,
+    providers: [...references.values()],
     lanes,
     barriers,
     expectAlways,

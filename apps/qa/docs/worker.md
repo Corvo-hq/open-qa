@@ -233,3 +233,5 @@ notification workers before applying 0011/0012; old/new workers cannot run toget
 No destination comes from the public submit body, and no network client is created by default. See
 [result notifications](result-notifications.md) for completion/retry semantics,
 app-owned PR marker updates and operator acceptance.
+
+For deployed modules and worker preparation, see [deployment providers](providers.md).

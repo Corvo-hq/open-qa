@@ -23,3 +23,6 @@ export {
   createDiscordResultTransport,
   type ResultHttp,
 } from "../result-transports";
+export { actorPermissions } from "../system-config";
+export { resolveAccessBinding } from "../access-binding";
+export { LocalHostExecutor, type LocalHostExecutorOptions } from "../local-host-executor";

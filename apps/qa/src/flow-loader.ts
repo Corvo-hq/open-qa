@@ -2,7 +2,9 @@ import { createHash } from "node:crypto";
 import { lstat, readFile, readdir } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import {
-  flowSchema,
+  createFlowSchema,
+  loadProviderRegistry,
+  type ProviderRegistry,
   resolveFlowDefaults,
   qaConfigSchema,
   suiteSchema,
@@ -97,6 +99,7 @@ export function findQaRoot(file: string): string {
 export interface LoadedFlow {
   flow: FlowSpec;
   programSource?: string;
+  providers?: ProviderRegistry;
   definitions: {
     flow: DefinitionRevision;
     suite: DefinitionRevision | null;
@@ -111,7 +114,8 @@ export async function loadFlow(file: string, qaRoot = findQaRoot(file)): Promise
 
 export async function loadFlowDocument(
   file: string,
-  qaRoot = findQaRoot(file)
+  qaRoot = findQaRoot(file),
+  registry?: ProviderRegistry
 ): Promise<LoadedFlow> {
   file = resolve(file);
   qaRoot = resolve(qaRoot);
@@ -119,7 +123,8 @@ export async function loadFlowDocument(
   if (!/\.flow\.(yaml|ts)$/.test(file))
     throw new Error(`${file}:1:1 $: only *.flow.yaml and *.flow.ts are supported`);
   const configSource = await optionalSource(join(qaRoot, "config.yaml"), qaRoot);
-  const config = configSource ? validate(qaConfigSchema, configSource) : {};
+  const providers = registry ?? (await loadProviderRegistry());
+  const config = configSource ? validateConfig(configSource, providers) : {};
   let suiteSource: RevisionSource | undefined;
   for (let directory = dirname(file); inside(qaRoot, directory); directory = dirname(directory)) {
     suiteSource = await optionalSource(join(directory, "_suite.yaml"), qaRoot);
@@ -127,7 +132,9 @@ export async function loadFlowDocument(
   }
   const suite = suiteSource ? validate(suiteSchema, suiteSource) : {};
   const flowSource = await readSource(file, qaRoot);
-  const result = flowSchema.safeParse(resolveFlowDefaults(flowSource.value, config, suite));
+  const result = createFlowSchema(providers).safeParse(
+    resolveFlowDefaults(flowSource.value, config, suite)
+  );
   function diagnostic(issue: ValidationIssue, rule?: string): string {
     const path = issue.path.filter((key): key is string | number => typeof key !== "symbol");
     const lookup = issue.keys?.length ? [...path, issue.keys[0]] : path;
@@ -160,6 +167,7 @@ export async function loadFlowDocument(
   }
   return {
     flow,
+    providers,
     ...(flow.run ? { programSource: flowSource.content } : {}),
     diagnostic,
     definitions: {
@@ -177,7 +185,8 @@ export async function loadFlows(qaRoot: string, directory = qaRoot): Promise<Flo
 export async function loadFlowDocuments(
   qaRoot: string,
   directory = qaRoot,
-  onError?: (error: unknown) => void
+  onError?: (error: unknown) => void,
+  registry?: ProviderRegistry
 ): Promise<LoadedFlow[]> {
   qaRoot = resolve(qaRoot);
   directory = resolve(directory);
@@ -202,10 +211,11 @@ export async function loadFlowDocuments(
   const selected = readable.filter((file) => inside(directory, file));
   if (!selected.length && !files.some((file) => inside(directory, file)))
     throw new Error(`${directory}:1:1 $: no flows found (*.flow.yaml or *.flow.ts)`);
+  const providers = registry ?? (await loadProviderRegistry());
   const flows: LoadedFlow[] = [];
   for (const file of selected) {
     try {
-      flows.push(await loadFlowDocument(file, qaRoot));
+      flows.push(await loadFlowDocument(file, qaRoot, providers));
     } catch (error) {
       report(error);
     }
@@ -213,10 +223,26 @@ export async function loadFlowDocuments(
   return flows;
 }
 
-export async function loadConfig(qaRoot: string) {
+function validateConfig(source: RevisionSource, providers: ProviderRegistry) {
+  const config = validate(qaConfigSchema, source);
+  for (const [name, target] of Object.entries(config.targets ?? {})) {
+    if (!target.access) continue;
+    try {
+      providers.resolve("access", target.access, name);
+    } catch (error) {
+      throw sourceError(source, {
+        path: ["targets", name, "access"],
+        message: (error as Error).message,
+      });
+    }
+  }
+  return config;
+}
+
+export async function loadConfig(qaRoot: string, providers?: ProviderRegistry) {
   qaRoot = resolve(qaRoot);
   const source = await optionalSource(join(qaRoot, "config.yaml"), qaRoot);
-  return source ? validate(qaConfigSchema, source) : {};
+  return source ? validateConfig(source, providers ?? (await loadProviderRegistry())) : {};
 }
 
 async function discoverFlowSources(qaRoot: string) {

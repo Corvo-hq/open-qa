@@ -1,5 +1,6 @@
 import { gmailCredentialsSchema } from "./vendor/gmail";
 import { readFile } from "node:fs/promises";
+import { providerReferenceSchema } from "@corvo/qa-engine";
 import { z } from "zod";
 import { idSchema, systemConfigSchema } from "@corvo/qa-engine/protocol";
 import { pageConfigSchema } from "./page-policy";
@@ -8,6 +9,7 @@ const tokenSchema = z.string().min(32, "Tokens must be at least 32 characters");
 
 export const stageConfigSchema = z
   .strictObject({
+    providers: z.array(providerReferenceSchema).optional(),
     host: z.string().min(1).default("127.0.0.1"),
     port: z.number().int().min(0).max(65535),
     // Working directory: events.ndjson and later the run's artifacts.

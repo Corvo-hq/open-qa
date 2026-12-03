@@ -12,8 +12,9 @@ export const setupReasons = {
 export class RunSetupError extends Error {
   constructor(
     readonly code: keyof typeof setupReasons,
-    detail: string
+    detail: string,
+    options?: ErrorOptions
   ) {
-    super(detail);
+    super(detail, options);
   }
 }

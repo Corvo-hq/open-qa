@@ -195,6 +195,7 @@ export function createEngine(options: EngineOptions) {
     options.stage?.discord?.botToken ?? "",
     options.stage?.page?.access?.clientId ?? "",
     options.stage?.page?.access?.clientSecret ?? "",
+    ...Object.values(options.stage?.page?.accessHeaders?.headers ?? {}),
   ].filter(Boolean);
   redactor.add([
     ...privateEnvSecrets(options.env ?? {}, publicEnv),

@@ -78,7 +78,8 @@ For consumer-owned CI artifact gates and flow inspection, see the
 ## Reference
 
 - [Architecture and ports](ARCHITECTURE.md), [flow schema](apps/qa/docs/flow-schema.md),
-  [HTTP API](apps/qa/docs/server-api.md), [consumer hooks](apps/qa/docs/consumer-hooks.md).
+  [HTTP API](apps/qa/docs/server-api.md), [consumer hooks](apps/qa/docs/consumer-hooks.md),
+  [deployment providers](apps/qa/docs/providers.md).
 - [Compatibility](apps/qa/docs/open-qa-compatibility.md),
   [distribution/platform support](apps/qa/docs/distributions.md),
   [optional self-hosting](apps/qa/examples/self-hosted/README.md).

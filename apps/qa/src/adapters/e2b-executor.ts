@@ -84,6 +84,8 @@ export class E2bExecutor implements Executor {
       new Set(spec.actors).size !== spec.actors.length
     )
       throw new Error("At least one unique, nonempty actor is required");
+    if (spec.providers?.some((reference) => reference.provider !== "open-qa"))
+      throw new Error("Managed E2B image does not support deployment-installed providers");
     if ((spec.views?.length ?? 0) > 6) throw new Error("QA E2B supports at most six views");
     const provisionedAt = performance.now();
     const lifetimeMs = this.options.budgetMs + E2B_FINALIZATION_MS;
@@ -154,6 +156,7 @@ export class E2bExecutor implements Executor {
             {
               host: "0.0.0.0",
               port: 4101,
+              providers: spec.providers,
               dir: stageDirectory,
               conductorToken,
               watchToken,

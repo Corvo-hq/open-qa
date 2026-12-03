@@ -465,6 +465,7 @@ describe("runFlow", () => {
         placement: "local-host",
         actors: ["visitor"],
         views: [{ surface: "web", start: "/" }],
+        providers: [{ kind: "surface", id: "web", provider: "open-qa", version: "1.0.0" }],
       },
     ]);
     expect(leases.acquired).toEqual([

@@ -1,0 +1,96 @@
+# Deployment providers
+
+Install versioned TypeScript provider packages as part of the deployment. Set
+`OPEN_QA_PROVIDER_MODULES` to a JSON array of absolute paths to their Node ESM
+entry points. Compile TypeScript to JavaScript for deployments that run Node
+without a TypeScript loader. Each entry point default-exports a `ProviderModule`.
+Only trusted deployment configuration selects executable modules. Project files
+select capability IDs through `views.<view>.surface`, `actors.<actor>.tools` and
+`targets.<target>.access`. An empty deployment configuration uses open-qa's built-ins.
+
+The examples use workspace imports. Public packages use the matching release train
+under `@open-qa/*`.
+
+```ts
+import type { ProviderModule } from "@corvo/qa-engine";
+import type { StageProvider } from "@corvo/qa-stage";
+
+export default {
+  apiVersion: 1,
+  id: "demo-product",
+  version: "1.0.0",
+  surfaces: [{ id: "demo-panel", targets: ["preview"], placements: ["local-host"] }],
+  tools: [
+    {
+      id: "demo-catalog",
+      targets: ["preview"],
+      placements: ["local-host"],
+      commands: ["catalog_lookup"],
+    },
+  ],
+  accessPolicies: [
+    {
+      id: "demo-access",
+      targets: ["preview"],
+      credentialKeys: ["DEMO_QA_TOKEN"],
+      headers: ({ DEMO_QA_TOKEN }) => ({ authorization: `Bearer ${DEMO_QA_TOKEN}` }),
+    },
+  ],
+  stage: (refs) => refs.map(({ kind }) => (kind === "surface" ? demoPanel : demoCatalog)),
+} satisfies ProviderModule<StageProvider>;
+```
+
+`demoPanel` implements `ProviderSurfaceAdapter` with the same `name` as the capability,
+`views`, `openView` and `closeView`. `demoCatalog` implements `SurfaceAdapter` with
+actor-scoped tools. Adapter command names must match the declaration. Open-qa checks
+actor ownership for view commands and permissions for MCP discovery and dispatch.
+Respect request cancellation and keep private values out of adapter outputs.
+The stage checks view URLs against the existing allowed origins before opening them
+and when the adapter returns. Provider code runs with the deployment's privileges
+and is responsible for its own outbound I/O under that policy.
+
+API version `1` accepts lowercase IDs of up to 64 characters starting with a
+letter and containing letters, digits or hyphens. Provider versions use
+`major.minor.patch`, optionally followed by a prerelease suffix. Provider IDs,
+IDs of the same capability kind, and command names are unique in a registry.
+Built-in surface/tool IDs and legacy `commit`, `pr` and `discord` notification IDs
+are reserved. Pin deployments to the same version. CLI compile resolves target and
+placement, then sends `{ kind, id, provider, version }` references to the stage.
+The stage resolves the exact same references before serving requests. Provider
+paths, code, and deployment secrets are outside the capability references.
+
+Custom stage surfaces and tools support non-production `local-host` execution.
+The managed E2B image supports the built-ins wired into its published image. Rebuild
+existing E2B stage images when updating to this release so the stage can read
+the provider references. The standalone runner continues to reject `testapp` and
+`desktop` during preflight.
+For separate stage-only bundles, set `OPEN_QA_STAGE_PROVIDER_MODULES` on the local
+executor's host. It overrides the module list passed to the child stage. Keep module
+IDs, versions and stage declarations identical across both entry points. Load
+notification providers in the worker only if their setup needs private credentials.
+
+## Worker assembly
+
+Load the same registry with `loadProviderRegistry()` or explicitly construct a
+`ProviderRegistry` and call `register`. Pass it into `createJobExecution({ providers, ... })`
+and use it in `prepare` when validating with `parseFlow` and compiling with
+`compile(flow, source, { providers, target: { name, access, placement } })`. Pass
+`protected: true` for protected targets. Use `actorPermissions(plan, providers)` on
+the local stage's page policy. For a custom access policy, call
+`resolveAccessBinding(providers, access, targetName, targetUrl, credentials)` from
+`@corvo/qa/worker`. Pass `accessHeaders` in `stage.page` and `secrets` in
+`stage.redactions`. Supply the same `stage` object to worker options and
+`new LocalHostExecutor(stage)`. Missing capabilities, incompatible versions and
+incompatible target policies fail before the worker starts its engine.
+
+Policies name the allowed targets and the environment keys they consume. The CLI
+can read those keys from `.env.local` or the deployment environment. Header values
+are forwarded only to the exact HTTPS target origin. A host allowlist can permit
+other hosts without granting them credentials. Redirects away from the
+credentialed origin are refused. Existing Cloudflare settings keep their format.
+
+CLI runs record provider identities in [execution snapshots](execution-snapshots.md)
+and in offline report details alongside replay. The offline report reads captured
+identities and artifacts without loading deployment code. Custom renderers own any
+recording support they need. For per-project notification routes and the generic
+webhook provider, see [batch result notifications](result-notifications.md).
