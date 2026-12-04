@@ -200,6 +200,8 @@ The conductor records the HTTP and database expectations before model judgment. 
 deterministic expectation blocks the model from overriding it. An inconclusive model judgment,
 a conflicting outcome or an incomplete independent review can flag a judgment for human review.
 The audit records the independent review's own status and agent failure classification.
+Fixture-based judge error rates and evaluation by role are tracked in
+[Corvo #1052](https://github.com/casdoc/Corvo/issues/1052).
 
 The report and CTRF extension present usage by main, heal, judge, reviewer and classifier.
 They include available resolved model details, seed support, prompt or rubric identifiers,
