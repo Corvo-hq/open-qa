@@ -81,7 +81,11 @@ export async function quarantineCommand(
     const groupId = options.group ?? "";
     const history =
       database && groupId && (await new PgTrialAudit(database, project!).get(groupId));
-    const target = history ? config?.targets?.[history.group.target] : undefined;
+    const targets = config?.targets;
+    const target =
+      history && targets && Object.hasOwn(targets, history.group.target)
+        ? targets[history.group.target]
+        : undefined;
     const document =
       config &&
       (await loadFlowDocuments(root, root, () => {})).find((item) => item.flow.key === flow);
