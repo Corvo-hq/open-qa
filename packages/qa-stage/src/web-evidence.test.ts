@@ -173,7 +173,7 @@ it.each(["desktop", "mobile"] as const)(
     expect(await check({ type: "web.a11y" })).toMatchObject({
       passed: false,
       evidence: {
-        engine: { name: "axe-core", version: expect.any(String) },
+        engine: { name: "axe-core", version: "4.14.0" },
         violations: expect.arrayContaining([
           expect.objectContaining({
             rule: "button-name",

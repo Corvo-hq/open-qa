@@ -43,7 +43,7 @@ export async function bundleStage(outDir = resolve(root, "dist")) {
     sourcemap: false,
     minifySyntax: true,
     metafile: true,
-    external: ["@axe-core/playwright", "playwright", "sharp", "zod"],
+    external: ["@axe-core/playwright", "axe-core", "playwright", "sharp", "zod"],
     banner: {
       js: 'import { createRequire as __createRequire } from "node:module"; const require = __createRequire(import.meta.url);',
     },
@@ -65,6 +65,7 @@ export async function bundleStage(outDir = resolve(root, "dist")) {
         type: "module",
         dependencies: {
           "@axe-core/playwright": pkg.dependencies["@axe-core/playwright"],
+          "axe-core": pkg.dependencies["axe-core"],
           playwright: browser.version,
           sharp: pkg.dependencies.sharp,
           zod: zod.version,

@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import AxeBuilder from "@axe-core/playwright";
+import axe from "axe-core";
 import sharp from "sharp";
 import {
   MAX_VISUAL_PNG_BYTES,
@@ -179,7 +180,7 @@ export async function accessibilityCheck(
 ): Promise<ExpectResult> {
   // The stage closes all extra tabs, including the aggregation tab that axe
   // normally opens. Legacy mode scans the view and its same-origin frames.
-  const result = await new AxeBuilder({ page: entry.page })
+  const result = await new AxeBuilder({ page: entry.page, axeSource: axe.source })
     .setLegacyMode()
     .withTags(condition.tags)
     .analyze();
