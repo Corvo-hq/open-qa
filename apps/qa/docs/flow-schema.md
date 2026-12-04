@@ -308,7 +308,10 @@ imports of IndexedDB or sessionStorage are blocked.
    `version` when replacing a baseline for the same key.
 3. Rerun after review. Each execution reads the baseline from its checkout.
    The key includes case ID, flow revision, check ID, environment and the
-   observed device settings. Flow or browser revisions may require a new key.
+   observed device settings. Any edit to the flow file changes its revision
+   and requires renewed approval of every visual baseline in that flow. Remove
+   superseded PNG and manifest pairs in the consumer PR once no maintained flow
+   revision needs them. Browser changes can also yield a new key.
    Each check ID is unique per attempt (up to 12 captures per stage attempt).
    Steps with a visual expectation run directly to capture the current page.
    A comparison publishes expected, actual and diff PNGs plus JSON with the
