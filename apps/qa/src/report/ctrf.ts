@@ -12,12 +12,16 @@ import {
 import { extname } from "node:path";
 import { artifactScanSchema } from "../artifact-scan";
 import { resultCaseId, resultExecutionId } from "../result-trace";
+import { projectAttemptAudit, type JudgeReview } from "../attempt-audit";
+import type { summarizeTrial } from "../trial-audit";
 
 export interface ReportAttempt {
   run: CreateRun;
-  result?: Pick<FinishRun, "verdict" | "reason" | "finishedAt" | "errorReason">;
+  result?: Pick<FinishRun, "verdict" | "reason" | "finishedAt" | "errorReason" | "usage">;
   batchId?: string | null;
   findings?: readonly Finding[];
+  judgeReviews?: readonly JudgeReview[];
+  quarantined?: boolean;
 }
 
 type Status = "passed" | "failed" | "skipped" | "pending" | "other";
@@ -179,6 +183,8 @@ function projectAttempt(
         retryOf,
         batchId,
         trial: trace?.trial ?? null,
+        quarantined: item.quarantined ?? null,
+        attemptAudit: projectAttemptAudit(run.metadata, result?.usage, item.judgeReviews),
         target:
           trace?.target ??
           snapshot?.target.name ??
@@ -246,7 +252,13 @@ function projectAttempt(
 /** Build a CTRF 0.3 report from stored attempts. The inputs are safe to reuse from webhooks. */
 export function buildCtrfReport(
   input: readonly ReportAttempt[],
-  options: { id: string; project?: string; relatedAttempts?: readonly ReportAttempt[] }
+  options: {
+    id: string;
+    project?: string;
+    relatedAttempts?: readonly ReportAttempt[];
+    trials?: readonly ReturnType<typeof summarizeTrial>[];
+    quarantineOverdue?: readonly { flow: string; expiresAt: number }[];
+  }
 ) {
   const records = new Map(input.map((item) => [item.run.id, item]));
   if (records.size !== input.length) throw new Error("Duplicate attempt in QA report");
@@ -348,7 +360,13 @@ export function buildCtrfReport(
     runId: options.id,
     extra: {
       openQa: {
-        schemaVersion: 1,
+        schemaVersion: 2,
+        trials: options.trials ?? [],
+        quarantine: tests.flatMap(({ extra: { openQa: qa }, attemptId }) =>
+          qa.quarantined && qa.outcome !== "passed"
+            ? [{ attemptId, caseId: qa.caseId, outcome: qa.outcome, covers: qa.covers }]
+            : []
+        ),
         acceptance: summarizeAcceptance(
           input.map((item) => ({
             attemptId: item.run.id,
@@ -371,6 +389,9 @@ export function buildCtrfReport(
           openQa: {
             uniqueCases: cases.size,
             unidentifiedExecutions: tests.filter((test) => !test.testId).length,
+            ...(options.quarantineOverdue?.length && {
+              quarantineOverdue: options.quarantineOverdue,
+            }),
           },
         },
       },

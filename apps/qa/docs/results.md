@@ -153,6 +153,135 @@ in scope. Per-attempt reasons and owners are included where recorded. Eligibilit
 by suite source and revision. A worker that stops before loading the definition has no suite
 snapshot of its own.
 
+## Read repeat history
+
+```sh
+open-qa trial list --root .qa --flow checkout.reserve
+open-qa trial show '<trial-group-id>' --root .qa
+open-qa trial show '<trial-group-id>' --postgres --project '<project-id>'
+```
+
+`run --repeat N` writes a group before execution. The group keeps the planned count,
+flow revision, target, invocation parameters and available tool versions. Receipts link each
+trial to its first and final attempts and capture the available browser version, viewport,
+device, stage image and runtime. A second repeat creates its own group. A stopped invocation
+can leave a partial group with pending attempts and unstarted trials. Older `latestRepeat`
+summaries remain readable in the quarantine listing. Trial history begins with this release.
+
+The first rate uses the first attempt of each trial. The final rate uses the selected outcome
+after retries. Each rate shows passed trials divided by its own eligible sample count.
+Passed, failed, expected failure, blocked, error and inconclusive outcomes count toward the
+denominator. Canceled, skipped, pending and unstarted outcomes are displayed separately.
+For example, a first-attempt pass, a failure recovered by retry, a blocked trial and a canceled
+trial give first and final rates of 1/3 and 2/3.
+
+The interval is a two-sided 95% Wilson score interval, conditional on independent trials under
+comparable recorded conditions. The interval is unavailable at zero eligible trials and is
+suppressed for observed differences in environment or when `run --dependent-trials` is set.
+Provider deployment IDs and image fallback are recorded for inspection and excluded from
+the comparability check.
+Use that flag when trials share mutable fixtures or product state that could affect later outcomes.
+
+## Review judge decisions and costs
+
+```sh
+open-qa judge review '<attempt-id>' '<event-seq>' --root .qa \
+  --verdict passed --reason 'Confirmed the product outcome in the recorded response'
+```
+
+Use `--postgres --project '<project-id>'` to review a PostgreSQL attempt. Set `judgeReviewers`
+in the QA configuration to authorize the OS accounts that can append reviews. A review stores
+the actor, host, timestamp, verdict and reason against an existing judge event. PostgreSQL
+review receipts also record the connection's `session_user`. CTRF retains
+the model's original verdict and the review history next to the latest human verdict.
+Human review leaves the run's recorded outcome, original evidence and release statistics intact.
+
+The conductor records the HTTP and database expectations before model judgment. A failed
+deterministic expectation blocks the model from overriding it. An inconclusive model judgment,
+a conflicting outcome or an incomplete independent review can flag a judgment for human review.
+The audit records the independent review's own status and agent failure classification.
+Fixture-based judge error rates and evaluation by role are tracked in
+[Corvo #1052](https://github.com/casdoc/Corvo/issues/1052).
+
+The report and CTRF extension present usage by main, heal, judge, reviewer and classifier.
+They include available resolved model details, seed support, prompt or rubric identifiers,
+token counts and billing evidence. Prompt hashes cover the fixed instructions.
+The classifier hash excludes the available category IDs and descriptions. The
+audit records the taxonomy version separately. Expanded prompts and credential
+values are excluded.
+
+An integer seed is the value reported by the adapter. `unsupported` means the
+execution adapter has no seed control, as with the Claude Code, Codex and native Pi
+adapters. `unknown` means the adapter could not establish the effective seed or seed
+support, as with a LiteLLM response that lacks that information.
+
+The known dollar amount can be a partial subtotal. The audit flags unavailable
+usage or costs, including subscription billing.
+`e2bMinutes` appears only when the executor reports an E2B measurement.
+
+## Audit quarantine releases
+
+Configure the policy in the QA configuration. `releaseActors` applies only to manual release
+and is empty by default. Automatic release uses the policy, including `minimumPassedTrials`,
+from the QA configuration on the machine running `run --repeat`.
+The CLI supplies the self-declared actor from its OS account and records its hostname.
+PostgreSQL receipts also record the connection's `session_user`. Database credentials define
+the trust boundary for PostgreSQL operations. The local configuration supplies the actor
+allowlists and the policy. Restrict database credentials, configuration and local run directory
+write access to trusted operators.
+
+Append-only triggers reject row updates and deletes on PostgreSQL audit tables.
+Database roles with `TRUNCATE` or permission to disable triggers can bypass these
+protections. Reserve those privileges for trusted database maintenance roles.
+
+```yaml
+judgeReviewers: [qa-operator]
+quarantine:
+  flakyStreak: 3
+  expiresAfterHours: 720
+  evidenceMaxAgeHours: 168
+  minimumPassedTrials: 3
+  releaseActors: [qa-operator]
+  flows:
+    checkout.reserve:
+      owner: Checkout
+      reason: Reservation confirmation is intermittent
+      fixIssue: https://tracker.example.test/qa/16
+```
+
+```sh
+open-qa quarantine list --root .qa --flow checkout.reserve
+open-qa run .qa/flows/checkout.reserve.flow.yaml --root .qa --repeat 3
+open-qa quarantine release checkout.reserve --root .qa --generation 1 \
+  --group '<trial-group-id>'
+```
+
+With PostgreSQL configured, `run --repeat` automatically checks for release if the flow
+was already quarantined when the trial group started. A complete, recent and comparable
+trial group must match the current quarantine generation and flow revision. When an entry
+exists, its case and target must also match. Every outcome in the first and final pass-rate
+denominators must pass, and the final denominator must reach `minimumPassedTrials`
+(default 3). The trial outcomes measure observed reliability. Verifying a root-cause fix
+requires separate evidence.
+`quarantine release` manually runs the same checks. An authorized actor supplies the generation
+and group ID, with an optional `--reason`.
+
+PostgreSQL saves the approval or denial and applies an approved release in one transaction.
+The receipt references the trial group and records the mode, evaluated conditions and both
+policy snapshots when available. The flaky streak threshold, expiration window, trial evidence
+age limit and minimum pass count must match the group's policy. PostgreSQL supplies the clock
+for entry, release decisions, judge review receipts and trial evidence timestamps.
+
+`expiresAfterHours` marks a quarantine overdue and leaves it eligible for release. The list
+shows current overdue quarantines. Offline HTML and local CTRF record overdue status at run
+completion. PostgreSQL CTRF reports the current overdue state of flows in the export. The
+CTRF CI summary lists overdue flows as `results.summary.extra.openQa.quarantineOverdue`
+with their deadline in epoch milliseconds. The GitHub commit status summary also shows the
+overdue count for quarantined flows in the batch. Legacy quarantines without an entry receipt follow
+the same repeat rule. Their decisions record `legacy: true` and `conditions.entry: null`.
+Use generation `0` for manual release when the list shows `0`. Quarantined outcomes and
+affected acceptance criteria remain in the CI export.
+
 ## Standards
 
 CTRF is pinned to [CTRF 0.3.0](https://github.com/ctrf-io/ctrf/tree/v0.3.0).
@@ -162,7 +291,8 @@ Tests validate the report against its versioned JSON Schema.
   Bump the version for schema changes, including added optional fields and enum values,
   and retain compatibility with earlier traces in the reader.
 - `extra.openQa.schemaVersion` versions the CTRF extension independently. Bump it when
-  the extension contract changes. The current version is 1.
+  the extension contract changes. Version 2 adds trial summaries, attempt audits and
+  judge reviews alongside the version 1 fields. Readers can encounter exports in either version.
 - CTRF's `specVersion` follows the pinned upstream schema. The npm release train
   version is independent of all three schema versions.
 

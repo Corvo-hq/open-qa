@@ -39,7 +39,7 @@ import {
 } from "./program-flow";
 import { emailLease } from "./email-lease";
 import { telegramLease } from "./telegram-lease";
-import { buildAgentSystem, buildStepInstruction } from "./agent-brief";
+import { agentBriefHash, buildAgentSystem, buildStepInstruction } from "./agent-brief";
 import type { CompiledStep, ExecutionLane, ExecutionPlan } from "./execution-plan";
 import type {
   Judge,
@@ -129,6 +129,13 @@ export interface ConductorDeps {
   executor: Executor;
   placement: Placement;
   connectStage(handle: StageHandle): StageClient;
+  onViewOpened?(runId: string, view: Awaited<ReturnType<StageClient["openView"]>>): void;
+  onUsage?(
+    runId: string,
+    source: "main" | "heal" | "judge" | "reviewer",
+    usage: Usage,
+    context: { actor: string; step?: string }
+  ): void;
   leases: LeasePool;
   runtime: AgentRuntime;
   healRuntime?: AgentRuntime;
@@ -286,6 +293,7 @@ class Attempt {
   private readonly executed: CompiledStep[] = [];
   private readonly stepEvidence = new Map<string, StepEvidence>();
   private readonly judgeInputs = new Map<string, { condition: string; evidence: EvidenceBundle }>();
+  private readonly deterministicFailures = new Set<string>();
   private readonly judgeResults = new Map<string, JudgeResult>();
   private readonly reviewInputs = new Map<string, ReviewEvidence["steps"][number]>();
   private readonly reviewResults: ReviewerResult[] = [];
@@ -463,12 +471,25 @@ class Attempt {
     source: "main" | "heal" | "judge" | "reviewer" = "main"
   ): void {
     if (this.cleanedUp) return;
-    const { costUsd, costUnknown, ...tokens } = usage;
+    const { costUsd, costUnknown, costUnknownReason, billingMode, model, ...tokens } = usage;
+    billing = billingMode ?? billing;
+    const unpriced = billing !== "subscription" && (costUnknown || costUsd === undefined);
     const measured = {
       ...tokens,
       ...(billing !== "subscription" && costUsd !== undefined ? { costUsd } : {}),
-      ...(billing !== "subscription" && costUnknown ? { costUnknown } : {}),
+      ...(unpriced ? { costUnknown: true as const } : {}),
     };
+    this.deps.onUsage?.(
+      this.runId,
+      source,
+      this.redactor.json({
+        ...measured,
+        billingMode: billing,
+        model,
+        costUnknownReason,
+      }),
+      { actor, step }
+    );
     for (const key of [
       "inputTokens",
       "outputTokens",
@@ -747,6 +768,11 @@ class Attempt {
       }
     }
     const stage = this.stage!;
+    const open = async (request: Parameters<StageClient["openView"]>[0], signal: AbortSignal) => {
+      const view = await stage.openView(request, signal);
+      this.deps.onViewOpened?.(this.runId, view);
+      return view;
+    };
     const opened: string[] = [];
     await stage.addRedactions?.({ values: [...this.stageRedactor.values()] }, this.signal);
     for (const { actor, view, id } of ownedViews) {
@@ -759,7 +785,7 @@ class Attempt {
       );
       if (custom) {
         await this.guard(
-          stage.openView(
+          open(
             {
               actor,
               view: id,
@@ -786,7 +812,7 @@ class Attempt {
         this.stageRedactor.add([telegram.token]);
         await stage.addRedactions?.({ values: [...this.stageRedactor.values()] }, this.signal);
         await this.guard(
-          stage.openView(
+          open(
             {
               actor,
               view: id,
@@ -801,7 +827,7 @@ class Attempt {
         continue;
       }
       await this.guard(
-        stage.openView(
+        open(
           spec.surface === "email"
             ? {
                 actor,
@@ -1821,6 +1847,34 @@ class Attempt {
     const { actor } = lane;
     const limit = this.plan.budget?.actions;
     let end: TurnEnd | undefined;
+    const source = healing ? "heal" : "main";
+    const billing = healing ? (this.deps.healBilling ?? this.deps.billing) : this.deps.billing;
+    const usage = (sample: Usage) =>
+      this.recordUsage(
+        {
+          ...sample,
+          model: {
+            provider: null,
+            model: null,
+            seed: "unknown",
+            billingVersion: null,
+            ...session.model,
+            ...sample.model,
+            promptVersion: healing ? "heal-brief-v1" : "agent-brief-v1",
+            promptHash: agentBriefHash,
+            parameters: {
+              ...session.model?.parameters,
+              ...sample.model?.parameters,
+              level: step.level,
+            },
+          },
+        },
+        actor,
+        step.id,
+        billing,
+        source
+      );
+    let measured = false;
     const text = this.redactor.stream();
     const emitText = (value: string) => {
       if (value)
@@ -1839,14 +1893,9 @@ class Attempt {
       )) {
         if (event.kind === "text") emitText(text.push(event.text));
         else if (event.kind === "usage") {
-          const { kind: _kind, ...usage } = event;
-          this.recordUsage(
-            usage,
-            actor,
-            step.id,
-            healing ? (this.deps.healBilling ?? this.deps.billing) : this.deps.billing,
-            healing ? "heal" : "main"
-          );
+          const { kind: _kind, ...sample } = event;
+          measured = true;
+          usage(sample);
         } else if (event.kind === "tool_call") {
           if (this.deps.replayCache && event.executed !== false) {
             const calls = this.cacheCalls.get(step.id) ?? [];
@@ -1869,6 +1918,13 @@ class Attempt {
       }
     } finally {
       emitText(text.finish());
+      if (!measured && session.model)
+        usage({
+          inputTokens: 0,
+          outputTokens: 0,
+          costUnknown: true,
+          costUnknownReason: "usage-unavailable",
+        });
     }
     if (!end) throw new Error(`Agent turn for step ${step.id} ended without turn_end`);
     return end;
@@ -1884,6 +1940,7 @@ class Attempt {
     stepTimeoutMs: number
   ): Promise<StepState> {
     const { actor } = lane;
+    this.deterministicFailures.delete(step.id);
     const always =
       lane.expectAlways ?? invariantConditions(this.plan.expectAlways, lane, this.plan.views);
     let failed: ExpectResult | undefined;
@@ -1929,6 +1986,8 @@ class Attempt {
           );
         }
         if (!result.passed) {
+          if (stopOnFailure && /^(http|db)\./.test(original.type))
+            this.deterministicFailures.add(step.id);
           failed ??= result;
           if (stopOnFailure) break;
         }
@@ -2222,7 +2281,13 @@ class Attempt {
         evidence: { step: original.id },
       };
       const state = this.steps[this.executed.indexOf(original)];
-      if (state?.phase !== "passed" || input?.evidence.incomplete === true) {
+      if (state?.phase !== "passed" && this.deterministicFailures.has(original.id)) {
+        result = {
+          verdict: "failed",
+          reason: "A deterministic HTTP or database expectation failed",
+          evidence: { source: "deterministic" },
+        };
+      } else if (state?.phase !== "passed" || input?.evidence.incomplete === true) {
         result = {
           verdict: "inconclusive",
           confidence: 0,
@@ -2488,11 +2553,12 @@ class Attempt {
       ...this.usage,
       actions: this.actions,
       minutes: Math.max(0, this.deps.clock.now() - this.startedAt) / 60_000,
-      e2bMinutes:
-        this.deps.placement === "e2b" && this.stageStartedAt !== undefined
-          ? Math.max(0, (this.stageFinishedAt ?? this.deps.clock.now()) - this.stageStartedAt) /
-            60_000
-          : 0,
+      ...(this.deps.placement === "e2b" &&
+        this.stageStartedAt !== undefined && {
+          e2bMinutes:
+            Math.max(0, (this.stageFinishedAt ?? this.deps.clock.now()) - this.stageStartedAt) /
+            60_000,
+        }),
     };
     await this.finishCacheWrites(external);
     const reason =

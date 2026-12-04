@@ -78,6 +78,13 @@ it("isolates settings and credentials, emits tool calls, text and per-message us
       cacheReadTokens: 3,
       cacheWriteTokens: 0,
       costUnknown: true,
+      model: {
+        provider: "qa",
+        model: null,
+        seed: "unsupported",
+        billingVersion: null,
+        parameters: { thinking: "off" },
+      },
     });
     expect(events.at(-1)).toEqual({ kind: "turn_end", reason: "done" });
     const data = await record();

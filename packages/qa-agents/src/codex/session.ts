@@ -40,6 +40,15 @@ const zeroUsage = (): Usage => ({
 });
 
 export class CodexSession implements AgentSession {
+  get model() {
+    return {
+      provider: "openai",
+      model: this.environment.model,
+      seed: "unsupported" as const,
+      billingVersion: null,
+      parameters: { reasoningEffort: "low" },
+    };
+  }
   private previous = zeroUsage();
   private readonly closed = new AbortController();
   private active: { done: Promise<void> } | undefined;

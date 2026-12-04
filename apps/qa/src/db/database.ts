@@ -1,3 +1,4 @@
+import { hostname } from "node:os";
 import { fileURLToPath } from "node:url";
 import { Pool, type PoolClient, type PoolConfig } from "pg";
 import { drizzle } from "drizzle-orm/node-postgres";
@@ -5,6 +6,20 @@ import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { z } from "zod";
 
 export { publicId } from "../public-id";
+export const clockMs = "floor(extract(epoch FROM clock_timestamp()) * 1000)::double precision";
+
+export async function postgresNow(client: Pool | PoolClient) {
+  const { rows } = await client.query<{ at: number }>(`SELECT ${clockMs} AS at`);
+  return rows[0]!.at;
+}
+
+export async function postgresAuditContext(client: PoolClient) {
+  const { rows } = await client.query<{ dbUser: string; at: number }>(
+    `SELECT session_user AS "dbUser", ${clockMs} AS at`
+  );
+  return { ...rows[0]!, host: hostname() };
+}
+
 export function assertPostgresText(value: unknown): void {
   if (typeof value === "string" && value.includes("\0"))
     throw new Error("QA PostgreSQL text and JSON must not contain NUL characters");

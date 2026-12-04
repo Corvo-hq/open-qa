@@ -29,6 +29,9 @@ const usageSchema = z.looseObject({
 export const streamMessageSchema = z.looseObject({
   type: z.string(),
   subtype: z.string().optional(),
+  model: z.string().max(200).optional(),
+  claude_code_version: z.string().max(100).optional(),
+  version: z.string().max(200).optional(),
   tools: z.array(z.string()).optional(),
   mcp_servers: z.array(z.looseObject({ name: z.string(), status: z.string() })).optional(),
   message: z.looseObject({ content: z.array(contentBlockSchema).optional() }).optional(),

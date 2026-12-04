@@ -518,3 +518,47 @@ export const workerSlots = qa.table(
     uniqueIndex("worker_slot_job").on(t.projectId, t.jobId),
   ]
 );
+
+export const trialGroups = qa.table(
+  "trial_groups",
+  {
+    projectId: project(),
+    groupId: text("group_id").notNull(),
+    flow: text("flow").notNull(),
+    startedAt: time("started_at"),
+    document: jsonb("document").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.projectId, t.groupId] }),
+    index("trial_groups_flow").on(t.projectId, t.flow, t.startedAt),
+  ]
+);
+
+export const trialGroupReceipts = qa.table(
+  "trial_group_receipts",
+  {
+    projectId: project(),
+    groupId: text("group_id").notNull(),
+    key: text("key").notNull(),
+    document: jsonb("document").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.projectId, t.groupId, t.key] }),
+    foreignKey({
+      columns: [t.projectId, t.groupId],
+      foreignColumns: [trialGroups.projectId, trialGroups.groupId],
+      name: "trial_group_receipts_group",
+    }),
+  ]
+);
+
+export const auditDecisions = qa.table(
+  "audit_decisions",
+  {
+    projectId: project(),
+    subject: text("subject").notNull(),
+    key: text("key").notNull(),
+    document: jsonb("document").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.projectId, t.subject, t.key] })]
+);

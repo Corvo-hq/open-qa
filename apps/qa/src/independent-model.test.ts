@@ -65,6 +65,8 @@ describe("shared independent model caller", () => {
       Response.json(
         {
           choices: [],
+          model: "resolved-judge",
+          provider: "fake-provider",
           usage: {
             prompt_tokens: 10,
             completion_tokens: 4,
@@ -76,10 +78,18 @@ describe("shared independent model caller", () => {
     );
     await expect(f.caller.complete({ ...request, onUsage })).rejects.toThrow();
     expect(onUsage).toHaveBeenCalledExactlyOnceWith({
+      billingMode: "metered",
       inputTokens: 10,
       outputTokens: 4,
       cacheReadTokens: 2,
       costUsd: 0.25,
+      model: {
+        model: "resolved-judge",
+        provider: "fake-provider",
+        seed: "unknown",
+        parameters: { gateway: "litellm", requestedModel: "qa-judge", imageFallback: false },
+        billingVersion: "litellm-response-cost-v1",
+      },
     });
   });
   it("passes local assessment usage to its attempt and closes after budget cancellation", async () => {

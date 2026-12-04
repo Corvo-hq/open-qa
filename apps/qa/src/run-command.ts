@@ -16,6 +16,7 @@ import {
   loadProviderRegistry,
   loadClassificationRegistry,
   sumRunUsage,
+  quarantinePolicySchema,
   type RunUsage,
   SecretRedactor,
   selectAgentPlacement,
@@ -38,10 +39,14 @@ import { buildResultTrace, readRunContext, resultCaseId } from "./result-trace";
 import { readConsumerManifest } from "./hooks/consumer";
 import { TerminalReporter } from "./terminal-reporter";
 import { scanRunArtifacts } from "./artifact-scan";
-import { QaDatabase } from "./db/database";
+import { QaDatabase, postgresNow } from "./db/database";
 import { PgFlowStatus } from "./db/flow-status";
 import { printRepeat } from "./quarantine-command";
 import { selectByLifecycle } from "./flow-lifecycle";
+import { FileTrialAudit } from "./adapters/file-trial-audit";
+import { PgTrialAudit } from "./db/trial-audit";
+import { printTrial, summarizeTrial, type TrialGroup } from "./trial-audit";
+import { attemptAuditSchema } from "./attempt-audit";
 
 export interface RunOptions {
   acceptEstimate?: boolean;
@@ -59,6 +64,7 @@ export interface RunOptions {
   persona?: string;
   retries?: number;
   repeat?: number;
+  dependentTrials?: boolean;
 }
 export interface RunAdapters extends EngineAdapters, BudgetPrompt {
   studio?: {
@@ -84,6 +90,8 @@ export async function runCommand(
   const repeat = options.repeat ?? 1;
   if (!Number.isInteger(repeat) || repeat < 1 || repeat > 100)
     throw new Error("--repeat must be an integer between 1 and 100");
+  if (options.dependentTrials && options.repeat === undefined)
+    throw new Error("--dependent-trials requires --repeat");
   if (options.executor && options.executor !== "local-host" && options.executor !== "e2b")
     throw new Error("--executor must be local-host or e2b");
   const placement = options.executor === "e2b" ? "e2b" : "local-host";
@@ -321,14 +329,29 @@ export async function runCommand(
         : undefined;
     const flowStatus =
       adapters.flowStatus ?? (database ? new PgFlowStatus(database, config.projectId) : undefined);
+    const audit =
+      options.repeat === undefined
+        ? undefined
+        : database
+          ? new PgTrialAudit(database, config.projectId)
+          : new FileTrialAudit(root, config.projectId);
+    const localAudit =
+      database && localStore && audit ? new FileTrialAudit(root, config.projectId) : undefined;
+    const trialTime = (localTime = Date.now()) =>
+      database ? postgresNow(database.pool) : localTime;
+    const appendTrialReceipt = async (
+      groupId: string,
+      receipt: Parameters<FileTrialAudit["append"]>[1]
+    ) => {
+      await audit!.append(groupId, receipt);
+      await localAudit?.append(groupId, receipt);
+    };
+    let group: TrialGroup | undefined;
+    let quarantinedAtGroupStart = false;
     const trials = plans.flatMap((plan) =>
       Array.from({ length: repeat }, (_, index) => ({ plan, index: index + 1 }))
     );
     for (const { plan, index } of trials) {
-      if (signal.aborted && !adapters.studio) {
-        code = Math.max(code, 1);
-        break;
-      }
       const reporter = new TerminalReporter(plan, output);
       const redactor = new SecretRedactor();
       const blocked = new Set<string>();
@@ -356,9 +379,62 @@ export async function runCommand(
         ],
       });
       const caseId = resultCaseId(snapshot.projectId, plan.traceability?.caseId ?? plan.key);
+      if (audit && !group) {
+        const state = await flowStatus?.get(plan.key);
+        quarantinedAtGroupStart = state?.status === "quarantined";
+        const { expiresAfterHours, evidenceMaxAgeHours, minimumPassedTrials, flakyStreak } =
+          config.quarantine ?? quarantinePolicySchema.parse({});
+        group = redactor.json({
+          schemaVersion: 1,
+          groupId: `trial:${batchId}:${caseId}`,
+          projectId: config.projectId,
+          batchId,
+          caseId,
+          flow: plan.key,
+          caseRevision: snapshot.definitions.flow.sha256,
+          target: targetName,
+          targetRevision: "revision" in snapshot.target ? (snapshot.target.revision ?? null) : null,
+          generation: state?.generation ?? null,
+          planned: repeat,
+          startedAt: await trialTime(repeatResult.startedAt),
+          environment: snapshot,
+          ...(options.dependentTrials && { independent: false }),
+          quarantinePolicy: {
+            expiresAfterHours,
+            evidenceMaxAgeHours,
+            minimumPassedTrials,
+            flakyStreak,
+          },
+        });
+        await audit.create(group);
+        await localAudit?.create(group);
+        output(`Trial group ${group.groupId}`);
+      }
+      if (signal.aborted && !adapters.studio) {
+        code = Math.max(code, 1);
+        break;
+      }
+      const recordTrial = async (completed: { runId: string; quarantined?: boolean }) => {
+        if (group)
+          await appendTrialReceipt(group.groupId, {
+            kind: "trial-finished",
+            index,
+            attemptId: completed.runId,
+            quarantined: completed.quarantined ?? false,
+          });
+      };
       const finished: string[] = [];
       const runStore: RunStore = {
         ...(store.listRuns && { listRuns: store.listRuns.bind(store) }),
+        async recordClassifierUsage(id, samples) {
+          await store.recordClassifierUsage?.(id, samples);
+          if (group && samples.length)
+            await appendTrialReceipt(group.groupId, {
+              kind: "classifier-usage",
+              attemptId: id,
+              usage: [...samples],
+            });
+        },
         createRun: async (run) => {
           Object.assign(engine.observation, snapshot.observed);
           const resultTrace = buildResultTrace({
@@ -406,6 +482,11 @@ export async function runCommand(
               },
             })
           );
+          if (group)
+            await appendTrialReceipt(group.groupId, {
+              kind: "attempt-started",
+              trace: redactor.json(resultTrace),
+            });
           adapters.studio?.created();
           output(`  ${plan.key} · ${run.id}`);
         },
@@ -430,6 +511,18 @@ export async function runCommand(
         finishRun: async (id, result) => {
           if (localStore) await removeWatchState(root, id);
           await store.finishRun(id, { ...result, executionObservation: { ...engine.observation } });
+          if (group)
+            await appendTrialReceipt(group.groupId, {
+              kind: "attempt-finished",
+              attemptId: id,
+              at: await trialTime(result.finishedAt),
+              verdict: result.verdict,
+              ...(result.attemptAudit && { audit: attemptAuditSchema.parse(result.attemptAudit) }),
+              observation: { ...engine.observation },
+              ...(result.evidence && { evidence: result.evidence }),
+              ...(result.outcome && { outcome: result.outcome }),
+              ...(result.usage && { usage: result.usage }),
+            });
           adapters.studio?.saved();
           if (localStore) finished.push(id);
         },
@@ -447,6 +540,9 @@ export async function runCommand(
         targetRevision:
           adapters.targetRevision ?? (target.revision ? async () => target.revision! : undefined),
         flowRevision: flows[plans.indexOf(plan)].definitions.flow.sha256,
+        quarantine: config.quarantine,
+        quarantineCaseId: caseId,
+        quarantineTarget: targetName,
         ...adapters,
         classificationScope,
         flowStatus,
@@ -543,6 +639,25 @@ export async function runCommand(
       try {
         result = await engine.run(plan, signal).then(
           async (completed) => {
+            await recordTrial(completed);
+            if (group && index === group.planned) {
+              await appendTrialReceipt(group.groupId, {
+                kind: "group-finished",
+                at: await trialTime(),
+              });
+            }
+            if (localStore && flowStatus) {
+              const [state] =
+                completed.quarantined && flowStatus instanceof PgFlowStatus
+                  ? await flowStatus.list([plan.key])
+                  : [];
+              const deadline = state?.quarantineDeadline;
+              await store.recordQuarantine(
+                completed.runId,
+                completed.quarantined,
+                deadline?.overdue ? deadline.expiresAt : undefined
+              );
+            }
             await finalizeArtifacts();
             return completed;
           },
@@ -628,11 +743,37 @@ export async function runCommand(
     }
     if (options.repeat !== undefined) {
       repeatResult.finishedAt = Date.now();
+      if (group) {
+        let history = await audit!.get(group.groupId);
+        if (history && !history.receipts.some(({ kind }) => kind === "group-finished")) {
+          await appendTrialReceipt(group.groupId, {
+            kind: "group-finished",
+            at: await trialTime(repeatResult.finishedAt),
+          });
+          history = await audit!.get(group.groupId);
+        }
+        if (history) printTrial(summarizeTrial(history), output);
+        if (database && flowStatus instanceof PgFlowStatus && quarantinedAtGroupStart) {
+          const decision = await flowStatus.autoRelease(group.flow, {
+            groupId: group.groupId,
+            generation: group.generation ?? -1,
+            caseId: group.caseId,
+            revision: group.caseRevision,
+            targetRevision: group.targetRevision,
+            policy: config.quarantine ?? quarantinePolicySchema.parse({}),
+          });
+          output(
+            decision.ok
+              ? `  ${group.flow} · quarantine released automatically`
+              : `  ${group.flow} · automatic quarantine release denied · ${decision.reason}`
+          );
+        }
+      }
       await flowStatus?.saveRepeat(plans[0]!.key, repeatResult);
       printRepeat(repeatResult, output);
       if (!flowStatus)
         output(
-          "Repeat result was not saved to QA PostgreSQL; configure QA_DATABASE_URL to show it during release"
+          "Repeat result was not saved to QA PostgreSQL; configure QA_DATABASE_URL to check for automatic quarantine release"
         );
     }
     output(`Batch usage: ${JSON.stringify(sumRunUsage(usage))}`);

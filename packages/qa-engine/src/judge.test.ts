@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { ModelJudge, type IndependentModel } from "./judge";
+import { judgeRubric, ModelJudge, type IndependentModel } from "./judge";
 import { SecretRedactor } from "./secret-redactor";
 
 function fixture(
@@ -32,7 +32,11 @@ describe("independent judge", () => {
     const f = fixture({ pass, confidence: 0.9, reason: "Observed summary" });
     expect(
       await f.judge.evaluate("Names DB timeout", { text: "Database connection timed out" })
-    ).toMatchObject({ verdict: pass ? "passed" : "failed", confidence: 0.9 });
+    ).toMatchObject({
+      verdict: pass ? "passed" : "failed",
+      confidence: 0.9,
+      evidence: { rubricVersion: judgeRubric.promptVersion, rubricHash: judgeRubric.rubricHash },
+    });
   });
   it.each([
     "nonsense",
@@ -80,9 +84,10 @@ describe("independent judge", () => {
   });
   it("never passes incomplete evidence even at a zero confidence threshold", async () => {
     const f = fixture(undefined, 0);
-    expect((await f.judge.evaluate("condition", { incomplete: true })).verdict).toBe(
-      "inconclusive"
-    );
+    const result = await f.judge.evaluate("condition", { incomplete: true });
+    expect(result.verdict).toBe("inconclusive");
+    expect(result.evidence).not.toHaveProperty("rubricVersion");
+    expect(result.evidence).not.toHaveProperty("rubricHash");
     expect(f.complete).not.toHaveBeenCalled();
   });
   it("bounds calls even when the adapter ignores cancellation", async () => {

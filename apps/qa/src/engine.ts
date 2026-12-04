@@ -1,3 +1,5 @@
+import { AttemptAuditCapture } from "./attempt-audit";
+import { ReplayReader } from "@corvo/qa-inspect/server";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import {
@@ -14,6 +16,7 @@ import {
   type Notifier,
   type ClassificationStore,
   type FlowStatusStore,
+  type QuarantinePolicy,
   type BatchSummary,
   type Reviewer,
   type ReviewerConfig,
@@ -98,6 +101,9 @@ export interface EngineOptions extends EngineAdapters {
   runId?: string;
   // SHA-256 of the flow file, recorded with a draft's first run so accept can detect later edits.
   flowRevision?: string;
+  quarantine?: QuarantinePolicy;
+  quarantineCaseId?: string;
+  quarantineTarget?: string;
   onCleanup?: ConductorDeps["onCleanup"];
   placement?: "local-host" | "e2b";
   agentAt?: AgentPlacement;
@@ -274,11 +280,58 @@ export function createEngine(options: EngineOptions) {
     (options.runStore instanceof FileRunStore
       ? options.runStore.classificationScope
       : loadClassificationRegistry().forProject("local"));
-  const store = options.runStore ?? new FileRunStore(options.root, scope);
+  const physicalStore = options.runStore ?? new FileRunStore(options.root, scope);
   const history =
-    options.runHistory ?? (store.listRuns ? { listRuns: store.listRuns.bind(store) } : undefined);
+    options.runHistory ??
+    (physicalStore.listRuns ? { listRuns: physicalStore.listRuns.bind(physicalStore) } : undefined);
   const classifications =
-    options.classifications ?? (store instanceof FileRunStore ? store : undefined);
+    options.classifications ?? (physicalStore instanceof FileRunStore ? physicalStore : undefined);
+  const captures = new Map<string, AttemptAuditCapture>();
+  const views = new Map<string, Awaited<ReturnType<StageClient["openView"]>>[]>();
+  const store: RunStore = {
+    async createRun(run) {
+      activeHandle = undefined;
+      observation.runtime = null;
+      observation.placement = null;
+      observation.credentialSource = null;
+      observation.modelAccess = null;
+      await physicalStore.createRun(run);
+      captures.set(run.id, new AttemptAuditCapture());
+      views.set(run.id, []);
+    },
+    async appendEvents(id, events) {
+      await physicalStore.appendEvents(id, events);
+      captures.get(id)?.record(events);
+    },
+    async finishRun(id, result) {
+      const audit = captures.get(id)?.document();
+      const opened = views.get(id) ?? [];
+      const replay = opened.length
+        ? await new ReplayReader(options.root, `runs/${id}/stage/`).manifest().catch(() => null)
+        : null;
+      const environment = {
+        image: {
+          template: activeHandle?.image?.template ?? null,
+          digest: activeHandle?.image?.digest ?? null,
+        },
+        runtime: observation.runtime,
+        views: opened.map(({ view, viewport, browser, device }) => ({
+          view,
+          viewport: viewport ?? null,
+          browser:
+            browser ?? replay?.views.find((recording) => recording.view === view)?.browser ?? null,
+          device: device ?? null,
+        })),
+      };
+      await physicalStore.finishRun(id, {
+        ...result,
+        ...(audit && { attemptAudit: redactor.json({ ...audit, environment }) }),
+      });
+      captures.delete(id);
+      views.delete(id);
+    },
+    recordClassifierUsage: physicalStore.recordClassifierUsage?.bind(physicalStore),
+  };
   const pendingNotifications: BatchSummary["runs"][number][] = [];
   const classifying = classifications
     ? new ClassifyingRuns({
@@ -421,6 +474,8 @@ export function createEngine(options: EngineOptions) {
       }),
     connectStage: (handle) =>
       options.connectStage?.(handle) ?? e2b?.connectStage(handle) ?? new HttpStageClient(handle),
+    onViewOpened: (id, view) => views.get(id)?.push(view),
+    onUsage: (id, role, usage, context) => captures.get(id)?.recordUsage(role, usage, context),
     placement: options.placement ?? "local-host",
     clock: { now: Date.now },
     ids: {
@@ -463,6 +518,11 @@ export function createEngine(options: EngineOptions) {
           flakiness: effective?.flakiness,
           owner: options.classificationOwners?.flowOwner,
           ...(options.flowRevision && { revision: options.flowRevision }),
+          quarantine: {
+            policy: options.quarantine,
+            caseId: options.quarantineCaseId,
+            target: options.quarantineTarget,
+          },
         });
       } catch {
         throw new FlowStatusWriteError({ ...result, category, taxonomy });

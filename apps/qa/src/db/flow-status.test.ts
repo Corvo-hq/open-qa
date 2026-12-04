@@ -1,19 +1,44 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { QaDatabase, migrateQa } from "./database";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+  type MockInstance,
+} from "vitest";
+import { QaDatabase, migrateQa, postgresNow } from "./database";
 import { postgresFixture } from "./testing/postgres";
 import { PgFlowStatus } from "./flow-status";
 import { PgResultNotifications } from "../worker/result-notifications";
 import type { ResultTransports } from "../result-notifier";
+import { PgTrialAudit } from "./trial-audit";
+import { buildResultTrace, resultCaseId } from "../result-trace";
 import { quarantineCommand } from "../quarantine-command";
-import { compile, parseFlow, type ClassificationStore } from "@corvo/qa-engine";
+import {
+  compile,
+  parseFlow,
+  quarantinePolicySchema,
+  type ClassificationStore,
+} from "@corvo/qa-engine";
 import type { Classification } from "@corvo/qa-engine/protocol";
 import { FakeExecutor, FakeStage, MemoryRunStore, ScriptedRuntime } from "@corvo/qa-engine/testing";
 import { createEngine } from "../engine";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { execFile } from "node:child_process";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { hostname, tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
-import { runCommand } from "../run-command";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { runCommand, type RunAdapters } from "../run-command";
+import { exportCommand } from "../export-command";
+import { loadFlowDocuments } from "../flow-loader";
 import { lifecycleCommand } from "../lifecycle-command";
+import { createCli } from "../cli-program";
+import { PgRunStore } from "../adapters/pg-run-store";
+import { MemoryEventObjects } from "./testing/event-objects";
+import { summarizeTrial } from "../trial-audit";
 
 let fixture: Awaited<ReturnType<typeof postgresFixture>>;
 let a: QaDatabase;
@@ -45,11 +70,273 @@ class ActiveFlowStatus extends PgFlowStatus {
   }
 }
 const store = (db = a, project = "project") => new ActiveFlowStatus(db, project);
+const testRevision = "a".repeat(64);
 const record = (
   id: string,
   category: "flaky" | "env" | null = "flaky",
   flow = "public-site.home"
-) => store().record({ flow, executionId: id, category, verdict: "passed", owner: "qa-owner" });
+) =>
+  store().record({
+    flow,
+    executionId: id,
+    category,
+    verdict: "passed",
+    owner: "qa-owner",
+    revision: testRevision,
+    quarantine: { target: "local" },
+  });
+
+async function releaseEvidence(
+  flow = "public-site.home",
+  evidenceAt?: number,
+  revision = testRevision,
+  targetRevision: string | null = null
+) {
+  const generation = (await store().get(flow))!.generation!;
+  const batchId = `release-batch-${generation}`;
+  const caseId = resultCaseId("project", flow);
+  const groupId = `trial:${batchId}:${caseId}`;
+  const audit = new PgTrialAudit(a, "project");
+  const now = evidenceAt ?? (await postgresNow(a.pool));
+  await audit.create({
+    schemaVersion: 1,
+    groupId,
+    batchId,
+    caseId,
+    projectId: "project",
+    flow,
+    generation,
+    caseRevision: revision,
+    target: "local",
+    targetRevision,
+    planned: 3,
+    startedAt: now,
+    environment: {},
+    quarantinePolicy: {
+      flakyStreak: 3,
+      expiresAfterHours: 720,
+      evidenceMaxAgeHours: 168,
+      minimumPassedTrials: 3,
+    },
+  });
+  for (let index = 1; index <= 3; index++) {
+    const attemptId = `evidence-${generation}-${index}`;
+    await audit.append(groupId, {
+      kind: "attempt-started",
+      trace: buildResultTrace({
+        projectId: "project",
+        flow,
+        attemptId,
+        batchId,
+        caseRevision: revision,
+        target: "local",
+        targetRevision,
+        parameters: {},
+        trial: { groupId, count: 3, index },
+      }),
+    });
+    await audit.append(groupId, {
+      kind: "attempt-finished",
+      attemptId,
+      at: now,
+      verdict: "passed",
+    });
+    await audit.append(groupId, { kind: "trial-finished", attemptId, index, quarantined: true });
+  }
+  await audit.append(groupId, { kind: "group-finished", at: now });
+  return {
+    generation,
+    groupId,
+    actor: "qa-operator",
+    caseId,
+    revision,
+    targetRevision,
+    reason: "Fix verified by three clean trials",
+    policy: quarantinePolicySchema.parse({ releaseActors: ["qa-operator"] }),
+  };
+}
+
+async function seedQuarantine(flow: string, enteredAt: number) {
+  const expiresAt = enteredAt + 30 * 24 * 3600_000;
+  await a.pool.query(
+    "INSERT INTO qa.flow_statuses(project_id,flow,status,generation) VALUES('project',$1,'quarantined',1)",
+    [flow]
+  );
+  await a.pool.query(
+    "INSERT INTO qa.audit_decisions(project_id,subject,key,document) VALUES('project',$1,'entry:1',$2)",
+    [
+      `quarantine:${flow}`,
+      {
+        schemaVersion: 1,
+        action: "quarantine-entered",
+        generation: 1,
+        actor: "open-qa",
+        at: enteredAt,
+        expiresAt: expiresAt,
+        owner: null,
+        reason: "Synthetic quarantine",
+        fixIssue: null,
+        caseId: resultCaseId("project", flow),
+        revision: testRevision,
+        target: "local",
+        evidence: { attemptId: "synthetic-attempt" },
+      },
+    ]
+  );
+  return expiresAt;
+}
+
+async function seedLegacyQuarantine() {
+  await a.pool.query(
+    "INSERT INTO qa.flow_statuses(project_id,flow,status) VALUES('project','smoke','quarantined')"
+  );
+}
+
+type RepeatOptions = {
+  count?: number;
+  flaky?: boolean;
+  failFirst?: boolean;
+  cancelAt?: number;
+  cli?: boolean;
+  local?: boolean;
+  onFirstStage?: () => Promise<void>;
+};
+async function withRepeatFixture(
+  minimumPassedTrials: number,
+  use: (fixture: {
+    root: string;
+    runs: PgRunStore;
+    lines: string[];
+    repeat: (options?: RepeatOptions) => Promise<void>;
+    printed: MockInstance<typeof console.log>;
+  }) => Promise<void>
+) {
+  if (!fixture) throw new Error("PostgreSQL fixture is unavailable");
+  const root = await mkdtemp(join(tmpdir(), "qa-repeat-policy-"));
+  const saved = new Map<string, Classification>();
+  const classifications: ClassificationStore = {
+    saveClassification: async (id, value) => {
+      saved.set(id, value);
+    },
+    getClassification: async (id) => ({ classification: saved.get(id) ?? null, labels: [] }),
+    labelClassification: async () => {
+      throw new Error("No labels in fixture");
+    },
+  };
+  const exitCode = process.exitCode;
+  vi.stubEnv("QA_DATABASE_URL", fixture.url);
+  const printed = vi.spyOn(console, "log").mockImplementation(() => {});
+  try {
+    await writeFile(
+      join(root, "config.yaml"),
+      JSON.stringify({
+        projectId: "project",
+        targets: {
+          local: { url: "http://localhost:3000", allow: ["localhost"], revision: "a".repeat(40) },
+        },
+        quarantine: { minimumPassedTrials, releaseActors: [userInfo().username] },
+      })
+    );
+    const directory = join(root, "nested");
+    await mkdir(directory);
+    const file = join(directory, "smoke.flow.yaml");
+    await writeFile(
+      file,
+      JSON.stringify({
+        key: "smoke",
+        tier: "T1",
+        name: "Smoke",
+        story: "Read",
+        record: [],
+        actors: { visitor: { views: ["web"] } },
+        views: { web: { surface: "web" } },
+        steps: [{ do: "Read", expect: [{ "web.visible": { text: "Hello" } }] }],
+      })
+    );
+    const runs = new PgRunStore(a, "project", new MemoryEventObjects());
+    const lines: string[] = [];
+    const repeat = async ({
+      count = 3,
+      flaky = false,
+      failFirst = false,
+      cancelAt,
+      cli = false,
+      local = false,
+      onFirstStage,
+    }: RepeatOptions = {}) => {
+      let stages = 0;
+      let sessions = 0;
+      const controller = new AbortController();
+      const executor = new FakeExecutor();
+      const provision = executor.provision.bind(executor);
+      executor.provision = async (...args) => {
+        const handle = await provision(...args);
+        if (executor.handles.length === 1) await onFirstStage?.();
+        return handle;
+      };
+      const adapters: RunAdapters = {
+        classifications,
+        ...(!local && { runStore: runs }),
+        executor,
+        signal: controller.signal,
+        runtime: {
+          id: "scripted",
+          start(options, signal) {
+            const session = ++sessions;
+            return new ScriptedRuntime([
+              [
+                {
+                  kind: "usage",
+                  inputTokens: 1,
+                  outputTokens: 1,
+                  model: {
+                    provider: "fixture",
+                    model: "stable-alias",
+                    deployment: `fixture-${session}`,
+                    seed: "unsupported",
+                    billingVersion: null,
+                    parameters: { imageFallback: session % 2 === 0 },
+                  },
+                },
+                { kind: "turn_end", reason: "done" },
+              ],
+            ]).start(options, signal);
+          },
+        },
+        connectStage: () => {
+          stages++;
+          const stage = new FakeStage(undefined, [
+            { passed: !(failFirst && stages === 1) && (!flaky || stages % 2 === 0), evidence: {} },
+          ]);
+          if (stages === cancelAt)
+            vi.spyOn(stage, "expect").mockImplementation(async () => {
+              controller.abort();
+              throw controller.signal.reason;
+            });
+          return stage;
+        },
+        output: (line) => lines.push(line),
+      };
+      if (cli) {
+        await createCli({
+          run: (path, options) => runCommand(path, options, adapters),
+        }).parseAsync(["node", "qa", "run", file, "--root", root, "--repeat", String(count)]);
+        expect(process.exitCode, lines.join("\n")).toBe(0);
+      } else {
+        await expect(
+          runCommand(file, { root, repeat: count, ...(failFirst && { retries: 0 }) }, adapters)
+        ).resolves.toBe(cancelAt === undefined ? 0 : 1);
+      }
+      expect(stages).toBe(cancelAt ?? (flaky ? count * 2 : count));
+    };
+    await use({ root, runs, repeat, lines, printed });
+  } finally {
+    vi.unstubAllEnvs();
+    printed.mockRestore();
+    process.exitCode = exitCode;
+    await rm(root, { recursive: true, force: true });
+  }
+}
 
 beforeAll(async () => {
   fixture = await postgresFixture();
@@ -65,7 +352,7 @@ afterAll(async () => {
 describe("persistent flow quarantine", () => {
   beforeEach(async () => {
     await a.pool.query(
-      "TRUNCATE qa.flow_statuses,qa.flow_results,qa.quarantine_notifications,qa.batches,qa.runs CASCADE"
+      "TRUNCATE qa.audit_decisions,qa.trial_groups,qa.flow_statuses,qa.flow_results,qa.quarantine_notifications,qa.batches,qa.runs CASCADE"
     );
     vi.clearAllMocks();
   });
@@ -136,7 +423,9 @@ describe("persistent flow quarantine", () => {
       (await a.pool.query("SELECT verdict FROM qa.runs WHERE id='three'")).rows[0].verdict
     ).toBe("failed");
     // A later release cannot make this historical result blocking or noisy.
-    await store().release("public-site.home");
+    expect(await store().release("public-site.home", await releaseEvidence())).toMatchObject({
+      ok: true,
+    });
     expect(await record("three")).toEqual({ quarantined: true, status: "active" });
     await delivery().drain();
     expect(send).toHaveBeenCalledTimes(1);
@@ -204,80 +493,313 @@ describe("persistent flow quarantine", () => {
     expect(send.mock.calls[0]?.[0].content).toContain("Owner: owner");
     expect(await store().get("smoke")).toMatchObject({ status: "quarantined", flakyStreak: 4 });
   });
-  it("counts each repeat iteration, quarantines mid-repeat, and includes retry passes in the pass rate", async () => {
-    const root = await mkdtemp(join(tmpdir(), "qa-repeat-policy-"));
-    const saved = new Map<string, Classification>();
-    const classifications: ClassificationStore = {
-      saveClassification: async (id, value) => {
-        saved.set(id, value);
-      },
-      getClassification: async (id) => ({ classification: saved.get(id) ?? null, labels: [] }),
-      labelClassification: async () => {
-        throw new Error("No labels in fixture");
-      },
-    };
-    try {
-      await writeFile(
-        join(root, "config.yaml"),
-        JSON.stringify({
-          projectId: "project",
-          targets: {
-            local: { url: "http://localhost:3000", allow: ["localhost"], revision: "a".repeat(40) },
-          },
-        })
-      );
-      await writeFile(
-        join(root, "smoke.flow.yaml"),
-        JSON.stringify({
-          key: "smoke",
-          tier: "T1",
-          name: "Smoke",
-          story: "Read",
-          record: [],
-          actors: { visitor: { views: ["web"] } },
-          views: { web: { surface: "web" } },
-          steps: [{ do: "Read", expect: [{ "web.visible": { text: "Hello" } }] }],
-        })
-      );
+  it("quarantines during a PostgreSQL CLI repeat and automatically releases on the next repeat", async () => {
+    await withRepeatFixture(3, async ({ runs, lines, repeat }) => {
       await store().baseline(["smoke"], "baseline-test");
-      let stages = 0;
-      const runs = new MemoryRunStore();
-      const lines: string[] = [];
-      expect(
-        await runCommand(
-          root,
-          { root, repeat: 4 },
-          {
-            flowStatus: store(),
-            classifications,
-            runStore: runs,
-            executor: new FakeExecutor(),
-            runtime: new ScriptedRuntime([[{ kind: "turn_end", reason: "done" }]]),
-            connectStage: () =>
-              new FakeStage(undefined, [{ passed: ++stages % 2 === 0, evidence: {} }]),
-            output: (line) => lines.push(line),
-          }
-        )
-      ).toBe(0);
-      expect(stages).toBe(8);
-      expect(await runs.listRuns(20)).toHaveLength(8);
-      expect(lines.filter((line) => line.includes("result is non-blocking"))).toHaveLength(2);
-      expect(lines.join("\n")).toContain("4/4 passed (100.0%)");
+      const before = await postgresNow(a.pool);
+      await repeat({ flaky: true, cli: true });
+      expect(await runs.listRuns(20)).toHaveLength(6);
+      expect(lines.filter((line) => line.includes("result is non-blocking"))).toHaveLength(1);
       expect(await store().get("smoke")).toMatchObject({
-        flakyStreak: 4,
+        flakyStreak: 3,
         status: "quarantined",
+        generation: 1,
         latestRepeat: {
-          requested: 4,
-          runs: Array.from({ length: 4 }, () =>
+          requested: 3,
+          runs: Array.from({ length: 3 }, () =>
             expect.objectContaining({ category: "flaky", verdict: "passed" })
           ),
         },
       });
       expect((await a.pool.query("SELECT * FROM qa.quarantine_notifications")).rowCount).toBe(1);
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
+      expect(await store().quarantineHistory("smoke")).toMatchObject([
+        { action: "quarantine-entered", generation: 1 },
+      ]);
+      await repeat({ cli: true });
+      expect(await runs.listRuns(20)).toHaveLength(9);
+      const audit = new PgTrialAudit(a, "project");
+      const [evidence, beforeQuarantine] = await audit.list("smoke");
+      expect(beforeQuarantine?.generation).toBe(0);
+      expect(evidence?.generation).toBe(1);
+      const summary = summarizeTrial((await audit.get(evidence!.groupId))!);
+      expect(summary).toMatchObject({
+        first: { passed: 3, n: 3 },
+        final: { passed: 3, n: 3 },
+        confidence: { comparable: true, mixed: false },
+      });
+      expect(
+        summary.trials.map(({ attempts }) => attempts[0]?.result?.audit?.usage[0]?.model)
+      ).toEqual(
+        [1, 2, 3].map((session) =>
+          expect.objectContaining({
+            deployment: `fixture-${session}`,
+            parameters: expect.objectContaining({ imageFallback: session % 2 === 0 }),
+          })
+        )
+      );
+      expect(await store().get("smoke")).toMatchObject({ status: "active", flakyStreak: 0 });
+      expect(lines).toContain("  smoke · quarantine released automatically");
+      const receipts = await store().quarantineHistory("smoke");
+      expect(receipts).toMatchObject([
+        { action: "quarantine-entered", generation: 1 },
+        {
+          action: "quarantine-release",
+          mode: "automatic",
+          decision: "released",
+          reason: null,
+          legacy: false,
+          overdue: false,
+          dbUser: (await a.pool.query("SELECT session_user AS name")).rows[0]!.name,
+          host: hostname(),
+          evidence: { groupId: evidence!.groupId },
+          conditions: {
+            trials: { firstPassed: 3, firstEligible: 3, finalPassed: 3, finalEligible: 3 },
+          },
+        },
+      ]);
+      const after = await postgresNow(a.pool);
+      for (const { at } of receipts as { at: number }[]) {
+        expect(at).toBeGreaterThanOrEqual(before);
+        expect(at).toBeLessThanOrEqual(after);
+      }
+    });
   });
+  it("releases a legacy quarantine only when all eligible outcomes pass and the threshold is met", async () => {
+    await withRepeatFixture(2, async ({ repeat, lines }) => {
+      await seedLegacyQuarantine();
+      await repeat({ count: 1 });
+      expect(await store().get("smoke")).toMatchObject({ status: "quarantined", generation: 0 });
+      expect(lines).toContain(
+        "  smoke · automatic quarantine release denied · trial-policy-not-met"
+      );
+      await repeat({ count: 3, failFirst: true });
+      expect(await store().get("smoke")).toMatchObject({ status: "quarantined", generation: 0 });
+      await repeat({ count: 2, flaky: true });
+      expect(await store().get("smoke")).toMatchObject({ status: "quarantined", generation: 0 });
+      await repeat({ count: 2 });
+      expect(
+        await store().get("smoke"),
+        JSON.stringify(await store().quarantineHistory("smoke"))
+      ).toMatchObject({ status: "active", generation: 0 });
+      const legacy = {
+        mode: "automatic",
+        legacy: true,
+        overdue: null,
+        reason: null,
+        generation: 0,
+      };
+      expect(await store().quarantineHistory("smoke")).toEqual([
+        expect.objectContaining({
+          ...legacy,
+          decision: "trial-policy-not-met",
+          conditions: expect.objectContaining({
+            entry: null,
+            trials: expect.objectContaining({ finalPassed: 1, finalEligible: 1 }),
+          }),
+        }),
+        expect.objectContaining({
+          ...legacy,
+          decision: "trial-policy-not-met",
+          conditions: expect.objectContaining({
+            entry: null,
+            trials: expect.objectContaining({ finalPassed: 2, finalEligible: 3 }),
+          }),
+        }),
+        expect.objectContaining({
+          ...legacy,
+          decision: "trial-policy-not-met",
+          conditions: expect.objectContaining({
+            entry: null,
+            trials: expect.objectContaining({
+              firstPassed: 0,
+              firstEligible: 2,
+              finalPassed: 2,
+              finalEligible: 2,
+            }),
+          }),
+        }),
+        expect.objectContaining({
+          ...legacy,
+          decision: "released",
+          conditions: expect.objectContaining({
+            entry: null,
+            trials: expect.objectContaining({
+              firstPassed: 2,
+              firstEligible: 2,
+              finalPassed: 2,
+              finalEligible: 2,
+            }),
+          }),
+        }),
+      ]);
+    });
+  });
+
+  it.each([2, 3])("denies automatic release when trial 2 of %i is canceled", async (count) => {
+    await withRepeatFixture(1, async ({ repeat, lines }) => {
+      await seedLegacyQuarantine();
+      await repeat({ count, cancelAt: 2 });
+
+      const audit = new PgTrialAudit(a, "project");
+      const [group] = await audit.list("smoke");
+      const summary = summarizeTrial((await audit.get(group!.groupId))!);
+      expect(summary).toMatchObject({
+        completed: 2,
+        final: { passed: 1, n: 1 },
+        counts: { canceled: 1, notRun: count - 2 },
+      });
+      expect(await store().get("smoke")).toMatchObject({
+        status: "quarantined",
+        latestRepeat: {
+          requested: count,
+          runs: [
+            expect.objectContaining({ verdict: "passed" }),
+            expect.objectContaining({ verdict: "canceled" }),
+          ],
+        },
+      });
+      expect(await store().quarantineHistory("smoke")).toMatchObject([
+        {
+          mode: "automatic",
+          decision: "trial-incomplete-or-expired",
+          evidence: { groupId: group!.groupId },
+        },
+      ]);
+      expect(lines).toContain(
+        "  smoke · automatic quarantine release denied · trial-incomplete-or-expired"
+      );
+    });
+  });
+
+  it("shows overdue quarantines in the list, HTML and CTRF CI summary and releases them on repeat", async () => {
+    await withRepeatFixture(3, async ({ root, repeat, printed }) => {
+      const expiresAt = await seedQuarantine(
+        "smoke",
+        (await postgresNow(a.pool)) - 31 * 24 * 3600_000
+      );
+      const lines: string[] = [];
+      const output = (line: string) => lines.push(line);
+      await quarantineCommand("list", undefined, { root }, { output });
+      expect(lines[0]).toContain("smoke · quarantined · overdue");
+      lines.length = 0;
+      await quarantineCommand("list", undefined, { root, flow: "smoke" }, { output });
+      expect(JSON.parse(lines[0]!)).toMatchObject({ flow: "smoke", overdue: true, expiresAt });
+
+      await repeat({ count: 1 });
+      const batch = (await new PgTrialAudit(a, "project").list("smoke"))[0]!.batchId;
+      await exportCommand(batch, { root, batch: true, postgres: true });
+      const summary = () =>
+        JSON.parse(String(printed.mock.lastCall?.[0])).results.summary.extra.openQa;
+      expect(summary().quarantineOverdue).toEqual([{ flow: "smoke", expiresAt }]);
+
+      await repeat({ local: true });
+      const [newest] = await new PgTrialAudit(a, "project").list("smoke");
+      const runId = (await store().get("smoke"))!.latestRepeat!.runs.at(-1)!.runId;
+      const html = await readFile(join(root, "runs", runId, "report.html"), "utf8");
+      expect(html).toContain(`"quarantineOverdueSince":${expiresAt}`);
+      await exportCommand(newest!.batchId, { root, batch: true });
+      expect(summary().quarantineOverdue).toEqual([{ flow: "smoke", expiresAt }]);
+
+      expect(
+        await store().get("smoke"),
+        JSON.stringify(await store().quarantineHistory("smoke"))
+      ).toMatchObject({ status: "active", generation: 1 });
+      expect((await store().quarantineHistory("smoke")).at(-1)).toMatchObject({
+        decision: "released",
+        mode: "automatic",
+        overdue: true,
+        legacy: false,
+        evidence: { groupId: newest!.groupId },
+      });
+      await exportCommand(batch, { root, batch: true, postgres: true });
+      expect(summary().quarantineOverdue).toBeUndefined();
+    });
+  });
+
+  it("serializes competing PostgreSQL repeats and records each release decision", async () => {
+    await withRepeatFixture(3, async ({ repeat, lines }) => {
+      await seedLegacyQuarantine();
+      let resolveBothStarted!: () => void;
+      const bothStarted = new Promise<void>((resolve) => {
+        resolveBothStarted = resolve;
+      });
+      let started = 0;
+      const onFirstStage = async () => {
+        if (++started === 2) resolveBothStarted();
+        await bothStarted;
+      };
+      await Promise.all([repeat({ onFirstStage }), repeat({ onFirstStage })]);
+      expect(await store().get("smoke"), lines.join("\n")).toMatchObject({
+        status: "active",
+        generation: 0,
+        flakyStreak: 0,
+      });
+      const receipts = (await store().quarantineHistory("smoke")) as {
+        decision: string;
+        evidence: { groupId: string };
+      }[];
+      const groups = await new PgTrialAudit(a, "project").list("smoke");
+      expect(receipts.map(({ decision }) => decision).sort()).toEqual([
+        "not-quarantined",
+        "released",
+      ]);
+      expect(receipts.map(({ evidence }) => evidence.groupId).sort()).toEqual(
+        groups.map(({ groupId }) => groupId).sort()
+      );
+      expect(receipts).toEqual(
+        Array.from({ length: 2 }, () =>
+          expect.objectContaining({
+            mode: "automatic",
+            legacy: true,
+            conditions: expect.objectContaining({ entry: null }),
+          })
+        )
+      );
+    });
+  });
+
+  it("manually releases legacy quarantine through the CLI without a reason", async () => {
+    await withRepeatFixture(3, async ({ root }) => {
+      await seedLegacyQuarantine();
+      const [document] = await loadFlowDocuments(root, root, () => {});
+      const evidence = await releaseEvidence(
+        "smoke",
+        undefined,
+        document!.definitions.flow.sha256,
+        "a".repeat(40)
+      );
+      await expect(
+        quarantineCommand("release", "smoke", { root, group: evidence.groupId })
+      ).resolves.toBe(1);
+      expect(await store().get("smoke")).toMatchObject({ status: "quarantined" });
+      const cli = fileURLToPath(new URL("../cli.ts", import.meta.url));
+      const { stdout } = await promisify(execFile)(
+        process.execPath,
+        [
+          cli,
+          "quarantine",
+          "release",
+          "smoke",
+          "--root",
+          root,
+          "--group",
+          evidence.groupId,
+          "--generation",
+          "0",
+        ],
+        { timeout: 30_000 }
+      );
+      expect(stdout).toContain("smoke · active · flaky streak reset");
+      expect((await store().quarantineHistory("smoke")).at(-1)).toMatchObject({
+        mode: "manual",
+        legacy: true,
+        reason: null,
+        decision: "released",
+        evidence: { groupId: evidence.groupId },
+      });
+    });
+  }, 45_000);
+
   it("retries an entry notification without re-enqueuing it and allows one new notice after release", async () => {
     await record("one");
     await record("two");
@@ -291,7 +813,9 @@ describe("persistent flow quarantine", () => {
     await delivery().drain();
     await delivery().drain();
     expect(send).toHaveBeenCalledTimes(2);
-    await store().release("public-site.home");
+    expect(await store().release("public-site.home", await releaseEvidence())).toMatchObject({
+      ok: true,
+    });
     await record("four");
     await record("five");
     await record("six");
@@ -360,48 +884,152 @@ describe("persistent flow quarantine", () => {
       send.mockResolvedValue(undefined);
     }
   });
-  it("leaves an already active flow's streak intact and reports release as a no-op", async () => {
+  it("audits denied and concurrent releases and accepts one current evidence group", async () => {
+    const flow = "public-site.home";
     await record("first");
-    expect(await store().release("public-site.home")).toBeUndefined();
     const output: string[] = [];
     expect(
       await quarantineCommand(
         "release",
-        "public-site.home",
+        flow,
         {},
-        { store: store(), output: (line) => output.push(line) }
+        {
+          store: store(),
+          output: (line) => output.push(line),
+        }
       )
-    ).toBe(0);
-    expect(output.join("\n")).toContain("already active");
-    expect(await store().get("public-site.home")).toMatchObject({
-      status: "active",
-      flakyStreak: 1,
-    });
+    ).toBe(1);
+    expect(output.join("\n")).toContain("unauthorized");
+    expect(await store().get(flow)).toMatchObject({ status: "active", flakyStreak: 1 });
     await record("second");
     await record("third");
-    expect(
-      await quarantineCommand(
-        "release",
-        "public-site.home",
-        {},
-        { store: store(), output: (line) => output.push(line) }
-      )
-    ).toBe(0);
-    expect(await store().get("public-site.home")).toMatchObject({
+    const input = await releaseEvidence();
+    await expect(store().release(flow, { ...input, generation: 2 })).resolves.toMatchObject({
+      ok: false,
+      reason: "generation-mismatch",
+    });
+    const reasonLimit = "測".repeat(499) + "🧪";
+    await expect(
+      store().release(flow, { ...input, reason: `  ${reasonLimit}x  ` })
+    ).resolves.toEqual({
+      ok: false,
+      reason: "invalid-reason",
+    });
+    await expect(store().release(flow, { ...input, groupId: "missing" })).resolves.toMatchObject({
+      ok: false,
+      reason: "missing-trial-group",
+    });
+    await expect(
+      store().release(flow, { ...input, revision: "b".repeat(64) })
+    ).resolves.toMatchObject({
+      ok: false,
+      reason: "trial-conditions-mismatch",
+    });
+    await expect(
+      store().release(flow, {
+        ...input,
+        policy: { ...input.policy, minimumPassedTrials: 1 },
+      })
+    ).resolves.toEqual({ ok: false, reason: "trial-policy-mismatch" });
+    const outcomes = await Promise.all([
+      store().release(flow, input),
+      store(b).release(flow, input),
+    ]);
+    expect(outcomes.filter(({ ok }) => ok)).toHaveLength(1);
+    expect(outcomes).toContainEqual({ ok: false, reason: "not-quarantined" });
+    expect(await store().get(flow)).toMatchObject({
       status: "active",
       flakyStreak: 0,
-      latestRepeat: null,
+      generation: 1,
     });
-    expect(output.join("\n")).toContain("flaky streak reset");
+    expect(await store().quarantineHistory(flow)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          action: "quarantine-entered",
+          generation: 1,
+          dbUser: expect.any(String),
+          host: hostname(),
+        }),
+        expect.objectContaining({
+          action: "quarantine-release",
+          generation: 1,
+          actor: "qa-operator",
+          dbUser: expect.any(String),
+          host: hostname(),
+          reason: input.reason,
+          decision: "released",
+          evidence: { groupId: input.groupId },
+          policy: input.policy,
+          groupPolicy: expect.objectContaining({ minimumPassedTrials: 3 }),
+        }),
+        expect.objectContaining({ action: "quarantine-release", decision: "unauthorized" }),
+        expect.objectContaining({ decision: "invalid-reason", reason: reasonLimit }),
+        expect.objectContaining({
+          decision: "trial-conditions-mismatch",
+          conditions: expect.objectContaining({
+            requested: expect.objectContaining({ caseId: input.caseId, revision: "b".repeat(64) }),
+            entry: expect.objectContaining({ caseId: input.caseId, target: "local" }),
+            group: expect.objectContaining({ revision: input.revision, target: "local" }),
+            matches: expect.objectContaining({
+              entryCaseId: true,
+              requestedCaseId: true,
+              revision: false,
+              target: true,
+            }),
+          }),
+        }),
+        expect.objectContaining({
+          decision: "trial-policy-mismatch",
+          policy: { ...input.policy, minimumPassedTrials: 1 },
+          groupPolicy: expect.objectContaining({ minimumPassedTrials: 3 }),
+        }),
+      ])
+    );
+    await expect(a.pool.query("UPDATE qa.trial_groups SET document='{}'")).rejects.toThrow(
+      "append-only"
+    );
+  });
+  it("uses the database clock for entry, release and audit under client clock skew", async () => {
+    const flow = "public-site.home";
+    const before = await postgresNow(a.pool);
+    const clock = vi.spyOn(Date, "now").mockReturnValue(before + 31 * 24 * 3600_000);
+    try {
+      await record("one");
+      await record("two");
+      await record("three");
+      const evidence = await releaseEvidence();
+      await expect(store().release(flow, evidence)).resolves.toMatchObject({ ok: true });
+    } finally {
+      clock.mockRestore();
+    }
+    const after = await postgresNow(a.pool);
+    const receipts = (await store().quarantineHistory(flow)) as { at: number }[];
+    expect(receipts).toHaveLength(2);
+    for (const { at } of receipts) {
+      expect(at).toBeGreaterThanOrEqual(before);
+      expect(at).toBeLessThanOrEqual(after);
+    }
+  });
+  it("denies old trial evidence even when the quarantine is overdue", async () => {
+    const flow = "public-site.home";
+    const evidenceAt = (await postgresNow(a.pool)) - 31 * 24 * 3600_000;
+    await seedQuarantine(flow, evidenceAt - 1000);
+    const evidence = await releaseEvidence(flow, evidenceAt);
+    await expect(store().release(flow, evidence)).resolves.toEqual({
+      ok: false,
+      reason: "trial-incomplete-or-expired",
+    });
+    expect(await store().get(flow)).toMatchObject({ status: "quarantined", generation: 1 });
+    expect((await store().quarantineHistory(flow)).at(-1)).toMatchObject({
+      overdue: true,
+      decision: "trial-incomplete-or-expired",
+    });
   });
   it.each(["pr-label", "new-flow"] as const)(
     "keeps active failures blocking and quarantined-only %s results silent",
     async (source) => {
-      await record("one");
-      await record("two");
+      await seedQuarantine("public-site.home", (await postgresNow(a.pool)) - 31 * 24 * 3600_000);
       await record("three");
-      await delivery().drain();
-      vi.clearAllMocks();
       await a.pool.query(
         "INSERT INTO qa.batches(project_id,id,trigger) VALUES('project','mixed','staging'),('project','silent','pr-label')"
       );
@@ -437,7 +1065,10 @@ describe("persistent flow quarantine", () => {
       });
       await delivery().drain();
       expect(status).toHaveBeenCalledTimes(1);
-      expect(status.mock.calls[0]?.[0]).toMatchObject({ state: "failure" });
+      expect(status.mock.calls[0]?.[0]).toMatchObject({
+        state: "failure",
+        description: expect.stringContaining("1 quarantined, 1 overdue"),
+      });
       expect(send).toHaveBeenCalledTimes(1);
       expect(send.mock.calls[0]?.[0].content).toContain("1 blocking flow, 1 failed");
       expect(send.mock.calls[0]?.[0].content).toContain("1 quarantined");
@@ -628,7 +1259,7 @@ describe("persistent flow quarantine", () => {
     expect(send.mock.calls[0]![0].content).toContain("Run: run\n");
     expect(send.mock.calls[0]![0].content).not.toContain(executionId);
   });
-  it("persists the latest repeat across restarts and shows it on CLI release", async () => {
+  it("persists the latest repeat across restarts and shows it during quarantine listing", async () => {
     await record("one");
     await record("two");
     await record("three");
@@ -646,19 +1277,18 @@ describe("persistent flow quarantine", () => {
     await store(b).saveRepeat("public-site.home", { ...latest, startedAt: 1 });
     const lines: string[] = [];
     await quarantineCommand(
-      "release",
-      "public-site.home",
+      "list",
+      undefined,
       {},
       { store: store(b), output: (line) => lines.push(line) }
     );
     expect(lines.join("\n")).toContain("1/2 passed (50.0%)");
     expect(lines.join("\n")).toContain("repeat-two · failed · agent");
     expect(await store().get("public-site.home")).toMatchObject({
-      status: "active",
-      flakyStreak: 0,
+      status: "quarantined",
+      flakyStreak: 3,
       latestRepeat: latest,
     });
-    expect(await store().list()).toEqual([]);
   });
 });
 
@@ -679,7 +1309,7 @@ describe("persistent flow lifecycle", () => {
     });
   beforeEach(async () => {
     await a.pool.query(
-      "TRUNCATE qa.flow_statuses,qa.flow_results,qa.quarantine_notifications CASCADE"
+      "TRUNCATE qa.audit_decisions,qa.trial_groups,qa.flow_statuses,qa.flow_results,qa.quarantine_notifications CASCADE"
     );
   });
   it("starts an unrecorded flow as a draft and moves it to review after its first run", async () => {
@@ -723,6 +1353,7 @@ describe("persistent flow lifecycle", () => {
         executionId,
         verdict: "passed",
         category: "flaky",
+        quarantine: { target: "local" },
         ...(revision && { revision }),
       });
     for (let n = 0; n < 3; n++) await flaky("draft-only", `worker-${n}`);
@@ -741,9 +1372,9 @@ describe("persistent flow lifecycle", () => {
       quarantined: true,
       status: "quarantined",
     });
-    expect(await lifecycle().release("adopted")).toMatchObject({
-      status: "active",
-      flakyStreak: 0,
+    expect(await lifecycle().release("adopted", await releaseEvidence("adopted"))).toMatchObject({
+      ok: true,
+      status: { status: "active", flakyStreak: 0 },
     });
     await lifecycle().saveRepeat("repeat-only", {
       startedAt: 1,

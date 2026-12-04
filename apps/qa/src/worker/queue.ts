@@ -5,6 +5,7 @@ import { z } from "zod";
 import {
   classifyFailure,
   loadClassificationRegistry,
+  quarantinePolicySchema,
   type ClassificationRegistry,
 } from "@corvo/qa-engine";
 import {
@@ -560,16 +561,21 @@ export class PgJobQueue {
       category: unknown;
       classification: unknown;
       owner: string | null;
+      trace: unknown;
+      quarantine_policy: unknown;
     }>(
       `SELECT r.flow,r.verdict,COALESCE(original.classification,r.classification) AS category,
        COALESCE(original.metadata->'failureClassification',r.metadata->'failureClassification') AS classification,
-       r.metadata->>'flowOwner' AS owner FROM qa.runs r LEFT JOIN qa.runs original
+       r.metadata->>'flowOwner' AS owner, r.metadata->'resultTrace' AS trace,
+       r.metadata->'quarantinePolicy' AS quarantine_policy FROM qa.runs r LEFT JOIN qa.runs original
        ON original.project_id=r.project_id AND original.id=$3 WHERE r.project_id=$1 AND r.id=$2`,
       [job.projectId, job.runId, row.retry_of]
     );
     const run = final.rows[0]!;
     const parsed = failureCategorySchema.safeParse(run.category);
     const classification = readClassification(run.classification);
+    const trace = readResultTrace(run.trace ?? undefined);
+    const policy = quarantinePolicySchema.safeParse(run.quarantine_policy);
     const state = await new PgFlowStatus(this.db, job.projectId).recordInTransaction(client, {
       flow: run.flow,
       executionId: job.runId,
@@ -577,6 +583,13 @@ export class PgJobQueue {
       category: classification ? classification.category : parsed.success ? parsed.data : null,
       flakiness: verifiedRetryPassed ? "observed" : classification?.flakiness,
       owner: run.owner ?? undefined,
+      ...(trace.status === "recorded" &&
+        trace.trace.caseRevision && { revision: trace.trace.caseRevision }),
+      quarantine: {
+        ...(policy.success && { policy: policy.data }),
+        ...(trace.status === "recorded" && { caseId: trace.trace.caseId }),
+        ...(trace.status === "recorded" && trace.trace.target && { target: trace.trace.target }),
+      },
     });
     return {
       runIds: row.retry_of ? [row.retry_of, job.runId] : [job.runId],

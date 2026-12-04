@@ -13,6 +13,10 @@ const {
   replay,
   executionSnapshot,
   classificationHistory,
+  attemptAudit,
+  trial,
+  quarantined,
+  quarantineOverdueSince,
   resources,
   healShots = {},
 } = JSON.parse(document.getElementById("report-data")!.textContent!) as {
@@ -20,6 +24,10 @@ const {
   replay: ReplayBundle;
   executionSnapshot?: ReturnType<typeof readExecutionSnapshot>;
   classificationHistory?: ClassificationHistory;
+  attemptAudit?: unknown;
+  trial?: unknown;
+  quarantined?: boolean;
+  quarantineOverdueSince?: number;
   resources: ReportAssets;
   healShots?: Record<string, string>;
 };
@@ -47,6 +55,15 @@ text("verdict", data.status.word);
 get("verdict-icon").append(statusIcon(data.status));
 
 text("reason", data.reason ?? "Run event log");
+if (attemptAudit || trial || quarantined) {
+  const details = document.createElement("details");
+  const heading = document.createElement("summary");
+  heading.textContent = "Trial and attempt audit";
+  const body = document.createElement("pre");
+  body.textContent = JSON.stringify({ attemptAudit, trial, quarantined }, null, 2);
+  details.append(heading, body);
+  get("run-details").append(details);
+}
 if (classificationHistory?.classification) {
   const { category, reason, taxonomy } = classificationHistory.classification;
   const status = classificationHistory.status.replaceAll("-", " ");
@@ -120,8 +137,12 @@ for (const [label, value] of metrics) {
   metric.append(name, content);
   get("metrics").append(metric);
 }
-text("warnings", replay.warnings.join("\n"));
-get("warnings").hidden = !replay.warnings.length;
+const warnings = [...replay.warnings];
+const quarantineDeadline = new Date(quarantineOverdueSince ?? NaN);
+if (Number.isFinite(quarantineDeadline.getTime()))
+  warnings.push(`Quarantine overdue since ${quarantineDeadline.toISOString()}`);
+text("warnings", warnings.join("\n"));
+get("warnings").hidden = !warnings.length;
 text("step-count", String(data.steps.length));
 const firstFailure = data.steps.find((step) => step.status === "failed");
 const viewSelect = get<HTMLSelectElement>("view");

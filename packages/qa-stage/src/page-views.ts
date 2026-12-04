@@ -293,6 +293,8 @@ export class PageViews implements ViewDriver {
       const info: OpenViewResponse = {
         actor: request.actor,
         view: request.view,
+        browser: `Chromium ${browser.version()}`,
+        device: "desktop",
         type: request.type,
         url: page.url(),
         viewport: request.viewport ?? PAGE_VIEWPORT,

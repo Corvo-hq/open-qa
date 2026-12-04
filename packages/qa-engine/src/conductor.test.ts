@@ -321,6 +321,33 @@ it.each(["failed-expect", "unavailable", "empty", "truncated"] as const)(
       ]);
   }
 );
+it("records a deterministic HTTP failure before calling a model judge", async () => {
+  const evaluate = vi.fn();
+  const f = setup({
+    flow: {
+      steps: [
+        {
+          id: "check",
+          do: "Check checkout",
+          expect: [{ "http.status": { url: "https://example.test", equals: 200 } }],
+          judge: "Checkout succeeded",
+        },
+      ],
+    },
+    expects: [[miss]],
+    deps: { retries: 0, judge: { evaluate } },
+  });
+  expect((await runFlow(f.plan, f.deps)).verdict).toBe("failed");
+  expect(evaluate).not.toHaveBeenCalled();
+  expect(kinds(f.store, "run-1", "judge_result")).toEqual([
+    expect.objectContaining({
+      result: expect.objectContaining({
+        verdict: "failed",
+        evidence: { source: "deterministic" },
+      }),
+    }),
+  ]);
+});
 it.each(["failed", "inconclusive"] as const)(
   "judge %s has the expected retry behavior",
   async (verdict) => {

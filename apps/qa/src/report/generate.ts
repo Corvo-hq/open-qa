@@ -35,8 +35,19 @@ function browserAssets() {
   })());
 }
 export async function generateReport(root: string, runId: string, projectId?: string) {
-  const { events, replay, resources, healShots, executionSnapshot, classificationHistory, result } =
-    await loadReport(root, runId, projectId);
+  const {
+    events,
+    replay,
+    resources,
+    healShots,
+    executionSnapshot,
+    classificationHistory,
+    result,
+    attemptAudit,
+    trial,
+    quarantined,
+    quarantineOverdueSince,
+  } = await loadReport(root, runId, projectId);
   const { js, css } = await browserAssets();
   const payload = JSON.stringify({
     data: reportData(events, { verdict: result?.verdict, reason: result?.reason }),
@@ -45,6 +56,19 @@ export async function generateReport(root: string, runId: string, projectId?: st
     healShots,
     executionSnapshot,
     classificationHistory,
+    attemptAudit,
+    trial: trial && {
+      groupId: trial.group.groupId,
+      planned: trial.group.planned,
+      first: trial.first,
+      final: trial.final,
+      completed: trial.completed,
+      finishedAt: trial.finishedAt,
+      assumptions: trial.confidence.assumptions,
+      counts: trial.counts,
+    },
+    quarantined,
+    ...(quarantineOverdueSince !== null && { quarantineOverdueSince }),
   }).replaceAll("<", "\\u003c");
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline' data: blob:; img-src data: blob:; font-src data: blob:; frame-src 'self' about:; connect-src 'none'; media-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"><meta name="viewport" content="width=device-width,initial-scale=1"><title>open-qa · Run report</title><style>${css.replaceAll("</style", "<\\/style")}</style></head><body><main id="report"></main><script id="report-data" type="application/json">${payload}</script><script>${js.replaceAll("</script", "<\\/script")}</script></body></html>`;
   const path = join(root, "runs", runId, "report.html");

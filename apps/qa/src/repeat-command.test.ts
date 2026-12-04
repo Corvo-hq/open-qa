@@ -6,6 +6,9 @@ import type { FlowStatusStore, LeasePool, RepeatResult } from "@corvo/qa-engine"
 import { FakeExecutor, FakeStage, MemoryRunStore, ScriptedRuntime } from "@corvo/qa-engine/testing";
 import { runCommand } from "./run-command";
 import { createCli } from "./cli-program";
+import { exportCommand } from "./export-command";
+import { FileTrialAudit } from "./adapters/file-trial-audit";
+import { summarizeTrial } from "./trial-audit";
 
 it.each([
   { quarantined: false, repeat: 3, cancelAt: 0 },
@@ -74,7 +77,6 @@ it.each([
           retiredAt: null,
         }),
         list: async () => [],
-        release: async () => undefined,
         record: vi.fn(async () => ({ quarantined })),
         saveRepeat: async (_, result) => {
           latestRepeat = result;
@@ -115,6 +117,14 @@ it.each([
       expect(new Set(executor.provisions.map((spec) => spec.runId)).size).toBe(completed);
       expect(new Set(acquired).size).toBe(completed);
       expect(new Set(released).size).toBe(completed);
+      const persisted = new FileTrialAudit(root, "project");
+      const [group] = await persisted.list();
+      const summary = summarizeTrial((await persisted.get(group!.groupId))!);
+      expect(summary.group.planned).toBe(repeat);
+      expect(summary.counts).toMatchObject({
+        canceled: cancelAt ? 1 : 0,
+        notRun: repeat - completed,
+      });
       if (cancelAt) {
         expect(latestRepeat?.requested).toBe(repeat);
         expect(latestRepeat?.runs).toHaveLength(completed);
@@ -169,5 +179,83 @@ it("parses --repeat and rejects remote repeat instead of silently queuing one ru
     expect(remoteRun).not.toHaveBeenCalled();
   } finally {
     process.exitCode = previous;
+  }
+});
+
+it("exports one execution per trial with its retry and preserves both repeat invocations", async () => {
+  const root = await mkdtemp(join(tmpdir(), "qa-repeat-export-"));
+  const printed = vi.spyOn(console, "log").mockImplementation(() => {});
+  try {
+    await writeFile(
+      join(root, "config.yaml"),
+      JSON.stringify({
+        projectId: "project",
+        targets: { local: { url: "http://localhost:3000", allow: ["localhost"] } },
+      })
+    );
+    await writeFile(
+      join(root, "smoke.flow.yaml"),
+      JSON.stringify({
+        key: "smoke",
+        tier: "T1",
+        name: "Smoke",
+        story: "Read page",
+        record: [],
+        actors: { visitor: { views: ["web"] } },
+        views: { web: { surface: "web" } },
+        steps: [{ do: "Read page", expect: [{ "web.visible": { text: "Hello" } }] }],
+      })
+    );
+    let attempt = 0;
+    const run = () =>
+      runCommand(
+        root,
+        { root, repeat: 2, retries: 1 },
+        {
+          executor: new FakeExecutor(),
+          runtime: new ScriptedRuntime(
+            Array.from({ length: 3 }, () => [{ kind: "turn_end", reason: "done" }])
+          ),
+          connectStage: () => new FakeStage(undefined, [{ passed: ++attempt !== 1, evidence: {} }]),
+          output: () => {},
+        }
+      );
+    expect(await run()).toBe(0);
+    expect(await run()).toBe(0);
+    const store = new FileTrialAudit(root, "project");
+    const groups = await store.list();
+    expect(groups).toHaveLength(2);
+    const summaries = await Promise.all(
+      groups.map(async (group) => summarizeTrial((await store.get(group.groupId))!))
+    );
+    const recovered = summaries.find(({ first }) => first.passed === 1)!;
+    expect(recovered.final).toMatchObject({ passed: 2, n: 2 });
+    expect(await exportCommand(recovered.group.batchId, { root, batch: true })).toBe(0);
+    const ctrf: unknown = JSON.parse(String(printed.mock.calls.at(-1)?.[0]));
+    expect(ctrf).toMatchObject({
+      specVersion: "0.3.0",
+      extra: {
+        openQa: {
+          schemaVersion: 2,
+          trials: [
+            expect.objectContaining({
+              group: expect.objectContaining({ groupId: recovered.group.groupId }),
+            }),
+          ],
+        },
+      },
+      results: {
+        summary: { tests: 2 },
+        tests: expect.arrayContaining([
+          expect.objectContaining({
+            retries: 1,
+            retryAttempts: [expect.objectContaining({ status: "failed" })],
+          }),
+        ]),
+      },
+    });
+  } finally {
+    printed.mockRestore();
+    await rm(root, { force: true, recursive: true });
   }
 });

@@ -47,6 +47,7 @@ export interface Judge {
 export interface BatchSummary {
   batchId: string;
   quarantined?: number;
+  quarantineOverdue?: number;
   runs: readonly {
     runId: string;
     verdict: Verdict;

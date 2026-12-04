@@ -1,3 +1,4 @@
+import { classifierAuditUpdate } from "../attempt-audit";
 import { randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 import { z } from "zod";
@@ -152,6 +153,7 @@ export class PgRunStore implements RunStore {
       findings: rawFindings = [],
       outcome: resultOutcome,
       evidence,
+      attemptAudit,
       ...outcome
     } = input;
     const findings = z.array(findingSchema).parse(rawFindings);
@@ -192,7 +194,8 @@ export class PgRunStore implements RunStore {
         ...(resultOutcome && { outcome: resultOutcome }),
         ...(evidence && { evidence }),
       });
-      assertPostgresText(metadata);
+      const updatedMetadata = attemptAudit ? { ...metadata, attemptAudit } : metadata;
+      assertPostgresText(updatedMetadata);
       await client.query(
         `UPDATE qa.runs SET verdict=$3,finished_at=$4,reason=$5,metadata=$6,usage=$7,error_reason=$8,cost_usd=COALESCE(($7::jsonb->>'costUsd')::double precision,cost_usd),phase='finished',heartbeat_at=clock_timestamp()
         WHERE project_id=$1 AND id=$2`,
@@ -202,7 +205,7 @@ export class PgRunStore implements RunStore {
           result.verdict,
           result.finishedAt,
           result.reason,
-          metadata,
+          updatedMetadata,
           result.usage ? JSON.stringify(result.usage) : null,
           result.errorReason,
         ]
@@ -214,6 +217,48 @@ export class PgRunStore implements RunStore {
           runId,
           result.verdict,
           Math.max(run.last_t, result.finishedAt - run.started_at),
+        ]
+      );
+    });
+  }
+
+  async recordClassifierUsage(
+    runId: string,
+    samples: Parameters<NonNullable<RunStore["recordClassifierUsage"]>>[1]
+  ) {
+    if (!samples.length) return;
+    await this.db.transaction(async (client) => {
+      const run = await this.lockRun(client, publicId.parse(runId));
+      await this.authorize(client, run);
+      if (!run.verdict) throw new Error("Classifier usage requires a finished attempt");
+      const receipt = JSON.stringify(samples);
+      const inserted = await client.query(
+        "INSERT INTO qa.audit_decisions(project_id,subject,key,document) VALUES($1,$2,'classifier-usage',$3) ON CONFLICT DO NOTHING",
+        [this.project, `attempt:${runId}`, receipt]
+      );
+      if (!inserted.rowCount) {
+        const { rowCount } = await client.query(
+          "SELECT 1 FROM qa.audit_decisions WHERE project_id=$1 AND subject=$2 AND key='classifier-usage' AND document=$3::jsonb",
+          [this.project, `attempt:${runId}`, receipt]
+        );
+        if (!rowCount) throw new Error("Conflicting immutable classifier usage");
+        return;
+      }
+      const updated = classifierAuditUpdate(
+        run.metadata ?? undefined,
+        run.usage ?? undefined,
+        samples
+      );
+      if (!updated) return;
+      assertPostgresText(updated.metadata);
+      await client.query(
+        "UPDATE qa.runs SET metadata=$3,usage=$4,cost_usd=COALESCE($5,cost_usd) WHERE project_id=$1 AND id=$2",
+        [
+          this.project,
+          runId,
+          updated.metadata,
+          JSON.stringify(updated.usage),
+          updated.usage?.costUsd,
         ]
       );
     });

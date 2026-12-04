@@ -13,6 +13,7 @@ export interface StageHandle {
   endpoint: string;
   placement: Placement;
   conductorToken: string;
+  image?: { template: string; digest?: string };
   /** Ephemeral read-only screen capability; never persist in run artifacts. */
   screenAccess?: { url: string; token: string };
   actorTokens: Readonly<Record<string, string>>;

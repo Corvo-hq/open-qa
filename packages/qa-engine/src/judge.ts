@@ -1,4 +1,5 @@
 import type { Usage } from "./protocol";
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { Judge } from "./ports";
 import type { JsonObject, JudgeResult } from "./protocol";
@@ -39,6 +40,11 @@ Return only a JSON object with nonce (copy the top-level input nonce exactly),
 pass (boolean), confidence (0..1), reason (English string).
 Do not wrap JSON in Markdown. Explain the observed facts or missing evidence.`;
 
+export const judgeRubric = {
+  promptVersion: "judge-rubric-v1",
+  rubricHash: createHash("sha256").update(SYSTEM).digest("hex"),
+};
+
 export class ModelJudge implements Judge {
   private readonly config;
   private readonly redactor: SecretRedactor;
@@ -61,6 +67,7 @@ export class ModelJudge implements Judge {
       redactor: this.redactor,
       config: this.config,
       label: "Judge",
+      ...judgeRubric,
       system: SYSTEM,
       request: { condition, evidence },
       evidence,

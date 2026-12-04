@@ -134,6 +134,13 @@
       "when": 1796316282203,
       "tag": "0018_classification_registry",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1796360032574,
+      "tag": "0019_trial_audit",
+      "breakpoints": true
     }
   ]
 }

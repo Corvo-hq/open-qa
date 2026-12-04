@@ -263,6 +263,7 @@ export function createJobExecution(deps: WorkerExecution) {
               metadata: {
                 ...input.metadata,
                 attempt: job.retryOf ? 2 : 1,
+                ...(options.quarantine && { quarantinePolicy: options.quarantine }),
                 resultTrace: buildResultTrace({
                   ...resultInput,
                   targetRevision: revision,

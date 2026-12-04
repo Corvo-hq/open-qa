@@ -1,3 +1,4 @@
+import { classifierAuditUpdate } from "../attempt-audit";
 import { open, readdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { z } from "zod";
@@ -155,6 +156,7 @@ export class FileRunStore implements RunStore {
         findings = [],
         outcome: resultOutcome,
         evidence,
+        attemptAudit,
         ...outcome
       } = result;
       if (executionObservation)
@@ -168,7 +170,29 @@ export class FileRunStore implements RunStore {
         ...(resultOutcome && { outcome: resultOutcome }),
         ...(evidence && { evidence }),
       });
+      if (attemptAudit) stored.run.metadata = { ...stored.run.metadata, attemptAudit };
       await this.save(runId, runSchema.parse({ ...stored, result: outcome, findings }));
+    });
+  }
+
+  async recordClassifierUsage(
+    runId: string,
+    samples: Parameters<NonNullable<RunStore["recordClassifierUsage"]>>[1]
+  ) {
+    if (!samples.length) return;
+    await withRunLock(this.qaRoot, runId, async () => {
+      const stored = await this.requireRun(runId);
+      if (!stored.result) throw new Error("Classifier usage requires a finished attempt");
+      const updated = classifierAuditUpdate(stored.run.metadata, stored.result.usage, samples);
+      if (!updated) return;
+      await this.save(
+        runId,
+        runSchema.parse({
+          ...stored,
+          run: { ...stored.run, metadata: updated.metadata },
+          result: { ...stored.result, usage: updated.usage },
+        })
+      );
     });
   }
 
@@ -243,6 +267,26 @@ export class FileRunStore implements RunStore {
       stored.classification = classification;
       await this.save(runId, stored);
       return { classification: stored.classification, labels: stored.classificationLabels };
+    });
+  }
+
+  async recordQuarantine(
+    runId: string,
+    quarantined: boolean,
+    overdueSince?: number
+  ): Promise<void> {
+    await withRunLock(this.qaRoot, runId, async () => {
+      const stored = await this.requireRun(runId);
+      if (!stored.result) throw new Error("Quarantine status requires a finished run");
+      const previous = stored.run.metadata?.flowQuarantined;
+      if (previous === quarantined) return;
+      if (previous !== undefined) throw new Error("Conflicting immutable quarantine status");
+      stored.run.metadata = {
+        ...stored.run.metadata,
+        flowQuarantined: quarantined,
+        ...(overdueSince !== undefined && { flowQuarantineOverdueSince: overdueSince }),
+      };
+      await this.save(runId, stored);
     });
   }
 

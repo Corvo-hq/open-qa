@@ -11,7 +11,8 @@ import {
   type RunHistory,
   type SecretRedactor,
 } from "@corvo/qa-engine";
-import type { Classification, ReviewerResult } from "@corvo/qa-engine/protocol";
+import type { Classification, ReviewerResult, Usage } from "@corvo/qa-engine/protocol";
+import { addClassifierUsage, roleUsage } from "./attempt-audit";
 import { scopedClassificationDiff } from "./classification-diff";
 const execute = promisify(execFile);
 
@@ -156,11 +157,14 @@ export class ClassifyingRuns {
           gitDiff: null as string | null,
           failure: JSON.stringify({ reason: run.reason, reviews: evidence?.reviews }),
         };
+        const samples: Usage[] = [];
+        const onUsage = (usage: Usage) => samples.push(this.options.redactor.json(usage));
         let classification = await classifyFailure(
           context,
           this.options.classifier,
           signal,
-          this.options.scope
+          this.options.scope,
+          onUsage
         );
         if (classification.source === "fallback") {
           if (diff === undefined) diff = await this.options.diff(flow);
@@ -173,7 +177,8 @@ export class ClassifyingRuns {
             },
             this.options.classifier,
             signal,
-            this.options.scope
+            this.options.scope,
+            onUsage
           );
         }
         const { reason, cause, rawPrediction, classifierVersion } = classification;
@@ -201,6 +206,13 @@ export class ClassifyingRuns {
             },
           }),
         };
+        if (samples.length) {
+          await this.options.store.recordClassifierUsage?.(run.runId, samples);
+          run.usage = addClassifierUsage(
+            run.usage,
+            samples.map((sample) => roleUsage("classifier", sample))
+          );
+        }
         await this.options.classifications.saveClassification(run.runId, classification);
         const effective = await this.options.classifications.getClassification(run.runId);
         if (effective?.classification?.source !== "human") {

@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { Reviewer } from "./ports";
 import { judgeConfigSchema, type JudgeConfig, type IndependentModel } from "./judge";
 import { assessIndependent } from "./independent-assessment";
+import { createHash } from "node:crypto";
 import {
   REVIEW_ITEMS,
   reviewCheckSchema,
@@ -151,6 +152,8 @@ export class ModelReviewer implements Reviewer {
       redactor: this.redactor,
       config: this.config,
       label: "Reviewer",
+      promptVersion: "reviewer-rubric-v1",
+      rubricHash: createHash("sha256").update(SYSTEM).digest("hex"),
       system: SYSTEM,
       request: { evidence },
       evidence: safetyEvidence,

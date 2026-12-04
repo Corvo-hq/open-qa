@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { CompiledStep, ExecutionLane, ExecutionPlan } from "./execution-plan";
 
 export interface AgentBriefInput {
@@ -14,6 +15,8 @@ const QA_ROLE = `You are a QA tester. You use the product the way a real user wo
 - Work only on the step you are given in each message. Stop when it is done; the conductor checks the result.
 - If you cannot complete the step, call the step_blocked tool with the reason instead of guessing.
 - Describe what you see in plain words. Do not judge whether the test passed.`;
+
+export const agentBriefHash = createHash("sha256").update(QA_ROLE).digest("hex");
 
 // Hooks and cached data never enter the brief: the agent tests the product as a black box.
 export function buildAgentSystem({ plan, lane, qaMd, personas }: AgentBriefInput): string {
