@@ -21,6 +21,8 @@ import { ToolGateway } from "./tool-gateway";
 const secret = "synthetic-private-session-1561";
 const body = "synthetic-private-body-4321";
 const token = "synthetic-private-header-9823";
+const signedJwt = "eyJmaXh0dXJlIjoic2lnbmVkIn0.c3ludGhldGlj.c2lnbmF0dXJl";
+const encryptedJwt = "eyJmaXh0dXJlIjoiZW5jcnlwdGVkIn0..aXY.Y2lwaGVydGV4dA.dGFn";
 
 let origin: string;
 let callback: string;
@@ -262,18 +264,19 @@ it("flushes redacted network and operation evidence after a selector timeout and
   await step("login");
   const page = pages.entry("web").page;
   await page.evaluate(
-    async ({ body, token }) => {
+    async ({ body, token, signedJwt, encryptedJwt }) => {
       await fetch(`/session?token=${token}`, {
         method: "POST",
         headers: { authorization: `Bearer ${token}` },
         body,
       });
       console.error("fixture console", document.cookie);
+      console.error("fixture signed JWT", signedJwt);
       setTimeout(() => {
-        throw new Error(`fixture exception ${document.cookie}`);
+        throw new Error(`fixture exception ${encryptedJwt} ${document.cookie}`);
       });
     },
-    { body, token }
+    { body, token, signedJwt, encryptedJwt }
   );
   expect(
     await check(
@@ -327,8 +330,11 @@ it("flushes redacted network and operation evidence after a selector timeout and
     await Promise.all(names.map((name) => readFile(join(destination, "evidence", name), "utf8")))
   ).join("\n");
   for (const value of [secret, body, token, "trace.zip"]) expect(json).not.toContain(value);
+  for (const segment of [signedJwt, encryptedJwt].flatMap((jwt) => jwt.split(".").filter(Boolean)))
+    expect(json).not.toContain(segment);
   expect(json).toContain("fixture console");
-  expect(json).toContain("fixture exception");
+  expect(json).toContain("fixture signed JWT [credentials omitted]");
+  expect(json).toContain("fixture exception [credentials omitted]");
   expect(json).toContain('"method":"POST"');
   expect(json).toContain('"status":204');
   expect(json).toContain('"error":"canceled"');
@@ -344,6 +350,20 @@ it("flushes redacted network and operation evidence after a selector timeout and
     ])
   );
 }, 15_000);
+
+it("reports dropped diagnostics after the first sixteen page openings, including reopens", async () => {
+  for (let index = 0; index < 18; index++) {
+    await open();
+    await pages.drivers.closeView({ view: "web" }, context());
+  }
+  await pages.flushDiagnostics(context());
+  const files = events.filter((event) => event.kind === "web_evidence");
+  expect(files).toHaveLength(16);
+  for (const { path } of files) {
+    const diagnostic = JSON.parse(await readFile(join(dir, path), "utf8"));
+    expect(diagnostic.retention).toMatchObject({ droppedViews: 2 });
+  }
+}, 30_000);
 
 it("allows only explicitly scoped cross-origin windows and closes the child with its owner", async () => {
   await open();

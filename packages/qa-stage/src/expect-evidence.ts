@@ -25,6 +25,10 @@ export function browserStateSecrets(value: string): string[] {
 
 const credentialKey =
   /token|cookie|password|secret|authorization|storageState|api[_-]?key|session|jwt|sid|credential/i;
+// Compact JWTs with a JSON header, including the five-part encrypted form.
+const compactJwt =
+  /\beyJ[A-Za-z0-9_-]+\.(?:[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*)/g;
+const redactJwt = (text: string) => text.replace(compactJwt, "[credentials omitted]");
 
 export function redactExpectEvidence(
   value: JsonObject[string],
@@ -42,6 +46,7 @@ export function redactExpectEvidence(
       }
       return forms;
     })
+    .map(redactJwt)
     .sort((a, b) => b.length - a.length);
   const text = (value: string) => {
     let safe = value.replace(/https?:\/\/[^\s"'<>]+/g, (raw) => {
@@ -61,6 +66,7 @@ export function redactExpectEvidence(
         return "[URL omitted]";
       }
     });
+    safe = redactJwt(safe);
     for (const secret of values) safe = safe.replaceAll(secret, "***");
     safe = safe
       .replace(/\{\{secrets\.[^{}]+\}\}/g, "***")

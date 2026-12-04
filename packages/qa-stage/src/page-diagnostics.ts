@@ -172,7 +172,7 @@ export class PageDiagnostics {
       dropped: groups.reduce((count, group) => count + group.dropped, 0),
     };
   }
-  documents() {
+  documents(droppedViews: number) {
     return [...this.groups.values()].map(({ step, operations, network, messages, dropped }) => ({
       step,
       evidence: {
@@ -187,6 +187,7 @@ export class PageDiagnostics {
           stepsPerView: MAX_STEPS,
           dropped,
           droppedSteps: this.droppedSteps,
+          droppedViews,
         },
       },
     }));

@@ -337,10 +337,16 @@ screen reader announcements, zoom and cross-origin frames manually.
 Lightweight diagnostics capture selector or wait information, last browser
 state, request IDs and redirect relationships, response status and timing,
 console errors and page errors. Native Playwright trace is disabled. Request
-and response headers and bodies are excluded, URL credentials and query
-parameters are removed, and known credentials are masked. Evidence is bounded
-to 150 rows per category and 64 retained step groups per view. Diagnostic JSON
-records dropped rows and groups.
+and response headers and bodies are excluded, and URL credentials and query
+parameters are removed. Console and page error text masks known secrets,
+credential labels, bearer values, and compact JWT-shaped strings with an `eyJ`
+header prefix. Unlabeled opaque tokens and JWTs logged in encoded or split form
+can still appear. Keep credentials out of application logs.
+
+Evidence is bounded to 150 rows per category, 64 retained step groups per view,
+and the first 16 page view openings per attempt. Reopened views count toward
+this limit. Diagnostic JSON records dropped rows and groups and the total
+number of omitted view openings in `retention.droppedViews`.
 
 Files follow the run's artifact retention and authorization rules. The local
 run directory contains `stage/evidence/` when retained. The authenticated

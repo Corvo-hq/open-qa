@@ -37,6 +37,7 @@ import { RENDERED_PATH, renderContent } from "./rendered";
 
 export const MAX_PAGE_VIEWS_PER_ACTOR = 4;
 export const MAX_PAGE_VIEWS_PER_STAGE = 8;
+const MAX_DIAGNOSTIC_VIEWS = 16;
 export const BROWSER_ENVIRONMENT_KEYS = [
   "PATH",
   "HOME",
@@ -80,6 +81,7 @@ export class PageViews implements ViewDriver {
   private readonly launches = new Set<Promise<unknown>>();
   private readonly steps = new Map<string, string>();
   private readonly stateValues = new Set<string>();
+  private droppedViews = 0;
   private stopped = false;
   private renderedUrl?: string;
   addRedactions(values: readonly string[]) {
@@ -363,7 +365,10 @@ export class PageViews implements ViewDriver {
           ...(browserSettings && { browserSettings }),
         },
       };
-      if (request.type === "page" && this.evidenceViews.length < 16) this.evidenceViews.push(entry);
+      if (request.type === "page") {
+        if (this.evidenceViews.length < MAX_DIAGNOSTIC_VIEWS) this.evidenceViews.push(entry);
+        else this.droppedViews++;
+      }
       await this.lifecycle?.prepare(entry, parsed?.data);
       await page.goto(url, { waitUntil: "domcontentloaded", signal: driver.signal });
       if (request.type === "page")
@@ -443,7 +448,7 @@ export class PageViews implements ViewDriver {
         );
     }
     for (const { info, evidenceId, diagnostics } of this.evidenceViews) {
-      const documents = diagnostics.documents();
+      const documents = diagnostics.documents(this.droppedViews);
       for (const [index, { step, evidence }] of documents.entries()) {
         const path = `evidence/browser-${evidenceId}-${index}.json`;
         await mkdir(join(this.dir, "evidence"), { recursive: true });
