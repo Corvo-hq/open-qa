@@ -6,7 +6,7 @@ import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { z } from "zod";
 
 export { publicId } from "../public-id";
-const clockMs = "floor(extract(epoch FROM clock_timestamp()) * 1000)::double precision";
+export const clockMs = "floor(extract(epoch FROM clock_timestamp()) * 1000)::double precision";
 
 export async function postgresNow(client: Pool | PoolClient) {
   const { rows } = await client.query<{ at: number }>(`SELECT ${clockMs} AS at`);

@@ -8,6 +8,7 @@ import { loadConfig } from "./flow-loader";
 import { readJudgeReviews } from "./judge-review-store";
 import { publicId } from "./public-id";
 import { buildCtrfReport, selectReportAttempts } from "./report/ctrf";
+import { PgFlowStatus } from "./db/flow-status";
 import { summarizeTrial, type TrialGroup } from "./trial-audit";
 
 export async function exportCommand(
@@ -77,12 +78,28 @@ export async function exportCommand(
         };
       })
     );
+    const overdue = new Map<string, number>();
+    if (database) {
+      const flows = new Set([
+        ...attempts.map(({ run }) => run.flow),
+        ...trials.map(({ group }) => group.flow),
+      ]);
+      const quarantines = await new PgFlowStatus(database, project!).list([...flows]);
+      for (const { flow, quarantineDeadline } of quarantines)
+        if (quarantineDeadline?.overdue) overdue.set(flow, quarantineDeadline.expiresAt);
+    } else {
+      for (const { run } of attempts) {
+        const expiresAt = run.metadata?.flowQuarantineOverdueSince;
+        if (typeof expiresAt === "number") overdue.set(run.flow, expiresAt);
+      }
+    }
     console.log(
       JSON.stringify(
         buildCtrfReport(reviewed, {
           id,
           project,
           trials,
+          quarantineOverdue: [...overdue].map(([flow, expiresAt]) => ({ flow, expiresAt })),
           ...(!batch && { relatedAttempts: candidates }),
         }),
         null,

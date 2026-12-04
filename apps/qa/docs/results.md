@@ -221,7 +221,7 @@ usage or costs, including subscription billing.
 
 ## Audit quarantine releases
 
-Configure the policy in the QA configuration. The release allowlist is empty by default.
+Configure the policy in the QA configuration. The manual release allowlist is empty by default.
 The CLI supplies the self-declared actor from its OS account and records its hostname.
 PostgreSQL receipts also record the connection's `session_user`. Database credentials define
 the trust boundary for PostgreSQL operations. The local configuration supplies the actor
@@ -249,22 +249,35 @@ quarantine:
 
 ```sh
 open-qa quarantine list --root .qa --flow checkout.reserve
+open-qa run .qa/flows/checkout.reserve.flow.yaml --root .qa --repeat 3
 open-qa quarantine release checkout.reserve --root .qa --generation 1 \
-  --group '<trial-group-id>' --reason 'Verified the checkout fix'
+  --group '<trial-group-id>'
 ```
 
-The release checks for a complete, fresh repeat from the named generation, the current flow
-revision and matching target. It requires at least the configured minimum and a clean first
-and final pass in every planned trial under comparable conditions. The database saves the
-decision and applies an approved release in one transaction. Release receipts include the
-current policy and the group's recorded policy when available. The flaky streak threshold,
-expiration window, evidence age limit and minimum pass count must match the group's policy.
-PostgreSQL supplies the clock for entry, release decisions, judge review receipts and trial
-evidence timestamps. Expired quarantines stay visible
-and deny release. A generation that predates audited entries is still visible in the main
-quarantine listing and release attempts record `missing-quarantine-entry`.
-Quarantined flows can continue running. Their outcomes and affected acceptance criteria
-remain in CI export.
+With PostgreSQL configured, `run --repeat` automatically checks for release after a repeat
+involving a quarantined flow. A complete, recent and comparable trial group must match the
+current quarantine generation and flow revision. When an entry exists, its case and target
+must also match. The group needs at least `minimumPassedTrials` clean trials (default 3),
+each passing on the first attempt and in the final result. A qualifying group can include
+failed trials. This rule counts passing trials and does not confirm that the root cause is fixed.
+`quarantine release` manually runs the same checks. An authorized actor supplies the generation
+and group ID, with an optional `--reason`.
+
+PostgreSQL saves the approval or denial and applies an approved release in one transaction.
+The receipt references the trial group and records the mode, evaluated conditions and both
+policy snapshots when available. The flaky streak threshold, expiration window, trial evidence
+age limit and minimum pass count must match the group's policy. PostgreSQL supplies the clock
+for entry, release decisions, judge review receipts and trial evidence timestamps.
+
+`expiresAfterHours` marks a quarantine overdue and leaves it eligible for release. The list
+shows current overdue quarantines. Offline HTML and local CTRF record overdue status at run
+completion. PostgreSQL CTRF reports the current overdue state of flows in the export. The
+CTRF CI summary lists overdue flows as `results.summary.extra.openQa.quarantineOverdue`
+with their deadline in epoch milliseconds. The GitHub commit status summary also shows the
+overdue count for quarantined flows in the batch. Legacy quarantines without an entry receipt follow
+the same repeat rule. Their decisions record `legacy: true` and `conditions.entry: null`.
+Use generation `0` for manual release when the list shows `0`. Quarantined outcomes and
+affected acceptance criteria remain in the CI export.
 
 ## Standards
 

@@ -2,8 +2,8 @@
 
 > Framework only reads `web`, `app-user`/`appUser` and `product-bug`; convert old consumer data before upgrading.
 
-Three consecutive **logical executions classified as flaky** quarantine a flow in
-QA PostgreSQL. A logical execution includes its automatic retry: a failed attempt
+By default, three consecutive **logical executions classified as flaky** quarantine a flow
+in QA PostgreSQL. A logical execution includes its automatic retry: a failed attempt
 followed by a verified same-revision pass counts once as flaky, rather than a
 failure followed by a streak reset. A plain pass or another classification resets
 the streak. Cancellation does not count. Concurrent completions are serialized by
@@ -11,8 +11,8 @@ project/flow in database completion order, and execution IDs prevent double coun
 
 Quarantined flows continue to run, acquire fresh resources and preserve their raw
 verdicts, events and artifacts. They do not contribute to CLI failure exit codes or
-batch blocking results. Artifact scan failures still block sharing. Passing does
-not release quarantine; an operator must explicitly release it. State is project-wide
+batch blocking results. Artifact scan failures still block sharing. A PostgreSQL repeat
+can release quarantine automatically when its trial group meets consumer policy. State is project-wide
 across targets; separate project IDs are required for independent policies.
 
 ## Database and worker assembly
@@ -96,7 +96,7 @@ from `.env` files. Migrations are explicit, not automatic.
 pnpm --filter @corvo/qa db:migrate
 pnpm qa quarantine list --project demo
 pnpm qa run .qa/flows/smoke.flow.yaml --repeat 5 --retries 0
-pnpm qa quarantine release smoke --project demo
+pnpm qa quarantine release smoke --project demo --generation 1 --group '<trial-group-id>'
 ```
 
 Set `QA_DATABASE_URL` before running these commands. For list/release, project
@@ -146,10 +146,13 @@ to save that subset independently. A failed metadata write never counts as a
 successful policy application; blocked artifacts expose no report/share location.
 
 Both list and release print the latest saved repeat, target, time, pass rate and
-individual classifications. Release resets the streak without requiring a passing
-repeat, because this is an operator decision. Releasing an already active flow is
-a no-op that preserves its streak and reports `already active`; absent results prompt a recommendation
-to run repeat first. There is no dashboard mutation UI in the read-only QA Studio,
+individual classifications. A qualifying trial group automatically releases an existing
+quarantine and resets the streak. The default threshold is three clean passes. This
+applies to overdue quarantines and legacy quarantines without an entry receipt. The count
+can indicate improved reliability while the underlying cause remains. `quarantine release`
+applies the same check to a named trial group and records an optional `--reason`.
+See [quarantine audit and policy](results.md#audit-quarantine-releases).
+There is no dashboard mutation UI in the read-only QA Studio,
 and `--remote --repeat` is rejected: remote run only queues a batch.
 
 ## Validation

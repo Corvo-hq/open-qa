@@ -14,7 +14,7 @@ import { PgTrialAudit } from "./db/trial-audit";
 
 export function printRepeat(result: RepeatResult | null, output: (line: string) => void) {
   if (!result) {
-    output("No saved repeat result. Run --repeat before releasing this flow.");
+    output("No saved repeat result. Run --repeat to check whether the flow can be released.");
     return;
   }
   const canceled = result.runs.filter((run) => run.verdict === "canceled").length;
@@ -59,6 +59,16 @@ export async function quarantineCommand(
           output("Quarantine audit history requires PostgreSQL");
           return 1;
         }
+        const [row] = await store.list([options.flow]);
+        if (row?.quarantineDeadline?.overdue)
+          output(
+            JSON.stringify({
+              action: "quarantine-status",
+              flow: row.flow,
+              generation: row.generation,
+              ...row.quarantineDeadline,
+            })
+          );
         for (const decision of await store.quarantineHistory(options.flow))
           output(JSON.stringify(decision));
         return 0;
@@ -67,7 +77,7 @@ export async function quarantineCommand(
       if (!rows.length) output("No quarantined flows");
       for (const row of rows) {
         output(
-          `${row.flow} · quarantined · generation ${row.generation ?? "unknown"} · flaky streak ${row.flakyStreak} · owner ${row.owner ?? "unassigned"}`
+          `${row.flow} · quarantined${row.quarantineDeadline?.overdue ? " · overdue" : ""} · generation ${row.generation ?? "unknown"} · flaky streak ${row.flakyStreak} · owner ${row.owner ?? "unassigned"}`
         );
         printRepeat(row.latestRepeat, output);
         if (store instanceof PgFlowStatus)
@@ -89,9 +99,9 @@ export async function quarantineCommand(
     const document =
       config &&
       (await loadFlowDocuments(root, root, () => {})).find((item) => item.flow.key === flow);
-    const generation = Number(options.generation);
+    const generation = Number(options.generation?.trim() || NaN);
     const decision = await store.release(flow, {
-      generation: Number.isSafeInteger(generation) && generation > 0 ? generation : 0,
+      generation: Number.isSafeInteger(generation) && generation >= 0 ? generation : -1,
       groupId,
       actor: userInfo().username,
       reason: new SecretRedactor().text(options.reason ?? ""),

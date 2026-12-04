@@ -270,14 +270,22 @@ export class FileRunStore implements RunStore {
     });
   }
 
-  async recordQuarantine(runId: string, quarantined: boolean): Promise<void> {
+  async recordQuarantine(
+    runId: string,
+    quarantined: boolean,
+    overdueSince?: number
+  ): Promise<void> {
     await withRunLock(this.qaRoot, runId, async () => {
       const stored = await this.requireRun(runId);
       if (!stored.result) throw new Error("Quarantine status requires a finished run");
       const previous = stored.run.metadata?.flowQuarantined;
       if (previous === quarantined) return;
       if (previous !== undefined) throw new Error("Conflicting immutable quarantine status");
-      stored.run.metadata = { ...stored.run.metadata, flowQuarantined: quarantined };
+      stored.run.metadata = {
+        ...stored.run.metadata,
+        flowQuarantined: quarantined,
+        ...(overdueSince !== undefined && { flowQuarantineOverdueSince: overdueSince }),
+      };
       await this.save(runId, stored);
     });
   }

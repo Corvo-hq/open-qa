@@ -48,7 +48,7 @@ export async function drainQuarantineNotifications(
         await Promise.race([
           options.transports(row.project_id).discord.send(
             {
-              content: `QA flow quarantined: ${label(row.flow, "flow")}\nOwner: ${label(entry.owner ?? "unassigned", "owner")}\nThree consecutive flaky executions. Runs continue without blocking or result notifications. Run: ${run}\nUse --repeat before quarantine release.`,
+              content: `QA flow quarantined: ${label(row.flow, "flow")}\nOwner: ${label(entry.owner ?? "unassigned", "owner")}\nFlaky execution threshold reached. Runs continue without blocking or result notifications. Run: ${run}\nUse --repeat to check for automatic release.`,
               allowedMentions: { parse: [] },
             },
             controller.signal

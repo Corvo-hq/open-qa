@@ -22,7 +22,13 @@ import {
   taxonomyIdentitySchema,
   type JsonObject,
 } from "@corvo/qa-engine/protocol";
-import { QaDatabase, publicId, assertPostgresText, postgresAuditContext } from "./database";
+import {
+  QaDatabase,
+  publicId,
+  assertPostgresText,
+  clockMs,
+  postgresAuditContext,
+} from "./database";
 import { readTrialHistory } from "./trial-audit";
 import { summarizeTrial, type TrialGroup } from "../trial-audit";
 import { resultCaseId } from "../result-trace";
@@ -122,12 +128,26 @@ export class PgFlowStatus implements FlowStatusStore, FlowLifecycleStore {
     );
     return rows[0] ? projectRow(rows[0]) : undefined;
   }
-  async list() {
-    const { rows } = await this.db.pool.query<Row>(
-      "SELECT * FROM qa.flow_statuses WHERE project_id=$1 AND status='quarantined' ORDER BY flow",
-      [this.projectId]
+  async list(flows?: readonly string[], client: Pick<PoolClient, "query"> = this.db.pool) {
+    const { rows } = await client.query<Row & { entry: unknown; checked_at: number }>(
+      `SELECT s.*, d.document AS entry, time.checked_at
+      FROM qa.flow_statuses s
+      CROSS JOIN (SELECT ${clockMs} AS checked_at) time
+      LEFT JOIN qa.audit_decisions d ON d.project_id=s.project_id
+        AND d.subject='quarantine:' || s.flow AND d.key='entry:' || s.generation
+      WHERE s.project_id=$1 AND s.status='quarantined'
+        AND ($2::text[] IS NULL OR s.flow=ANY($2::text[])) ORDER BY s.flow`,
+      [this.projectId, flows ?? null]
     );
-    return rows.map(projectRow);
+    return rows.map((row): FlowStatus => {
+      const entry = quarantineEntrySchema.safeParse(row.entry);
+      const status = projectRow(row);
+      if (entry.success) {
+        const { expiresAt } = entry.data;
+        status.quarantineDeadline = { expiresAt, overdue: expiresAt <= row.checked_at };
+      }
+      return status;
+    });
   }
   record(input: Parameters<FlowStatusStore["record"]>[0]) {
     return this.db.transaction((client) => this.recordInTransaction(client, input));
@@ -232,7 +252,17 @@ export class PgFlowStatus implements FlowStatusStore, FlowLifecycleStore {
     );
     return rows.map(({ document }) => document);
   }
-  async release(flow: string, input: QuarantineRelease): Promise<QuarantineReleaseResult> {
+  release(flow: string, input: QuarantineRelease) {
+    return this.decideRelease(flow, input, "manual");
+  }
+  autoRelease(flow: string, input: Omit<QuarantineRelease, "actor" | "reason">) {
+    return this.decideRelease(flow, { ...input, actor: "open-qa" }, "automatic");
+  }
+  private async decideRelease(
+    flow: string,
+    input: QuarantineRelease,
+    mode: "manual" | "automatic"
+  ): Promise<QuarantineReleaseResult> {
     flowKey.parse(flow);
     actorSchema.parse(input.actor);
     assertPostgresText(input);
@@ -253,7 +283,7 @@ export class PgFlowStatus implements FlowStatusStore, FlowLifecycleStore {
         expiresAfterHours,
         flakyStreak,
       };
-      const reason = Array.from(input.reason.trim());
+      const reason = Array.from(input.reason?.trim() ?? "");
       const conditions: JsonObject = {
         requested: {
           generation: input.generation,
@@ -262,15 +292,19 @@ export class PgFlowStatus implements FlowStatusStore, FlowLifecycleStore {
           ...(input.targetRevision !== undefined && { targetRevision: input.targetRevision }),
         },
         current: current ? { status: current.status, generation: current.generation } : null,
+        entry: null,
       };
       const receipt = {
         schemaVersion: 1,
         action: "quarantine-release",
+        mode,
         actor: input.actor,
         ...identity,
         reason: reason.slice(0, 500).join("") || null,
         generation: input.generation,
         evidence: { groupId: input.groupId },
+        legacy: null as boolean | null,
+        overdue: null as boolean | null,
         conditions,
         policy,
         groupPolicy: null as NonNullable<TrialGroup["quarantinePolicy"]> | null,
@@ -281,25 +315,33 @@ export class PgFlowStatus implements FlowStatusStore, FlowLifecycleStore {
         await write(reason);
         return { ok: false as const, reason };
       };
-      if (!policy.releaseActors.includes(input.actor)) return deny("unauthorized");
-      if (!current || current.status !== "quarantined") return deny("not-quarantined");
-      if (current.generation !== input.generation) return deny("generation-mismatch");
-      if (!reason.length || reason.length > 500 || !input.groupId)
-        return deny("missing-reason-or-evidence");
+      if (mode === "manual" && !policy.releaseActors.includes(input.actor))
+        return deny("unauthorized");
+      if (reason.length > 500) return deny("invalid-reason");
+      if (!input.groupId) return deny("missing-trial-group");
       const entryResult = await client.query<{ document: unknown }>(
         "SELECT document FROM qa.audit_decisions WHERE project_id=$1 AND subject=$2 AND key=$3",
         [this.projectId, quarantineSubject(flow), `entry:${input.generation}`]
       );
-      const entry = quarantineEntrySchema.safeParse(entryResult.rows[0]?.document);
-      if (!entry.success) return deny("missing-quarantine-entry");
-      conditions.entry = {
-        caseId: entry.data.caseId,
-        revision: entry.data.revision,
-        target: entry.data.target,
-        at: entry.data.at,
-        expiresAt: entry.data.expiresAt,
-      };
-      if (entry.data.expiresAt <= at) return deny("quarantine-expired");
+      const storedEntry = entryResult.rows[0];
+      const parsedEntry = quarantineEntrySchema.safeParse(storedEntry?.document);
+      const entry = parsedEntry.data;
+      if (entry) {
+        receipt.legacy = false;
+        receipt.overdue = entry.expiresAt <= at;
+        conditions.entry = {
+          caseId: entry.caseId,
+          revision: entry.revision,
+          target: entry.target,
+          at: entry.at,
+          expiresAt: entry.expiresAt,
+        };
+      } else if (!storedEntry && current?.generation === input.generation) {
+        receipt.legacy = true;
+      }
+      if (!current || current.status !== "quarantined") return deny("not-quarantined");
+      if (current.generation !== input.generation) return deny("generation-mismatch");
+      if (storedEntry && !entry) return deny("invalid-quarantine-entry");
       const history = await readTrialHistory(client, this.projectId, input.groupId);
       if (!history) return deny("missing-trial-group");
       const { group } = history;
@@ -317,10 +359,12 @@ export class PgFlowStatus implements FlowStatusStore, FlowLifecycleStore {
       const matches = {
         flow: group.flow === flow,
         generation: group.generation === input.generation,
-        entryCaseId: group.caseId === entry.data.caseId,
         requestedCaseId: group.caseId === input.caseId,
         revision: group.caseRevision === input.revision,
-        target: Boolean(entry.data.target) && group.target === entry.data.target,
+        ...(entry && {
+          entryCaseId: group.caseId === entry.caseId,
+          target: Boolean(entry.target) && group.target === entry.target,
+        }),
         ...(input.targetRevision !== undefined && {
           targetRevision: input.targetRevision === group.targetRevision,
         }),
@@ -330,27 +374,29 @@ export class PgFlowStatus implements FlowStatusStore, FlowLifecycleStore {
       if (!isDeepStrictEqual(receipt.groupPolicy, expectedGroupPolicy))
         return deny("trial-policy-mismatch");
       const summary = summarizeTrial(history);
+      const cleanPassed = summary.trials.filter(
+        ({ firstOutcome, outcome }) => firstOutcome === "passed" && outcome === "passed"
+      ).length;
       conditions.trials = {
         finishedAt: summary.finishedAt,
         firstPassed: summary.first.passed,
         finalPassed: summary.final.passed,
+        cleanPassed,
+        completed: summary.completed,
         comparable: summary.confidence.comparable,
       };
       if (
-        group.startedAt < entry.data.at ||
+        (entry && group.startedAt < entry.at) ||
         group.startedAt > at ||
         !summary.finishedAt ||
+        summary.completed !== group.planned ||
+        summary.counts.canceled > 0 ||
         summary.finishedAt < group.startedAt ||
         summary.finishedAt > at ||
         summary.finishedAt < at - policy.evidenceMaxAgeHours * 3600000
       )
         return deny("trial-incomplete-or-expired");
-      if (
-        summary.final.passed < policy.minimumPassedTrials ||
-        summary.first.passed !== group.planned ||
-        summary.final.passed !== group.planned ||
-        !summary.confidence.comparable
-      )
+      if (cleanPassed < minimumPassedTrials || !summary.confidence.comparable)
         return deny("trial-policy-not-met");
       const updated = await client.query<Row>(
         "UPDATE qa.flow_statuses SET status='active',flaky_streak=0 WHERE project_id=$1 AND flow=$2 RETURNING *",

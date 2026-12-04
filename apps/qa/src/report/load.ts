@@ -50,6 +50,7 @@ export async function loadReport(root: string, runId: string, projectId?: string
   let attemptAudit: ReturnType<typeof projectAttemptAudit> = null;
   let trial: ReturnType<typeof summarizeTrial> | undefined;
   let quarantined: boolean | null = null;
+  let quarantineOverdueSince: number | null = null;
   try {
     const metadata: unknown = JSON.parse(
       (await file(directory, "run.json", 1024 * 1024)).toString("utf8")
@@ -73,6 +74,8 @@ export async function loadReport(root: string, runId: string, projectId?: string
       );
       if (typeof parsed.data.flowQuarantined === "boolean")
         quarantined = parsed.data.flowQuarantined;
+      if (typeof parsed.data.flowQuarantineOverdueSince === "number")
+        quarantineOverdueSince = parsed.data.flowQuarantineOverdueSince;
       if (trace.status === "recorded" && trace.trace.trial) {
         const history = await new FileTrialAudit(root, trace.trace.projectId).get(
           trace.trace.trial.groupId
@@ -148,6 +151,7 @@ export async function loadReport(root: string, runId: string, projectId?: string
       attemptAudit,
       trial,
       quarantined,
+      quarantineOverdueSince,
     };
   }
   replay.manifest = manifest;
@@ -223,5 +227,6 @@ export async function loadReport(root: string, runId: string, projectId?: string
     attemptAudit,
     trial,
     quarantined,
+    quarantineOverdueSince,
   };
 }

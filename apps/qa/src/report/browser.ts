@@ -16,6 +16,7 @@ const {
   attemptAudit,
   trial,
   quarantined,
+  quarantineOverdueSince,
   resources,
   healShots = {},
 } = JSON.parse(document.getElementById("report-data")!.textContent!) as {
@@ -26,6 +27,7 @@ const {
   attemptAudit?: unknown;
   trial?: unknown;
   quarantined?: boolean;
+  quarantineOverdueSince?: number;
   resources: ReportAssets;
   healShots?: Record<string, string>;
 };
@@ -135,8 +137,12 @@ for (const [label, value] of metrics) {
   metric.append(name, content);
   get("metrics").append(metric);
 }
-text("warnings", replay.warnings.join("\n"));
-get("warnings").hidden = !replay.warnings.length;
+const warnings = [...replay.warnings];
+const quarantineDeadline = new Date(quarantineOverdueSince ?? NaN);
+if (Number.isFinite(quarantineDeadline.getTime()))
+  warnings.push(`Quarantine overdue since ${quarantineDeadline.toISOString()}`);
+text("warnings", warnings.join("\n"));
+get("warnings").hidden = !warnings.length;
 text("step-count", String(data.steps.length));
 const firstFailure = data.steps.find((step) => step.status === "failed");
 const viewSelect = get<HTMLSelectElement>("view");

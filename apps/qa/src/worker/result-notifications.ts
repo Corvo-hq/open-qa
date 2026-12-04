@@ -12,6 +12,7 @@ import {
 import { publicReportUrl } from "../public-report-url";
 import { verdictSchema } from "@corvo/qa-engine/protocol";
 import { QaDatabase, publicId } from "../db/database";
+import { PgFlowStatus } from "../db/flow-status";
 import { drainQuarantineNotifications } from "./quarantine-notifications";
 import {
   resultChannels,
@@ -150,7 +151,8 @@ export class PgResultNotifications {
     row: Pending,
     context: ResultContext,
     runs: { id: string; flow: string; verdict: unknown; error_reason: "budget" | null }[],
-    quarantined = 0
+    quarantined = 0,
+    quarantineOverdue = 0
   ) {
     if (!runs.length && row.channel !== "commit") return;
     const presentation = await this.options.presentation(
@@ -161,6 +163,7 @@ export class PgResultNotifications {
     const summary: BatchSummary = {
       batchId: row.batch_id,
       quarantined,
+      ...(quarantineOverdue && { quarantineOverdue }),
       runs: runs.map((run) => ({
         runId: run.id,
         verdict: verdictSchema.parse(run.verdict),
@@ -467,14 +470,23 @@ export class PgResultNotifications {
               ORDER BY r.started_at,r.id`,
               [row.project_id, row.batch_id]
             );
-            if (context)
+            if (context) {
+              const quarantined = runs.rows.filter((run) => run.quarantined);
+              const current =
+                row.channel === "commit" && quarantined.length
+                  ? await new PgFlowStatus(this.db, row.project_id).list(
+                      quarantined.map(({ flow }) => flow),
+                      client
+                    )
+                  : [];
               await this.notifyRuns(
                 row,
                 context,
                 runs.rows.filter((run) => !run.quarantined),
-                runs.rows.filter((run) => run.quarantined).length
+                quarantined.length,
+                current.filter(({ quarantineDeadline }) => quarantineDeadline?.overdue).length
               );
-            else await this.deliverEvent(row, runs.rows);
+            } else await this.deliverEvent(row, runs.rows);
             await client.query(
               "UPDATE qa.result_notifications SET completed_at=clock_timestamp() WHERE project_id=$1 AND batch_id=$2 AND channel=$3",
               key

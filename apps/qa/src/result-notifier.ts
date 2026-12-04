@@ -178,7 +178,7 @@ export class GitHubCommitStatusNotifier extends ResultAdapter {
         sha: this.context.commit,
         context: this.context.checkContext ?? "open-qa/smoke",
         state: passed ? "success" : failed ? "failure" : "error",
-        description: counts(summary),
+        description: `${counts(summary)}${summary.quarantineOverdue ? `, ${summary.quarantineOverdue} overdue` : ""}`,
         ...(targetUrl && { targetUrl }),
       },
       signal

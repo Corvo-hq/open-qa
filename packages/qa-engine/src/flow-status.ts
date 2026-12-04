@@ -38,7 +38,7 @@ export interface QuarantineRelease {
   generation: number;
   groupId: string;
   actor: string;
-  reason: string;
+  reason?: string;
   policy: QuarantinePolicy;
   caseId?: string;
   revision?: string;
@@ -131,6 +131,7 @@ export interface FlowStatus extends FlowState {
   acceptedBy: string | null;
   retiredAt: number | null;
   generation?: number;
+  quarantineDeadline?: { expiresAt: number; overdue: boolean };
 }
 export interface FlowStatusStore {
   get(flow: string): Promise<FlowStatus | undefined>;

@@ -347,6 +347,7 @@ export async function runCommand(
       await localAudit?.append(groupId, receipt);
     };
     let group: TrialGroup | undefined;
+    let repeatSawQuarantine = false;
     const trials = plans.flatMap((plan) =>
       Array.from({ length: repeat }, (_, index) => ({ plan, index: index + 1 }))
     );
@@ -380,6 +381,7 @@ export async function runCommand(
       const caseId = resultCaseId(snapshot.projectId, plan.traceability?.caseId ?? plan.key);
       if (audit && !group) {
         const state = await flowStatus?.get(plan.key);
+        repeatSawQuarantine = state?.status === "quarantined";
         const { expiresAfterHours, evidenceMaxAgeHours, minimumPassedTrials, flakyStreak } =
           config.quarantine ?? quarantinePolicySchema.parse({});
         group = redactor.json({
@@ -638,14 +640,25 @@ export async function runCommand(
         result = await engine.run(plan, signal).then(
           async (completed) => {
             await recordTrial(completed);
+            repeatSawQuarantine ||= completed.quarantined;
             if (group && index === group.planned) {
               await appendTrialReceipt(group.groupId, {
                 kind: "group-finished",
                 at: await trialTime(),
               });
             }
-            if (localStore && flowStatus)
-              await store.recordQuarantine(completed.runId, completed.quarantined);
+            if (localStore && flowStatus) {
+              const [state] =
+                completed.quarantined && flowStatus instanceof PgFlowStatus
+                  ? await flowStatus.list([plan.key])
+                  : [];
+              const deadline = state?.quarantineDeadline;
+              await store.recordQuarantine(
+                completed.runId,
+                completed.quarantined,
+                deadline?.overdue ? deadline.expiresAt : undefined
+              );
+            }
             await finalizeArtifacts();
             return completed;
           },
@@ -741,12 +754,27 @@ export async function runCommand(
           history = await audit!.get(group.groupId);
         }
         if (history) printTrial(summarizeTrial(history), output);
+        if (database && flowStatus instanceof PgFlowStatus && repeatSawQuarantine) {
+          const decision = await flowStatus.autoRelease(group.flow, {
+            groupId: group.groupId,
+            generation: group.generation ?? -1,
+            caseId: group.caseId,
+            revision: group.caseRevision,
+            targetRevision: group.targetRevision,
+            policy: config.quarantine ?? quarantinePolicySchema.parse({}),
+          });
+          output(
+            decision.ok
+              ? `  ${group.flow} · quarantine released automatically`
+              : `  ${group.flow} · automatic quarantine release denied · ${decision.reason}`
+          );
+        }
       }
       await flowStatus?.saveRepeat(plans[0]!.key, repeatResult);
       printRepeat(repeatResult, output);
       if (!flowStatus)
         output(
-          "Repeat result was not saved to QA PostgreSQL; configure QA_DATABASE_URL to show it during release"
+          "Repeat result was not saved to QA PostgreSQL; configure QA_DATABASE_URL to check for automatic quarantine release"
         );
     }
     output(`Batch usage: ${JSON.stringify(sumRunUsage(usage))}`);

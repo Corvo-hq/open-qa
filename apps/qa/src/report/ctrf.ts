@@ -257,6 +257,7 @@ export function buildCtrfReport(
     project?: string;
     relatedAttempts?: readonly ReportAttempt[];
     trials?: readonly ReturnType<typeof summarizeTrial>[];
+    quarantineOverdue?: readonly { flow: string; expiresAt: number }[];
   }
 ) {
   const records = new Map(input.map((item) => [item.run.id, item]));
@@ -388,6 +389,9 @@ export function buildCtrfReport(
           openQa: {
             uniqueCases: cases.size,
             unidentifiedExecutions: tests.filter((test) => !test.testId).length,
+            ...(options.quarantineOverdue?.length && {
+              quarantineOverdue: options.quarantineOverdue,
+            }),
           },
         },
       },

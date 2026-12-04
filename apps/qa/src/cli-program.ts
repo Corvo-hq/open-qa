@@ -213,7 +213,7 @@ export function createCli(
     else
       command
         .option("--generation <number>", "Quarantine generation to release")
-        .option("--reason <text>", "Reason for releasing")
+        .option("--reason <text>", "Optional note for the release audit")
         .option("--group <id>", "Trial group providing release evidence");
     command.action(async (...args: unknown[]) => {
       const { tsImport } = await import("tsx/esm/api");
