@@ -219,6 +219,10 @@ export async function runFlow(
   return { runId: runs.at(-1)!.runId, verdict: state.verdict, runs };
 }
 
+function isVisualCheck(condition: Condition): boolean {
+  return condition.type === "web.visual";
+}
+
 function userLanes(plan: ExecutionPlan): ExecutionLane[] {
   const problems: string[] = [];
   const users = plan.lanes.filter((lane) => lane.kind === "user");
@@ -1131,7 +1135,7 @@ class Attempt {
     const calls = this.cacheCalls.get(step.id) ?? [];
     this.cacheActions.delete(step.id);
     this.cacheCalls.delete(step.id);
-    if (!this.deps.replayCache || !step.expect.length) return;
+    if (!this.deps.replayCache || !step.expect.length || step.expect.some(isVisualCheck)) return;
     if (actions.length !== calls.length) return;
     const paired: RunEvent[] = [];
     for (let i = 0; i < actions.length; i++) {
@@ -1195,7 +1199,9 @@ class Attempt {
     step: CompiledStep,
     signal: AbortSignal
   ): Promise<boolean> {
-    if (!this.deps.replayCache || !step.expect.length) return false;
+    // Visual checks need a baseline from the current checkout and one capture per attempt.
+    if (!this.deps.replayCache || !step.expect.length || step.expect.some(isVisualCheck))
+      return false;
     let attempted = false;
     let source: ReplayCacheEntry | undefined;
     const warn = (reason: string) => {

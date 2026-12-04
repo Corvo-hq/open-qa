@@ -307,6 +307,7 @@ is blocked.
    The key includes case ID, flow revision, check ID, environment and the
    observed device settings. Flow or browser revisions may require a new key.
    Each check ID is unique per attempt (up to 12 captures per stage attempt).
+   Steps with a visual expectation run directly to capture the current page.
    A comparison publishes expected, actual and diff PNGs plus JSON with the
    baseline audit and threshold. Different dimensions fail. Otherwise the
    ratio is changed RGBA pixels divided by total pixels. The runner never
