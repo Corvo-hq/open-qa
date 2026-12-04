@@ -221,7 +221,9 @@ usage or costs, including subscription billing.
 
 ## Audit quarantine releases
 
-Configure the policy in the QA configuration. The manual release allowlist is empty by default.
+Configure the policy in the QA configuration. `releaseActors` applies only to manual release
+and is empty by default. Automatic release uses the policy, including `minimumPassedTrials`,
+from the QA configuration on the machine running `run --repeat`.
 The CLI supplies the self-declared actor from its OS account and records its hostname.
 PostgreSQL receipts also record the connection's `session_user`. Database credentials define
 the trust boundary for PostgreSQL operations. The local configuration supplies the actor
