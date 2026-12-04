@@ -2,6 +2,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { Clock } from "@corvo/qa-engine";
 import {
   expectResultSchema,
+  webEvidenceParameters,
   jsonObjectSchema,
   type ExpectRequest,
   type ExpectResult,
@@ -97,6 +98,7 @@ export class ExpectEngine {
     const condition = {
       ...jsonObjectSchema.parse(redact(request.condition, { condition: true })),
       type: [
+        ...Object.keys(webEvidenceParameters),
         "web.url",
         "web.visible",
         "web.images_loaded",

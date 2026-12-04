@@ -11,3 +11,7 @@
 Registry dependencies retain their respective licenses. Synthetic media reproduction steps are recorded in
 apps/qa/docs/public-fixtures.md. Installed dependency inventory is provided as
 CycloneDX SBOM evidence alongside release artifacts.
+
+The stage uses the unmodified [`@axe-core/playwright` 4.14.0 wrapper](https://github.com/dequelabs/axe-core-npm/tree/2375f7f5523a2accaeef91a3cb12e30a46e7fbea/packages/playwright)
+and its [`axe-core` 4.14.x engine](https://github.com/dequelabs/axe-core). Both registry
+packages include their [Mozilla Public License, version 2.0](https://www.mozilla.org/MPL/2.0/) notices.

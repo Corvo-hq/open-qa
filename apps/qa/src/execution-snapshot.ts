@@ -73,8 +73,12 @@ export function captureExecutionSnapshot(input: {
     const value = Intl.DateTimeFormat().resolvedOptions().timeZone;
     zone = value ? { value, source: "machine" } : { value: "UTC", source: "fallback" };
   }
+  const webDevices = Object.fromEntries(
+    Object.entries(plan.views).flatMap(([view, spec]) => (spec.device ? [[view, spec.device]] : []))
+  );
+  const hasDevice = Object.keys(webDevices).length > 0;
   const snapshot = executionSnapshotSchema.parse({
-    schemaVersion: 7,
+    schemaVersion: hasDevice ? 8 : 7,
     capturedAt: Date.now(),
     projectId: config.projectId,
     timeZone: zone,
@@ -97,6 +101,7 @@ export function captureExecutionSnapshot(input: {
       level: input.level ?? null,
     },
     declared: {
+      ...(hasDevice && { webDevices }),
       heal: {
         runtime: config.heal?.runtime ?? input.runtime,
         model: config.heal?.model ?? null,
@@ -114,6 +119,7 @@ export function captureExecutionSnapshot(input: {
       },
     },
     observed: {
+      ...(hasDevice && { browserViews: [] }),
       runtime: null,
       modelAccess: null,
       credentialSource: null,
@@ -150,7 +156,8 @@ export function captureExecutionSnapshot(input: {
   if (
     (snapshot.schemaVersion === 5 ||
       snapshot.schemaVersion === 6 ||
-      snapshot.schemaVersion === 7) &&
+      snapshot.schemaVersion === 7 ||
+      snapshot.schemaVersion === 8) &&
     snapshot.declared.heal.model
   )
     snapshot.declared.heal.model = redactor.text(snapshot.declared.heal.model);

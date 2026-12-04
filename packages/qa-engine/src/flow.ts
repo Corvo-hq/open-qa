@@ -10,6 +10,7 @@ import {
 } from "./protocol/acceptance";
 import type { ProgramContext, ProgramRun } from "./program-flow";
 import { projectIdSchema, timeZoneSchema } from "./execution-snapshot";
+import { webDeviceSchema, webEvidenceParameters, webPopupSchema } from "./protocol/web";
 import { quarantinePolicySchema } from "./flow-status";
 
 export const FLOW_SCHEMA_VERSION = 2;
@@ -74,6 +75,7 @@ const message = {
   count: z.number().int().positive().optional(),
 };
 const expectParameters = {
+  ...webEvidenceParameters,
   "web.url": z.strictObject({ ...timed, matches: text }),
   "web.visible": z
     .strictObject({ ...timed, text: text.optional(), role: text.optional(), name: text.optional() })
@@ -125,6 +127,10 @@ export type ExpectSpec = {
   [K in ExpectKind]: { [P in K]: z.output<(typeof expectParameters)[K]> };
 }[ExpectKind];
 
+export type ExpectInput = {
+  [K in ExpectKind]: { [P in K]: z.input<(typeof expectParameters)[K]> };
+}[ExpectKind];
+
 export const expectSchema = z.unknown().transform((input, ctx): ExpectSpec => {
   if (
     input === null ||
@@ -168,6 +174,8 @@ const viewSchema = z.strictObject({
   start: text.optional(),
   chat: text.optional(),
   owner: text.optional(),
+  device: webDeviceSchema.optional(),
+  popup: webPopupSchema.optional(),
 });
 const hookSchema = z.strictObject({
   hook: text,
@@ -354,6 +362,12 @@ export function createFlowSchema(
     };
     for (const [name, view] of Object.entries(flow.views)) {
       checkCapability("surface", view.surface, ["views", name, "surface"]);
+      if (view.surface !== "web" && (view.device || view.popup))
+        ctx.addIssue({
+          code: "custom",
+          path: ["views", name],
+          message: "device and popup require a web surface",
+        });
       if (view.owner) check(view.owner, flow.actors, ["views", name, "owner"], "actor");
     }
     for (const [name, actor] of Object.entries(flow.actors)) {
@@ -365,10 +379,30 @@ export function createFlowSchema(
       );
     }
     const checkExpect = (expect: ExpectSpec, path: (string | number)[]) => {
-      for (const [kind, params] of Object.entries(expect))
+      for (const [kind, params] of Object.entries(expect)) {
         if (params.view) check(params.view, flow.views, [...path, kind, "view"], "view");
+        if (
+          Object.hasOwn(webEvidenceParameters, kind) &&
+          (params.view
+            ? flow.views[params.view]?.surface !== "web"
+            : !Object.values(flow.views).some((view) => view.surface === "web"))
+        )
+          ctx.addIssue({
+            code: "custom",
+            path: [...path, kind, "view"],
+            message: "Expected a web view",
+          });
+      }
     };
-    flow.expect_always?.forEach((expect, i) => checkExpect(expect, ["expect_always", i]));
+    flow.expect_always?.forEach((expect, i) => {
+      checkExpect(expect, ["expect_always", i]);
+      if ("web.visual" in expect || "web.a11y" in expect)
+        ctx.addIssue({
+          code: "custom",
+          path: ["expect_always", i],
+          message: "Visual and accessibility checks require an explicit step",
+        });
+    });
     const stepIds = new Set<string>();
     flow.steps.forEach((step, i) => {
       if (!step.id) return;
@@ -425,8 +459,15 @@ export function createFlowSchema(
       );
       step.together?.forEach((actor, j) => checkStepActor(actor, ["steps", i, "together", j]));
       step.expect?.forEach((expect, j) => checkExpect(expect, ["steps", i, "expect", j]));
-      if (step.wait_for && typeof step.wait_for !== "string")
+      if (step.wait_for && typeof step.wait_for !== "string") {
         checkExpect(step.wait_for, ["steps", i, "wait_for"]);
+        if ("web.visual" in step.wait_for || "web.a11y" in step.wait_for)
+          ctx.addIssue({
+            code: "custom",
+            path: ["steps", i, "wait_for"],
+            message: "Visual and accessibility checks require expect",
+          });
+      }
     });
   });
 }

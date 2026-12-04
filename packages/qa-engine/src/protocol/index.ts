@@ -17,3 +17,5 @@ export * from "./acceptance";
 export * from "./run-context";
 
 export { ARTIFACT_NAMESPACES } from "../compatibility";
+
+export * from "./web";

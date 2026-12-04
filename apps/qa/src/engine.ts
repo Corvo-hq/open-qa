@@ -1,3 +1,4 @@
+import { readVisualBaseline } from "./visual-baseline";
 import { AttemptAuditCapture } from "./attempt-audit";
 import { ReplayReader } from "@corvo/qa-inspect/server";
 import { randomUUID } from "node:crypto";
@@ -101,6 +102,7 @@ export interface EngineOptions extends EngineAdapters {
   runId?: string;
   // SHA-256 of the flow file, recorded with a draft's first run so accept can detect later edits.
   flowRevision?: string;
+  visualBaseline?: { caseId: string; environment: string };
   quarantine?: QuarantinePolicy;
   quarantineCaseId?: string;
   quarantineTarget?: string;
@@ -223,6 +225,8 @@ export function createEngine(options: EngineOptions) {
     placement: null,
     capabilities: null,
   };
+  const visualBaseline = options.visualBaseline;
+  const flowRevision = options.flowRevision;
   const stageOptions = { ...options.stage, redactions: stageSecrets };
   const e2b =
     options.placement === "e2b" && !options.executor
@@ -323,8 +327,20 @@ export function createEngine(options: EngineOptions) {
           device: device ?? null,
         })),
       };
+      const browserViews = opened.flatMap(({ actor, view, browserSettings }) =>
+        browserSettings
+          ? [
+              {
+                actor,
+                view,
+                device: { ...browserSettings, userAgent: redactor.text(browserSettings.userAgent) },
+              },
+            ]
+          : []
+      );
       await physicalStore.finishRun(id, {
         ...result,
+        ...(browserViews.length > 0 && { browserViews }),
         ...(audit && { attemptAudit: redactor.json({ ...audit, environment }) }),
       });
       captures.delete(id);
@@ -474,6 +490,18 @@ export function createEngine(options: EngineOptions) {
       }),
     connectStage: (handle) =>
       options.connectStage?.(handle) ?? e2b?.connectStage(handle) ?? new HttpStageClient(handle),
+    ...(visualBaseline &&
+      flowRevision && {
+        visualBaseline: ({ attemptId, check, device }, signal) =>
+          readVisualBaseline(
+            options.root,
+            {
+              attemptId,
+              key: { ...visualBaseline, caseRevision: flowRevision, check, device },
+            },
+            signal
+          ),
+      }),
     onViewOpened: (id, view) => views.get(id)?.push(view),
     onUsage: (id, role, usage, context) => captures.get(id)?.recordUsage(role, usage, context),
     placement: options.placement ?? "local-host",

@@ -18,6 +18,7 @@
     "bundle": "tsx scripts/bundle.ts"
   },
   "dependencies": {
+    "@axe-core/playwright": "4.14.0",
     "@corvo/qa-agents": "workspace:*",
     "@corvo/qa-engine": "workspace:*",
     "@hono/node-server": "catalog:",

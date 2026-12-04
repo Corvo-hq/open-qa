@@ -1,3 +1,4 @@
+import { observedWebDeviceSchema, visualInputSchema, webDeviceSchema, webPopupSchema } from "./web";
 import { captureEvidenceRequestSchema, captureEvidenceResponseSchema } from "./evidence";
 import { z } from "zod";
 import {
@@ -103,6 +104,8 @@ const pageViewRequestSchema = z.strictObject({
   type: z.literal("page"),
   url: z.url(),
   storageState: jsonObjectSchema.optional(),
+  device: webDeviceSchema.optional(),
+  popup: webPopupSchema.optional(),
   viewport: dimensionsSchema.optional(),
 });
 export const openViewRequestSchema = z.discriminatedUnion("type", [
@@ -140,6 +143,7 @@ export const openViewResponseSchema = z.strictObject({
   viewport: dimensionsSchema.optional(),
   browser: z.string().max(200).optional(),
   device: z.string().max(200).optional(),
+  browserSettings: observedWebDeviceSchema.optional(),
 });
 export const setStepRequestSchema = z.strictObject({
   actor: idSchema,
@@ -158,6 +162,7 @@ export const expectRequestSchema = z.strictObject({
   view: idSchema.optional(),
   step: idSchema.optional(),
   condition: conditionSchema,
+  visual: visualInputSchema.optional(),
 });
 // The stage can return its safe condition so reconstructed events match its redacted echo.
 export const expectResponseSchema = expectResultSchema.extend({

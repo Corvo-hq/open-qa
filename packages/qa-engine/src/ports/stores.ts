@@ -8,6 +8,7 @@ import type {
   RunUsage,
   Usage,
   ResultEvidence,
+  ObservedWebView,
 } from "../protocol";
 
 export interface CreateRun {
@@ -24,6 +25,7 @@ export interface FinishRun {
   findings?: Finding[];
   // Merge measured conditions into the existing snapshot at the finish commit point.
   executionObservation?: ExecutionObservation;
+  browserViews?: ObservedWebView[];
   attemptAudit?: JsonObject;
   verdict: Verdict;
   finishedAt: number;

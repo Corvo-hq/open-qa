@@ -89,6 +89,7 @@ import {
 } from "./run-state";
 import { createStepState, transitionStep, type StepState } from "./step-state";
 import { StepEvidence } from "./step-evidence";
+import { unsupportedWebStorage, type VisualInput, type ObservedWebDevice } from "./protocol/web";
 import { resultEvidenceSchema, type ResultEvidence } from "./protocol/result-trace";
 
 export const DEFAULT_STEP_TIMEOUT_MS = 5 * 60_000;
@@ -129,6 +130,10 @@ export interface ConductorDeps {
   executor: Executor;
   placement: Placement;
   connectStage(handle: StageHandle): StageClient;
+  visualBaseline?(
+    input: { attemptId: string; check: string; device: ObservedWebDevice },
+    signal: AbortSignal
+  ): Promise<VisualInput>;
   onViewOpened?(runId: string, view: Awaited<ReturnType<StageClient["openView"]>>): void;
   onUsage?(
     runId: string,
@@ -327,6 +332,7 @@ class Attempt {
   >();
   private reason?: string;
   private blockedStep = false;
+  private readonly browserDevices = new Map<string, ObservedWebDevice>();
   private readonly resultEvidence = new Map<string, ResultEvidence>();
   private readonly replayed = new Set<string>();
   private readonly replayFailures = new Map<string, { reason: string; attempted: boolean }>();
@@ -762,6 +768,10 @@ class Attempt {
           )
         )
           throw new Error(`Hook returned storageState for unsupported view: ${view}`);
+        if (unsupportedWebStorage(state))
+          throw new Error(
+            "Browser storage state import is blocked for IndexedDB and sessionStorage"
+          );
         storageStates[view] = structuredClone(state);
         this.redactor.add(storageSecrets(state));
         this.stageRedactor.add(storageSecrets(state));
@@ -770,6 +780,7 @@ class Attempt {
     const stage = this.stage!;
     const open = async (request: Parameters<StageClient["openView"]>[0], signal: AbortSignal) => {
       const view = await stage.openView(request, signal);
+      if (view.browserSettings) this.browserDevices.set(view.view, view.browserSettings);
       this.deps.onViewOpened?.(this.runId, view);
       return view;
     };
@@ -849,6 +860,8 @@ class Attempt {
                   view: id,
                   type: "page",
                   url: new URL(spec.start ?? "/", this.deps.target.url).href,
+                  ...(spec.device && { device: spec.device }),
+                  ...(spec.popup && { popup: spec.popup }),
                   ...(storageStates[id] !== undefined && { storageState: storageStates[id] }),
                 },
           this.signal
@@ -1961,12 +1974,34 @@ class Attempt {
             !["db", "logs", "github", "http"].includes(condition.type.split(".")[0])
           )
             throw new Error(`Step ${step.id} has no view to check`);
+          const viewId = this.viewId(actor, view);
+          const device = this.browserDevices.get(viewId);
+          const visual =
+            condition.type === "web.visual" &&
+            typeof condition.baseline === "string" &&
+            device &&
+            this.deps.visualBaseline
+              ? await race(
+                  this.track(
+                    this.deps.visualBaseline(
+                      {
+                        attemptId: this.runId,
+                        check: condition.baseline,
+                        device,
+                      },
+                      signal
+                    )
+                  ),
+                  signal
+                )
+              : undefined;
           result = await race(
             this.track(
               this.stage!.expect(
                 {
                   actor,
-                  view: this.viewId(actor, view),
+                  view: viewId,
+                  ...(visual && { visual }),
                   step: step.id,
                   condition: this.stageCondition(actor, condition),
                 },
@@ -1986,7 +2021,7 @@ class Attempt {
           );
         }
         if (!result.passed) {
-          if (stopOnFailure && /^(http|db)\./.test(original.type))
+          if (stopOnFailure && /^(?:http\.|db\.|web\.(?:visual|a11y)$)/.test(original.type))
             this.deterministicFailures.add(step.id);
           failed ??= result;
           if (stopOnFailure) break;
@@ -2012,7 +2047,14 @@ class Attempt {
         ? [event.beforeShot, event.shot]
         : event.kind === "record_started" || event.kind === "record_stopped"
           ? [event.index]
-          : [];
+          : event.kind === "web_evidence"
+            ? [event.path]
+            : event.kind === "expect_result" && Array.isArray(event.result.evidence.artifactPaths)
+              ? event.result.evidence.artifactPaths.filter(
+                  (path): path is string =>
+                    typeof path === "string" && /^evidence\/[a-z0-9.-]+$/.test(path)
+                )
+              : [];
     for (const path of paths) {
       if (!path) continue;
       const reference = resultEvidenceSchema.safeParse({
@@ -2484,10 +2526,13 @@ class Attempt {
     flush_artifacts: async () => {
       const stage = this.stage;
       if (!stage) return;
-      await settleAll([
-        ...(this.recording ? [() => stage.recordStop({ views: "all" })] : []),
-        () => stage.flushArtifacts({ destination: this.deps.artifacts(this.runId) }),
-      ]);
+      const failures: unknown[] = [];
+      if (this.recording)
+        await stage.recordStop({ views: "all" }).catch((error: unknown) => failures.push(error));
+      await stage
+        .flushArtifacts({ destination: this.deps.artifacts(this.runId) })
+        .catch((error: unknown) => failures.push(error));
+      if (failures.length) throw new AggregateError(failures, failures.map(message).join(", "));
     },
     dispose_stage: async () => {
       const sessions = [

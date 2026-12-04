@@ -1,4 +1,4 @@
-import { withExecutionObservation } from "../execution-snapshot";
+import { withExecutionObservation, withExecutionBrowserViews } from "../execution-snapshot";
 import type { CreateRun, FinishRun, RunStore } from "../ports";
 import type { RunEvent } from "../protocol";
 
@@ -30,9 +30,10 @@ export class MemoryRunStore implements RunStore {
   async finishRun(runId: string, result: FinishRun): Promise<void> {
     const stored = this.requireRun(runId);
     if (stored.result) throw new Error(`Run is finished: ${runId}`);
-    const { executionObservation, ...outcome } = result;
+    const { executionObservation, browserViews, ...outcome } = result;
     if (executionObservation)
       stored.run.metadata = withExecutionObservation(stored.run.metadata, executionObservation);
+    stored.run.metadata = withExecutionBrowserViews(stored.run.metadata, browserViews);
     stored.result = structuredClone(outcome);
   }
   async listRuns(limit: number): Promise<StoredRun[]> {

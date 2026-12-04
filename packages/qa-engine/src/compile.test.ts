@@ -16,6 +16,42 @@ const hash = (override: Partial<FlowInput> = {}) =>
   compile(flow(override)).lanes[0].steps[0].stepHash;
 
 describe("compile", () => {
+  it("binds typed Web evidence to an actor's view and preserves the device declaration", () => {
+    const device = { browser: "chromium", preset: "mobile", locale: "zh-TW" } as const;
+    const plan = compile(
+      flow({
+        views: { web: { surface: "web", start: "/", device } },
+        steps: [
+          {
+            do: "Submit the form",
+            expect: [
+              { "web.trace": { operation: "web_click" } },
+              { "web.network": { method: "POST", path: "/submit", status: 200 } },
+              { "web.visual": { baseline: "confirmation" } },
+              { "web.a11y": {} },
+            ],
+          },
+        ],
+      })
+    );
+    expect(plan.views.web).toMatchObject({ device });
+    expect(plan.lanes[0].steps[0].expect).toMatchObject([
+      { type: "web.trace", view: "web", outcome: "passed", scope: "step" },
+      { type: "web.network", view: "web", method: "POST", scope: "step" },
+      { type: "web.visual", view: "web", baseline: "confirmation", maxDiffRatio: 0 },
+      { type: "web.a11y", view: "web", exemptions: [] },
+    ]);
+  });
+
+  it.each([
+    { "web.trace": { operation: "web_click", within: "999999h" } },
+    { "web.network": { method: "post", path: "/submit", status: 200 } },
+    { "web.visual": { baseline: "confirmation", update: true } },
+    { "web.a11y": { exemptions: [{ rule: "button-name", target: "#icon", reason: " " }] } },
+  ])("rejects invalid Web conditions before compiling: %j", (condition) => {
+    expect(() => flow({ steps: [{ do: "Submit", expect: [condition] }] })).toThrow();
+  });
+
   it.each([false, true])("preserves literal prose, including actor map: %s", (actorMap) => {
     const text = '  輸入「你好，世界」\n  {"a": 1}  ';
     const step = compile(

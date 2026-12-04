@@ -137,6 +137,11 @@ export const runEventSchema = z.discriminatedUnion("kind", [
   }),
   z.strictObject({
     ...context,
+    kind: z.literal("web_evidence"),
+    path: idSchema,
+  }),
+  z.strictObject({
+    ...context,
     kind: z.literal("expect_result"),
     condition: conditionSchema,
     result: expectResultSchema,

@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
+import { chromium, devices, type Browser, type BrowserContext, type Page } from "playwright";
 import sharp from "sharp";
 import type { ViewObservation } from "./surface-adapter";
+import { unsupportedWebStorage, observedWebDeviceSchema } from "@corvo/qa-engine/protocol";
 import type {
   JsonObject,
+  WebPopupPolicy,
   OpenViewRequest,
   OpenViewResponse,
   RenderViewRequest,
@@ -13,6 +15,7 @@ import type {
 import { StageError, type DriverContext, type StageDrivers } from "./drivers";
 import {
   assertPageUrl,
+  assertWindowOrigin,
   installPagePolicy,
   installRedirectPolicy,
   storageStateSchema,
@@ -22,7 +25,7 @@ import type { ToolContext, ViewDriver, SurfaceAdapter } from "./surface-adapter"
 import { pixelScreenshot } from "./page-pixels";
 import { screenTools, screenshotFallback } from "./screen-tools";
 import { webTools, type PixelFallback } from "./web-tools";
-import { PageDiagnostics } from "./page-diagnostics";
+import { PageDiagnostics, diagnosticUrl } from "./page-diagnostics";
 import { webExpect } from "./web-expect";
 import {
   browserStateSecrets,
@@ -55,6 +58,9 @@ export interface PageView {
   page: Page;
   emit: DriverContext["emit"];
   diagnostics: PageDiagnostics;
+  evidenceId: string;
+  popup?: WebPopupPolicy;
+  owner?: PageView;
   template?: "chat" | "email" | "telegram";
   email?: { address: string };
   source?: { surface: "discord"; channel: string };
@@ -67,6 +73,8 @@ export interface PageViewLifecycle {
   closing(view: string): Promise<void>;
 }
 export class PageViews implements ViewDriver {
+  private readonly visualChecks = new Set<string>();
+  private readonly evidenceViews: PageView[] = [];
   private readonly entries = new Map<string, PageView>();
   private readonly opening = new Map<string, string>();
   private readonly launches = new Set<Promise<unknown>>();
@@ -131,6 +139,7 @@ export class PageViews implements ViewDriver {
         const entry = this.entry(view);
         entry.emit = context.emit;
         try {
+          await this.closeChildren(entry, context);
           await this.lifecycle?.closing(view);
         } finally {
           await entry.browser.close();
@@ -157,6 +166,8 @@ export class PageViews implements ViewDriver {
   private retire(entry: PageView) {
     if (this.entries.get(entry.info.view) !== entry) return;
     this.entries.delete(entry.info.view);
+    for (const child of this.entries.values())
+      if (child.owner === entry) void child.browser.close().catch(() => {});
     try {
       entry.emit({ kind: "view_closed", by: "conductor", view: entry.info.view });
     } catch {
@@ -198,7 +209,8 @@ export class PageViews implements ViewDriver {
   }
   private async openPage(
     request: Exclude<OpenViewRequest, { type: "provider" }>,
-    driver: DriverContext
+    driver: DriverContext,
+    owner?: PageView
   ): Promise<OpenViewResponse> {
     driver.signal.throwIfAborted();
     if (this.stopped) throw new StageError(503, "stage_stopping", "Stage is stopping");
@@ -217,6 +229,20 @@ export class PageViews implements ViewDriver {
     const url = request.type === "page" ? request.url : this.renderedUrl;
     if (!url) throw new StageError(503, "rendered_unavailable", "Rendered page is not configured");
     if (request.type === "page") assertPageUrl(url, this.config);
+    const windowOrigins = owner
+      ? (owner.popup?.allowedOrigins ?? [new URL(owner.info.url).origin])
+      : undefined;
+    assertWindowOrigin(url, windowOrigins);
+    if (
+      request.type === "page" &&
+      request.storageState &&
+      unsupportedWebStorage(request.storageState)
+    )
+      throw new StageError(
+        400,
+        "unsupported_storage_state",
+        "Browser storage state import is blocked for IndexedDB and sessionStorage"
+      );
     const parsed =
       request.type !== "page" || request.storageState === undefined
         ? undefined
@@ -240,8 +266,21 @@ export class PageViews implements ViewDriver {
         ) as Record<string, string>,
       });
       driver.signal.throwIfAborted();
+      const device = request.type === "page" ? request.device : undefined;
+      const preset = device?.preset ?? "desktop";
+      const mobile = preset === "mobile" ? devices["Pixel 7"]! : undefined;
+      const viewport = device?.viewport ?? request.viewport ?? mobile?.viewport ?? PAGE_VIEWPORT;
+      const hasTouch = device?.hasTouch ?? mobile?.hasTouch ?? false;
+      const isMobile = device?.isMobile ?? mobile?.isMobile ?? false;
+      const colorScheme = device?.colorScheme ?? "light";
       const context = await browser.newContext({
-        viewport: request.viewport ?? PAGE_VIEWPORT,
+        viewport,
+        userAgent: device?.userAgent ?? mobile?.userAgent,
+        hasTouch,
+        isMobile,
+        locale: device?.locale,
+        colorScheme,
+        deviceScaleFactor: device?.deviceScaleFactor ?? mobile?.deviceScaleFactor ?? 1,
         storageState: parsed?.data,
         serviceWorkers: "block",
         acceptDownloads: false,
@@ -250,6 +289,23 @@ export class PageViews implements ViewDriver {
       context.setDefaultNavigationTimeout(this.config.timeoutMs);
       const page = await context.newPage();
       const diagnostics = new PageDiagnostics(page, this.steps.get(request.actor));
+      const callbackOrigin = owner?.popup?.callbackOrigin;
+      if (callbackOrigin)
+        page.on("framenavigated", (frame) => {
+          if (
+            frame !== page.mainFrame() ||
+            !URL.canParse(frame.url()) ||
+            new URL(frame.url()).origin !== callbackOrigin
+          )
+            return;
+          owner.diagnostics.recordOperation({
+            operation: "web_callback",
+            outcome: "passed",
+            startedMs: owner.diagnostics.elapsed(),
+            window: request.view,
+            lastState: { url: diagnosticUrl(frame.url()), closed: page.isClosed() },
+          });
+        });
       if (request.type === "rendered") {
         await context.route("**/*", (route) => {
           const req = route.request();
@@ -262,19 +318,39 @@ export class PageViews implements ViewDriver {
         });
         await context.routeWebSocket("**/*", (socket) => socket.close());
       } else {
-        await installPagePolicy(context, this.config, page);
-        await installRedirectPolicy(page, this.config);
+        await installPagePolicy(context, this.config, page, windowOrigins);
+        await installRedirectPolicy(page, this.config, windowOrigins);
       }
       // Unmanaged popups cannot become hidden extra views; agents use web_open_window.
       context.on("page", (popup) => {
         void popup.close().catch(() => {});
       });
+      const browserSettings =
+        request.type === "page"
+          ? observedWebDeviceSchema.parse({
+              browser: "chromium",
+              version: browser.version(),
+              preset,
+              viewport,
+              isMobile,
+              colorScheme,
+              ...(await page.evaluate(() => ({
+                userAgent: navigator.userAgent,
+                locale: navigator.language,
+                hasTouch: navigator.maxTouchPoints > 0,
+                deviceScaleFactor: devicePixelRatio,
+              }))),
+            })
+          : undefined;
       const entry: PageView = {
         browser,
         context,
         page,
         emit: driver.emit,
         diagnostics,
+        evidenceId: randomUUID(),
+        owner,
+        ...(request.type === "page" && { popup: request.popup }),
         ...(request.type === "rendered"
           ? { template: request.template, source: request.source, email: request.email }
           : {}),
@@ -283,21 +359,29 @@ export class PageViews implements ViewDriver {
           view: request.view,
           type: request.type,
           url,
-          viewport: request.viewport ?? PAGE_VIEWPORT,
+          viewport,
+          ...(browserSettings && { browserSettings }),
         },
       };
+      if (request.type === "page" && this.evidenceViews.length < 16) this.evidenceViews.push(entry);
       await this.lifecycle?.prepare(entry, parsed?.data);
       await page.goto(url, { waitUntil: "domcontentloaded", signal: driver.signal });
+      if (request.type === "page")
+        this.rememberState(
+          await context.storageState().catch(() => ({ cookies: [], origins: [] }))
+        );
       driver.signal.throwIfAborted();
-      if (this.stopped) throw new Error("Stage is stopping");
+      if (this.stopped || (owner && this.entries.get(owner.info.view) !== owner))
+        throw new Error("View owner is closing");
       const info: OpenViewResponse = {
         actor: request.actor,
         view: request.view,
         browser: `Chromium ${browser.version()}`,
-        device: "desktop",
+        device: preset,
         type: request.type,
         url: page.url(),
-        viewport: request.viewport ?? PAGE_VIEWPORT,
+        viewport,
+        ...(browserSettings && { browserSettings }),
       };
       const eventUrl = new URL(info.url!);
       eventUrl.search = "";
@@ -316,14 +400,69 @@ export class PageViews implements ViewDriver {
       browser.on("disconnected", () => this.retire(entry));
       if (!browser.isConnected()) this.retire(entry);
       return { ...info };
-    } catch {
+    } catch (error) {
       await browser?.close();
+      if (error instanceof StageError) throw error;
       // Playwright errors can embed storageState and call arguments.
       throw new StageError(500, "view_open_failed", "Could not open browser view");
     } finally {
       this.opening.delete(request.view);
     }
   }
+  openWindow(
+    source: PageView,
+    request: Extract<OpenViewRequest, { type: "page" }>,
+    context: DriverContext
+  ) {
+    const pending = this.openPage(request, context, source);
+    this.launches.add(pending);
+    void pending.finally(() => this.launches.delete(pending)).catch(() => {});
+    return pending;
+  }
+
+  private async closeChildren(owner: PageView, context: DriverContext) {
+    await Promise.all(
+      [...this.entries.values()]
+        .filter((entry) => entry.owner === owner)
+        .map((entry) => this.drivers.closeView({ view: entry.info.view }, context))
+    );
+  }
+
+  reserveVisualBaseline(attempt: string, check: string) {
+    const id = JSON.stringify([attempt, check]);
+    if (this.visualChecks.size >= 12 || this.visualChecks.has(id)) return false;
+    this.visualChecks.add(id);
+    return true;
+  }
+
+  async flushDiagnostics(context: DriverContext) {
+    for (const entry of this.evidenceViews) {
+      if (!entry.page.isClosed())
+        this.rememberState(
+          await entry.context.storageState().catch(() => ({ cookies: [], origins: [] }))
+        );
+    }
+    for (const { info, evidenceId, diagnostics } of this.evidenceViews) {
+      const documents = diagnostics.documents();
+      for (const [index, { step, evidence }] of documents.entries()) {
+        const path = `evidence/browser-${evidenceId}-${index}.json`;
+        await mkdir(join(this.dir, "evidence"), { recursive: true });
+        await writeFile(
+          join(this.dir, path),
+          JSON.stringify(this.redactEvidence(evidence, [], { full: true }))
+        );
+        context.emit({
+          kind: "web_evidence",
+          by: "system",
+          actor: info.actor,
+          view: info.view,
+          ...(step !== undefined && { step }),
+          path,
+        });
+      }
+    }
+  }
+
   async close() {
     this.stopped = true;
     await Promise.allSettled([...this.launches]);

@@ -130,7 +130,8 @@ describe("control API", () => {
         openView: async (request, { emit }) => {
           if (request.type !== "page") throw new Error("Expected page request");
           emit({ kind: "view_opened", by: "conductor", ...request });
-          return request;
+          const { actor, view, type, url, viewport } = request;
+          return { actor, view, type, url, viewport };
         },
       },
     });

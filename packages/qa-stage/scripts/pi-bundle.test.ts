@@ -50,9 +50,11 @@ it.each(["dependency", "PATH"])(
       const output = await bundleStage(join(root, "image"));
       await mkdir(join(output.outDir, "node_modules"));
       for (const name of Object.keys(JSON.parse(output.runtime).dependencies)) {
+        const link = join(output.outDir, "node_modules", name);
+        await mkdir(dirname(link), { recursive: true });
         await symlink(
           await realpath(new URL(`../node_modules/${name}`, import.meta.url)),
-          join(output.outDir, "node_modules", name),
+          link,
           "dir"
         );
       }

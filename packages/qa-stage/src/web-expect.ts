@@ -1,12 +1,14 @@
 import { z } from "zod";
 import type { Page } from "playwright";
-import type { ExpectResult } from "@corvo/qa-engine/protocol";
+import { webEvidenceConditionSchema, type ExpectResult } from "@corvo/qa-engine/protocol";
 import type { StageDrivers } from "./drivers";
 import type { PageViews } from "./page-views";
+import { accessibilityCheck, visualCheck } from "./web-checks";
 
 const text = z.string().min(1).max(4000);
 const timed = { view: text.optional(), within: text.optional() };
 const parameters = z.discriminatedUnion("type", [
+  ...webEvidenceConditionSchema.options,
   z.strictObject({ type: z.literal("web.url"), ...timed, matches: text }),
   z.strictObject({
     type: z.literal("web.visible"),
@@ -40,6 +42,35 @@ export function webExpect(pages: PageViews): StageDrivers["expect"] {
       { actor: request.actor, step: request.step, signal: context.signal },
       async (page, operation): Promise<ExpectResult> => {
         pages.rememberState(await entry.context.storageState());
+        if (condition.type === "web.visual")
+          return visualCheck(pages, entry, condition, request.visual, operation.signal);
+        if (condition.type === "web.a11y")
+          return accessibilityCheck(pages, entry, condition, operation.signal);
+        if (condition.type === "web.trace") {
+          const evidence = entry.diagnostics.trace(
+            condition.operation,
+            condition.outcome,
+            condition.scope
+          );
+          return {
+            passed: evidence.matched !== null,
+            evidence,
+            ...(evidence.matched === null && { reason: "Browser operation not observed" }),
+          };
+        }
+        if (condition.type === "web.network") {
+          const evidence = entry.diagnostics.network(
+            condition.method,
+            condition.path,
+            condition.status,
+            condition.scope
+          );
+          return {
+            passed: evidence.matched !== null,
+            evidence,
+            ...(evidence.matched === null && { reason: "Expected network response not observed" }),
+          };
+        }
         if (condition.type === "web.no_console_errors") {
           const recorded =
             request.step === undefined ? undefined : entry.diagnostics.read(request.step);

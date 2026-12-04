@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { observedWebDeviceSchema } from "./web";
 import { idSchema, jsonObjectSchema, millisecondsSchema } from "./common";
 
 export const rrwebEventSchema = jsonObjectSchema.and(
@@ -61,7 +62,7 @@ export const replayAssetsSchema = z.record(
   })
 );
 export type ReplayAssets = z.infer<typeof replayAssetsSchema>;
-export const replayManifestSchema = z.strictObject({
+const replayManifestV1Schema = z.strictObject({
   schemaVersion: z.literal(1),
   format: z.literal("rrweb"),
   recorder: z.strictObject({ name: z.literal("@rrweb/record"), version: idSchema }),
@@ -94,4 +95,16 @@ export const replayManifestSchema = z.strictObject({
   ),
   warnings: z.array(z.string()),
 });
+const replayManifestV2Schema = replayManifestV1Schema.extend({
+  schemaVersion: z.literal(2),
+  views: z.array(
+    replayManifestV1Schema.shape.views.element.extend({
+      browserSettings: observedWebDeviceSchema.optional(),
+    })
+  ),
+});
+export const replayManifestSchema = z.discriminatedUnion("schemaVersion", [
+  replayManifestV1Schema,
+  replayManifestV2Schema,
+]);
 export type ReplayManifest = z.infer<typeof replayManifestSchema>;
