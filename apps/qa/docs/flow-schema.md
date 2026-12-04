@@ -284,11 +284,14 @@ https://app.example.test], callbackOrigin: https://app.example.test }`. Origins
 must match exactly and must also pass the stage allowlist. Use
 `web_open_window` with an existing view and a new view ID. The child inherits
 the actor and emulation, copies supported cookies and localStorage, and closes
-when the owning view closes. With no popup declaration the new window is
-same-origin only. Visiting the declared callback origin records an observation
-on the owner. Check the application outcome separately. Unmanaged popups are
-blocked. Importing IndexedDB or sessionStorage through browser storage state
-is blocked.
+when the owning view closes or disconnects. By default, child navigations and
+redirects are restricted to the owner's current page origin when the tool runs.
+Existing cross-origin flows must list every permitted child navigation and
+redirect origin in the owner view's `popup.allowedOrigins`. Complete child
+actions before closing the owner. Declare a separate top-level view if it must
+outlive the owner. Visiting the declared callback origin records an observation
+on the owner. Check the application outcome separately. Unmanaged popups and
+imports of IndexedDB or sessionStorage are blocked.
 
 ### Visual baseline workflow
 

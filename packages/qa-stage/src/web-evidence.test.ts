@@ -351,7 +351,18 @@ it("allows only explicitly scoped cross-origin windows and closes the child with
     ok: false,
     error: { code: "url_forbidden" },
   });
+  expect(await call("web_goto", { url: callback })).toMatchObject({ ok: true });
+  expect(await call("web_open_window", { newView: "initial-origin", url: origin })).toMatchObject({
+    ok: false,
+    error: { code: "url_forbidden" },
+  });
+  expect(await call("web_open_window", { newView: "current-origin", url: callback })).toMatchObject(
+    {
+      ok: true,
+    }
+  );
   await pages.drivers.closeView({ view: "web" }, context());
+  expect(pages.list()).toEqual([]);
   await pages.open(
     {
       actor: "alice",

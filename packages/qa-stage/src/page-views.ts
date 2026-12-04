@@ -230,7 +230,7 @@ export class PageViews implements ViewDriver {
     if (!url) throw new StageError(503, "rendered_unavailable", "Rendered page is not configured");
     if (request.type === "page") assertPageUrl(url, this.config);
     const windowOrigins = owner
-      ? (owner.popup?.allowedOrigins ?? [new URL(owner.info.url).origin])
+      ? (owner.popup?.allowedOrigins ?? [new URL(owner.page.url()).origin])
       : undefined;
     assertWindowOrigin(url, windowOrigins);
     if (
