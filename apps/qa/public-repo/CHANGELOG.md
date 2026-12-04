@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Breaking:** `FlowStatusStore.release?(flow, input: QuarantineRelease)` now
+  accepts an evidence-based request and returns a `QuarantineReleaseResult`.
+  Existing store implementations and callers must update their release handling.
+  The CLI `quarantine release <flow>` requires `--generation`, `--group` and
+  `--reason`.
+
 ## 0.1.0-alpha.4
 
 - Redesigned Studio playback with a browser replay, timeline and step details.
