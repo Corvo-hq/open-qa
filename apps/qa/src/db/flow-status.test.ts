@@ -25,9 +25,12 @@ import {
 import type { Classification } from "@corvo/qa-engine/protocol";
 import { FakeExecutor, FakeStage, MemoryRunStore, ScriptedRuntime } from "@corvo/qa-engine/testing";
 import { createEngine } from "../engine";
+import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { hostname, tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { runCommand, type RunAdapters } from "../run-command";
 import { exportCommand } from "../export-command";
 import { loadFlowDocuments } from "../flow-loader";
@@ -684,7 +687,7 @@ describe("persistent flow quarantine", () => {
   });
 
   it("manually releases legacy quarantine through the CLI without a reason", async () => {
-    await withRepeatFixture(3, async ({ root, printed }) => {
+    await withRepeatFixture(3, async ({ root }) => {
       await seedLegacyQuarantine();
       const [document] = await loadFlowDocuments(root, root, () => {});
       const evidence = await releaseEvidence(
@@ -693,23 +696,28 @@ describe("persistent flow quarantine", () => {
         document!.definitions.flow.sha256,
         "a".repeat(40)
       );
-      const args = [
-        "node",
-        "qa",
-        "quarantine",
-        "release",
-        "smoke",
-        "--root",
-        root,
-        "--group",
-        evidence.groupId,
-      ];
-      await createCli().parseAsync(args);
-      expect(process.exitCode).toBe(1);
+      await expect(
+        quarantineCommand("release", "smoke", { root, group: evidence.groupId })
+      ).resolves.toBe(1);
       expect(await store().get("smoke")).toMatchObject({ status: "quarantined" });
-      await createCli().parseAsync([...args, "--generation", "0"]);
-      expect(process.exitCode).toBe(0);
-      expect(printed).toHaveBeenCalledWith("smoke · active · flaky streak reset");
+      const cli = fileURLToPath(new URL("../cli.ts", import.meta.url));
+      const { stdout } = await promisify(execFile)(
+        process.execPath,
+        [
+          cli,
+          "quarantine",
+          "release",
+          "smoke",
+          "--root",
+          root,
+          "--group",
+          evidence.groupId,
+          "--generation",
+          "0",
+        ],
+        { timeout: 30_000 }
+      );
+      expect(stdout).toContain("smoke · active · flaky streak reset");
       expect((await store().quarantineHistory("smoke")).at(-1)).toMatchObject({
         mode: "manual",
         legacy: true,
@@ -718,7 +726,7 @@ describe("persistent flow quarantine", () => {
         evidence: { groupId: evidence.groupId },
       });
     });
-  });
+  }, 45_000);
 
   it("retries an entry notification without re-enqueuing it and allows one new notice after release", async () => {
     await record("one");
