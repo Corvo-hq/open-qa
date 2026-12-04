@@ -257,9 +257,9 @@ open-qa quarantine release checkout.reserve --root .qa --generation 1 \
 With PostgreSQL configured, `run --repeat` automatically checks for release after a repeat
 involving a quarantined flow. A complete, recent and comparable trial group must match the
 current quarantine generation and flow revision. When an entry exists, its case and target
-must also match. The group needs at least `minimumPassedTrials` clean trials (default 3),
-each passing on the first attempt and in the final result. A qualifying group can include
-failed trials. This rule counts passing trials and does not confirm that the root cause is fixed.
+must also match. Every outcome in the first and final pass-rate denominators must pass,
+and the final denominator must reach `minimumPassedTrials` (default 3). The trial outcomes
+measure observed reliability. Verifying a root-cause fix requires separate evidence.
 `quarantine release` manually runs the same checks. An authorized actor supplies the generation
 and group ID, with an optional `--reason`.
 

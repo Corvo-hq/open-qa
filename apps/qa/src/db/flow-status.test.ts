@@ -546,7 +546,12 @@ describe("persistent flow quarantine", () => {
             host: hostname(),
             evidence: { groupId: evidence!.groupId },
             conditions: expect.objectContaining({
-              trials: expect.objectContaining({ cleanPassed: 3 }),
+              trials: expect.objectContaining({
+                firstPassed: 3,
+                firstEligible: 3,
+                finalPassed: 3,
+                finalEligible: 3,
+              }),
             }),
           }),
         ])
@@ -558,7 +563,7 @@ describe("persistent flow quarantine", () => {
       }
     });
   });
-  it("denies a legacy repeat below the configured threshold, then releases with enough clean trials", async () => {
+  it("releases a legacy quarantine only when all eligible outcomes pass and the threshold is met", async () => {
     await withRepeatFixture(2, async ({ repeat, lines }) => {
       await seedLegacyQuarantine();
       await repeat({ count: 1 });
@@ -567,6 +572,10 @@ describe("persistent flow quarantine", () => {
         "  smoke · automatic quarantine release denied · trial-policy-not-met"
       );
       await repeat({ count: 3, failFirst: true });
+      expect(await store().get("smoke")).toMatchObject({ status: "quarantined", generation: 0 });
+      await repeat({ count: 2, flaky: true });
+      expect(await store().get("smoke")).toMatchObject({ status: "quarantined", generation: 0 });
+      await repeat({ count: 2 });
       expect(
         await store().get("smoke"),
         JSON.stringify(await store().quarantineHistory("smoke"))
@@ -584,7 +593,28 @@ describe("persistent flow quarantine", () => {
           decision: "trial-policy-not-met",
           conditions: expect.objectContaining({
             entry: null,
-            trials: expect.objectContaining({ cleanPassed: 1 }),
+            trials: expect.objectContaining({ finalPassed: 1, finalEligible: 1 }),
+          }),
+        }),
+        expect.objectContaining({
+          ...legacy,
+          decision: "trial-policy-not-met",
+          conditions: expect.objectContaining({
+            entry: null,
+            trials: expect.objectContaining({ finalPassed: 2, finalEligible: 3 }),
+          }),
+        }),
+        expect.objectContaining({
+          ...legacy,
+          decision: "trial-policy-not-met",
+          conditions: expect.objectContaining({
+            entry: null,
+            trials: expect.objectContaining({
+              firstPassed: 0,
+              firstEligible: 2,
+              finalPassed: 2,
+              finalEligible: 2,
+            }),
           }),
         }),
         expect.objectContaining({
@@ -592,7 +622,12 @@ describe("persistent flow quarantine", () => {
           decision: "released",
           conditions: expect.objectContaining({
             entry: null,
-            trials: expect.objectContaining({ cleanPassed: 2, completed: 3 }),
+            trials: expect.objectContaining({
+              firstPassed: 2,
+              firstEligible: 2,
+              finalPassed: 2,
+              finalEligible: 2,
+            }),
           }),
         }),
       ]);

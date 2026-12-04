@@ -374,14 +374,12 @@ export class PgFlowStatus implements FlowStatusStore, FlowLifecycleStore {
       if (!isDeepStrictEqual(receipt.groupPolicy, expectedGroupPolicy))
         return deny("trial-policy-mismatch");
       const summary = summarizeTrial(history);
-      const cleanPassed = summary.trials.filter(
-        ({ firstOutcome, outcome }) => firstOutcome === "passed" && outcome === "passed"
-      ).length;
       conditions.trials = {
         finishedAt: summary.finishedAt,
         firstPassed: summary.first.passed,
+        firstEligible: summary.first.n,
         finalPassed: summary.final.passed,
-        cleanPassed,
+        finalEligible: summary.final.n,
         completed: summary.completed,
         comparable: summary.confidence.comparable,
       };
@@ -396,7 +394,12 @@ export class PgFlowStatus implements FlowStatusStore, FlowLifecycleStore {
         summary.finishedAt < at - policy.evidenceMaxAgeHours * 3600000
       )
         return deny("trial-incomplete-or-expired");
-      if (cleanPassed < minimumPassedTrials || !summary.confidence.comparable)
+      if (
+        summary.first.passed !== summary.first.n ||
+        summary.final.passed !== summary.final.n ||
+        summary.final.n < minimumPassedTrials ||
+        !summary.confidence.comparable
+      )
         return deny("trial-policy-not-met");
       const updated = await client.query<Row>(
         "UPDATE qa.flow_statuses SET status='active',flaky_streak=0 WHERE project_id=$1 AND flow=$2 RETURNING *",
