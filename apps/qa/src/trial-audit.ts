@@ -204,6 +204,7 @@ export function summarizeTrial({ group, receipts }: TrialHistory) {
     for (const [name, value] of Object.entries(model ?? {})) {
       if (
         name === "parameters" ||
+        name === "deployment" ||
         name === "billingVersion" ||
         (name === "seed" && value === "unknown")
       )
@@ -211,7 +212,7 @@ export function summarizeTrial({ group, receipts }: TrialHistory) {
       observe(slot, name, value);
     }
     for (const [name, value] of Object.entries(model?.parameters ?? {}))
-      observe(slot, `parameter:${name}`, value);
+      if (name !== "imageFallback") observe(slot, `parameter:${name}`, value);
   };
   const trials = Array.from({ length: group.planned }, (_, offset) => {
     const index = offset + 1;

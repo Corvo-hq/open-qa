@@ -16,11 +16,15 @@ import {
 import type { Classification } from "@corvo/qa-engine/protocol";
 import { FakeExecutor, FakeStage, MemoryRunStore, ScriptedRuntime } from "@corvo/qa-engine/testing";
 import { createEngine } from "../engine";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { hostname, tmpdir } from "node:os";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { hostname, tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { runCommand } from "../run-command";
 import { lifecycleCommand } from "../lifecycle-command";
+import { createCli } from "../cli-program";
+import { PgRunStore } from "../adapters/pg-run-store";
+import { MemoryEventObjects } from "./testing/event-objects";
+import { summarizeTrial } from "../trial-audit";
 
 let fixture: Awaited<ReturnType<typeof postgresFixture>>;
 let a: QaDatabase;
@@ -287,7 +291,8 @@ describe("persistent flow quarantine", () => {
     expect(send.mock.calls[0]?.[0].content).toContain("Owner: owner");
     expect(await store().get("smoke")).toMatchObject({ status: "quarantined", flakyStreak: 4 });
   });
-  it("counts each repeat iteration, quarantines mid-repeat, and includes retry passes in the pass rate", async () => {
+  it("quarantines during a PostgreSQL CLI repeat and releases using the next repeat", async () => {
+    if (!fixture) throw new Error("PostgreSQL fixture is unavailable");
     const root = await mkdtemp(join(tmpdir(), "qa-repeat-policy-"));
     const saved = new Map<string, Classification>();
     const classifications: ClassificationStore = {
@@ -299,6 +304,9 @@ describe("persistent flow quarantine", () => {
         throw new Error("No labels in fixture");
       },
     };
+    const exitCode = process.exitCode;
+    vi.stubEnv("QA_DATABASE_URL", fixture.url);
+    const printed = vi.spyOn(console, "log").mockImplementation(() => {});
     try {
       await writeFile(
         join(root, "config.yaml"),
@@ -307,10 +315,14 @@ describe("persistent flow quarantine", () => {
           targets: {
             local: { url: "http://localhost:3000", allow: ["localhost"], revision: "a".repeat(40) },
           },
+          quarantine: { releaseActors: [userInfo().username] },
         })
       );
+      const directory = join(root, "nested");
+      await mkdir(directory);
+      const file = join(directory, "smoke.flow.yaml");
       await writeFile(
-        join(root, "smoke.flow.yaml"),
+        file,
         JSON.stringify({
           key: "smoke",
           tier: "T1",
@@ -323,41 +335,119 @@ describe("persistent flow quarantine", () => {
         })
       );
       await store().baseline(["smoke"], "baseline-test");
-      let stages = 0;
-      const runs = new MemoryRunStore();
+      const runs = new PgRunStore(a, "project", new MemoryEventObjects());
       const lines: string[] = [];
-      expect(
-        await runCommand(
-          root,
-          { root, repeat: 4 },
-          {
-            flowStatus: store(),
-            classifications,
-            runStore: runs,
-            executor: new FakeExecutor(),
-            runtime: new ScriptedRuntime([[{ kind: "turn_end", reason: "done" }]]),
-            connectStage: () =>
-              new FakeStage(undefined, [{ passed: ++stages % 2 === 0, evidence: {} }]),
-            output: (line) => lines.push(line),
-          }
-        )
-      ).toBe(0);
-      expect(stages).toBe(8);
-      expect(await runs.listRuns(20)).toHaveLength(8);
-      expect(lines.filter((line) => line.includes("result is non-blocking"))).toHaveLength(2);
-      expect(lines.join("\n")).toContain("4/4 passed (100.0%)");
+      const repeat = async (flaky: boolean) => {
+        let stages = 0;
+        let sessions = 0;
+        const executor = new FakeExecutor();
+        await createCli({
+          run: (path, options) =>
+            runCommand(path, options, {
+              classifications,
+              runStore: runs,
+              executor,
+              runtime: {
+                id: "scripted",
+                start(options, signal) {
+                  const session = ++sessions;
+                  return new ScriptedRuntime([
+                    [
+                      {
+                        kind: "usage",
+                        inputTokens: 1,
+                        outputTokens: 1,
+                        model: {
+                          provider: "fixture",
+                          model: "stable-alias",
+                          deployment: `fixture-${session}`,
+                          seed: "unsupported",
+                          billingVersion: null,
+                          parameters: { imageFallback: session % 2 === 0 },
+                        },
+                      },
+                      { kind: "turn_end", reason: "done" },
+                    ],
+                  ]).start(options, signal);
+                },
+              },
+              connectStage: () => {
+                stages++;
+                return new FakeStage(undefined, [
+                  { passed: !flaky || stages % 2 === 0, evidence: {} },
+                ]);
+              },
+              output: (line) => lines.push(line),
+            }),
+        }).parseAsync(["node", "qa", "run", file, "--root", root, "--repeat", "3"]);
+        expect(process.exitCode).toBe(0);
+        expect(stages).toBe(flaky ? 6 : 3);
+      };
+      await repeat(true);
+      expect(await runs.listRuns(20)).toHaveLength(6);
+      expect(lines.filter((line) => line.includes("result is non-blocking"))).toHaveLength(1);
       expect(await store().get("smoke")).toMatchObject({
-        flakyStreak: 4,
+        flakyStreak: 3,
         status: "quarantined",
+        generation: 1,
         latestRepeat: {
-          requested: 4,
-          runs: Array.from({ length: 4 }, () =>
+          requested: 3,
+          runs: Array.from({ length: 3 }, () =>
             expect.objectContaining({ category: "flaky", verdict: "passed" })
           ),
         },
       });
       expect((await a.pool.query("SELECT * FROM qa.quarantine_notifications")).rowCount).toBe(1);
+      await repeat(false);
+      expect(await runs.listRuns(20)).toHaveLength(9);
+      const audit = new PgTrialAudit(a, "project");
+      const [evidence, beforeQuarantine] = await audit.list("smoke");
+      expect(beforeQuarantine?.generation).toBe(0);
+      expect(evidence?.generation).toBe(1);
+      const summary = summarizeTrial((await audit.get(evidence!.groupId))!);
+      expect(summary).toMatchObject({
+        first: { passed: 3, n: 3 },
+        final: { passed: 3, n: 3 },
+        confidence: { comparable: true, mixed: false },
+      });
+      expect(
+        summary.trials.map(({ attempts }) => attempts[0]?.result?.audit?.usage[0]?.model)
+      ).toEqual(
+        [1, 2, 3].map((session) =>
+          expect.objectContaining({
+            deployment: `fixture-${session}`,
+            parameters: expect.objectContaining({ imageFallback: session % 2 === 0 }),
+          })
+        )
+      );
+      await createCli().parseAsync([
+        "node",
+        "qa",
+        "quarantine",
+        "release",
+        "smoke",
+        "--root",
+        root,
+        "--project",
+        "project",
+        "--generation",
+        "1",
+        "--group",
+        evidence!.groupId,
+        "--reason",
+        "Three clean trials",
+      ]);
+      expect(printed).toHaveBeenCalledWith("smoke · active · flaky streak reset");
+      expect(process.exitCode).toBe(0);
+      expect(await store().get("smoke")).toMatchObject({ status: "active", flakyStreak: 0 });
+      expect((await store().quarantineHistory("smoke")).at(-1)).toMatchObject({
+        decision: "released",
+        evidence: { groupId: evidence!.groupId },
+      });
     } finally {
+      vi.unstubAllEnvs();
+      printed.mockRestore();
+      process.exitCode = exitCode;
       await rm(root, { recursive: true, force: true });
     }
   });

@@ -178,6 +178,8 @@ trial give first and final rates of 1/3 and 2/3.
 The interval is a two-sided 95% Wilson score interval, conditional on independent trials under
 comparable recorded conditions. The interval is unavailable at zero eligible trials and is
 suppressed for observed differences in environment or when `run --dependent-trials` is set.
+Provider deployment IDs and image fallback are recorded for inspection and excluded from
+the comparability check.
 Use that flag when trials share mutable fixtures or product state that could affect later outcomes.
 
 ## Review judge decisions and costs
