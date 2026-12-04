@@ -90,8 +90,6 @@ export async function assessIndependent<
     source: "unavailable",
     confidenceThreshold: config.confidenceThreshold,
     injectionWarnings: warnings,
-    rubricVersion: options.promptVersion ?? null,
-    rubricHash: options.rubricHash ?? null,
   };
   const inconclusive = (reason: string) => ({
     ok: false as const,
@@ -122,6 +120,9 @@ export async function assessIndependent<
   let abort: (() => void) | undefined;
   try {
     combined.throwIfAborted();
+    const responseSchema = z.toJSONSchema(schema) as JsonObject;
+    if (options.promptVersion) calibration.rubricVersion = options.promptVersion;
+    if (options.rubricHash) calibration.rubricHash = options.rubricHash;
     const result = await Promise.race([
       model.complete(
         {
@@ -148,7 +149,7 @@ export async function assessIndependent<
               })),
           system,
           input,
-          responseSchema: z.toJSONSchema(schema) as JsonObject,
+          responseSchema,
           ...(visual.images.length && { images: visual.images }),
         },
         combined

@@ -40,7 +40,6 @@ import {
 import { emailLease } from "./email-lease";
 import { telegramLease } from "./telegram-lease";
 import { agentBriefHash, buildAgentSystem, buildStepInstruction } from "./agent-brief";
-import { judgeRubric } from "./judge";
 import type { CompiledStep, ExecutionLane, ExecutionPlan } from "./execution-plan";
 import type {
   Judge,
@@ -2333,14 +2332,6 @@ class Attempt {
         }
       }
       this.signal.throwIfAborted();
-      result = {
-        ...result,
-        evidence: {
-          rubricVersion: judgeRubric.promptVersion,
-          rubricHash: judgeRubric.rubricHash,
-          ...result.evidence,
-        },
-      };
       this.judgeResults.set(original.id, result);
       this.log.conductor({
         kind: "judge_result",

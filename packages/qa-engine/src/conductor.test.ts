@@ -339,17 +339,13 @@ it("records a deterministic HTTP failure before calling a model judge", async ()
   });
   expect((await runFlow(f.plan, f.deps)).verdict).toBe("failed");
   expect(evaluate).not.toHaveBeenCalled();
-  expect(kinds(f.store, "run-1", "judge_result")).toMatchObject([
-    {
-      result: {
+  expect(kinds(f.store, "run-1", "judge_result")).toEqual([
+    expect.objectContaining({
+      result: expect.objectContaining({
         verdict: "failed",
-        evidence: {
-          source: "deterministic",
-          rubricVersion: "judge-rubric-v1",
-          rubricHash: expect.stringMatching(/^[a-f0-9]{64}$/),
-        },
-      },
-    },
+        evidence: { source: "deterministic" },
+      }),
+    }),
   ]);
 });
 it.each(["failed", "inconclusive"] as const)(
