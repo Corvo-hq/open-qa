@@ -46,7 +46,6 @@ export function redactExpectEvidence(
       }
       return forms;
     })
-    .map(redactJwt)
     .sort((a, b) => b.length - a.length);
   const text = (value: string) => {
     let safe = value.replace(/https?:\/\/[^\s"'<>]+/g, (raw) => {
@@ -66,9 +65,8 @@ export function redactExpectEvidence(
         return "[URL omitted]";
       }
     });
-    safe = redactJwt(safe);
     for (const secret of values) safe = safe.replaceAll(secret, "***");
-    safe = safe
+    safe = redactJwt(safe)
       .replace(/\{\{secrets\.[^{}]+\}\}/g, "***")
       .replace(
         /\b(?:bearer\s+\S+|(?:[\w-]*(?:token|cookie|password|secret|authorization|api[_-]?key|session|jwt|sid|credential)|storageState)["']?\s*[=:]\s*(?:bearer\s+)?(?:"[^"]*"|'[^']*'|[^\s,;}]+))/gi,
