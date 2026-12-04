@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { acceptanceCriterionSchema } from "./acceptance";
 import { idSchema, jsonObjectSchema } from "./common";
 
 // Pixels are intentionally unmasked. Keep them out of persisted calibration JSON.
@@ -54,6 +55,7 @@ export const evidenceBundleSchema = z.strictObject({
   views: z.array(evidenceViewSchema).max(8),
   screenshots: z.array(evidenceScreenshotSchema).max(16).optional(),
   incomplete: z.boolean(),
+  acceptance: z.array(acceptanceCriterionSchema.pick({ id: true, text: true })).optional(),
 });
 export type EvidenceBundle = z.infer<typeof evidenceBundleSchema>;
 export type CaptureEvidenceRequest = z.infer<typeof captureEvidenceRequestSchema>;

@@ -11,6 +11,7 @@ import {
   credentialDtoSchema,
   submitBatchSchema,
 } from "@corvo/qa-engine/protocol";
+import { readRunContext } from "./result-trace";
 import type { RunOptions } from "./run-command";
 
 export interface RemoteOptions {
@@ -108,6 +109,7 @@ export async function remoteRunCommand(
     throw new Error("Remote model access must be personal or team");
   const request = submitBatchSchema.parse({
     flows: [flow],
+    runContext: await readRunContext(options.runContext),
     target: options.target ?? "local",
     runtime: options.runtime ?? "claude-code",
     modelAccess: options.modelAccess === "team" ? "team" : "personal",

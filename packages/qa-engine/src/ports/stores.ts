@@ -1,5 +1,13 @@
 import type { ExecutionObservation } from "../execution-snapshot";
-import type { Artifact, JsonObject, RunEvent, Verdict, Finding, RunUsage } from "../protocol";
+import type {
+  Artifact,
+  JsonObject,
+  RunEvent,
+  Verdict,
+  Finding,
+  RunUsage,
+  ResultEvidence,
+} from "../protocol";
 
 export interface CreateRun {
   id: string;
@@ -10,6 +18,8 @@ export interface CreateRun {
 export interface FinishRun {
   usage?: RunUsage;
   errorReason?: "budget";
+  outcome?: "blocked";
+  evidence?: ResultEvidence[];
   findings?: Finding[];
   // Merge measured conditions into the existing snapshot at the finish commit point.
   executionObservation?: ExecutionObservation;

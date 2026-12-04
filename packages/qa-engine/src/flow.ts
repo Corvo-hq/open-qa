@@ -1,6 +1,13 @@
 import { ProviderRegistry, providerIdSchema } from "./providers";
 import { judgeConfigSchema } from "./judge";
 import { z } from "zod";
+import {
+  acceptanceListSchema,
+  coversSchema,
+  flowTraceabilitySchema,
+  type AcceptanceCriterion,
+  type AcceptanceSnapshot,
+} from "./protocol/acceptance";
 import type { ProgramContext, ProgramRun } from "./program-flow";
 import { projectIdSchema, timeZoneSchema } from "./execution-snapshot";
 
@@ -188,7 +195,10 @@ function validateHealPolicy(flow: { tier?: string; heal?: string }, ctx: z.Refin
   if (flow.tier === "T1" && flow.heal === "auto")
     ctx.addIssue({ code: "custom", path: ["heal"], message: "T1 flows cannot use heal: auto" });
 }
-export const suiteSchema = z.strictObject(defaultsShape).superRefine(validateHealPolicy);
+const defaultsSchema = z.strictObject(defaultsShape).superRefine(validateHealPolicy);
+export const suiteSchema = z
+  .strictObject({ ...defaultsShape, acceptance: acceptanceListSchema.optional() })
+  .superRefine(validateHealPolicy);
 const targetUrl = z.url().refine((value) => {
   if (!URL.canParse(value)) return false;
   const url = new URL(value);
@@ -251,7 +261,7 @@ export const qaConfigSchema = z.strictObject({
     .optional(),
   projectId: projectIdSchema.optional(),
   timeZone: timeZoneSchema.optional(),
-  defaults: suiteSchema.optional(),
+  defaults: defaultsSchema.optional(),
   targets: z.record(text, targetSchema).optional(),
 });
 export type SuiteSpec = z.output<typeof suiteSchema>;
@@ -284,6 +294,8 @@ const stepSchema = z
 const flowDeclarationSchema = z.strictObject({
   ...defaultsShape,
   key: text,
+  covers: coversSchema.optional(),
+  traceability: flowTraceabilitySchema.optional(),
   status: z.enum(["draft", "active"]).optional(),
   name: text,
   story: text,
@@ -299,9 +311,23 @@ const flowDeclarationSchema = z.strictObject({
     .optional(),
 });
 
-export function createFlowSchema(providers: ProviderRegistry) {
+export function createFlowSchema(
+  providers: ProviderRegistry,
+  criteria?: readonly AcceptanceCriterion[]
+) {
   return flowDeclarationSchema.superRefine((flow, ctx) => {
     validateHealPolicy(flow, ctx);
+    if (criteria) {
+      const ids = new Set(criteria.map(({ id }) => id));
+      flow.covers?.forEach((id, index) => {
+        if (!ids.has(id))
+          ctx.addIssue({
+            code: "custom",
+            path: ["covers", index],
+            message: `unknown acceptance id "${id}" in this suite`,
+          });
+      });
+    }
     if (flow.run ? flow.steps.length > 0 : flow.steps.length === 0)
       ctx.addIssue({ code: "custom", path: ["steps"], message: "provide either steps or run" });
     if (flow.run)
@@ -402,7 +428,11 @@ export function createFlowSchema(providers: ProviderRegistry) {
   });
 }
 export const flowSchema = createFlowSchema(new ProviderRegistry());
-export type FlowSpec = z.output<typeof flowSchema>;
+/** Runtime context attached by source loaders. Symbols are not part of the flow declaration. */
+export const flowAcceptance = Symbol("flowAcceptance");
+export type FlowSpec = z.output<typeof flowSchema> & {
+  [flowAcceptance]?: Pick<AcceptanceSnapshot, "criteria"> & Partial<AcceptanceSnapshot>;
+};
 export type FlowInput = z.input<typeof flowSchema>;
 
 type ActorIndexes<N extends number, T extends unknown[] = []> = T["length"] extends
@@ -467,9 +497,12 @@ export function parseFlow(
 ): FlowSpec {
   const parsedConfig = qaConfigSchema.parse(config);
   const parsedSuite = suiteSchema.parse(suite);
-  return (providers ? createFlowSchema(providers) : flowSchema).parse(
+  const criteria = parsedSuite.acceptance ?? [];
+  const flow: FlowSpec = createFlowSchema(providers ?? new ProviderRegistry(), criteria).parse(
     resolveFlowDefaults(input, parsedConfig, parsedSuite)
   );
+  if (criteria.length) flow[flowAcceptance] = { criteria };
+  return flow;
 }
 
 export function resolveFlowDefaults(
@@ -477,7 +510,8 @@ export function resolveFlowDefaults(
   config: QaConfig,
   suite: SuiteSpec = {}
 ): unknown {
-  const merged = mergeFlowDefaults(config.defaults ?? {}, suite, input);
+  const { acceptance: _acceptance, ...defaults } = suite;
+  const merged = mergeFlowDefaults(config.defaults ?? {}, defaults, input);
   const tier = isObject(merged) ? merged.tier : undefined;
   const budget =
     typeof tier === "string" ? config.budgets?.[tier as "T1" | "T2" | "T3" | "T4"] : undefined;

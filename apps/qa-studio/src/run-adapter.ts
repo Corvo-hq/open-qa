@@ -51,6 +51,8 @@ export class RunAdapter {
       capturedAt: new Date().toISOString(),
     } as const;
     try {
+      const reader = new FileRunReader(this.root, this.projectId);
+      const stored = await reader.readRun(id);
       const {
         run,
         target,
@@ -58,8 +60,21 @@ export class RunAdapter {
         projection: p,
         executionSnapshot,
         classificationHistory,
-      } = await new FileRunReader(this.root, this.projectId).readRun(id);
+      } = stored;
       const classification = classificationHistory.classification;
+      const acceptance = (await reader.readAcceptance(stored)).map((suite) => ({
+        ...suite,
+        criteria: suite.criteria.map((criterion) => ({
+          ...criterion,
+          unexecutedFlows: criterion.unexecutedFlows.map(text),
+          attempts: criterion.attempts.map((attempt) => ({
+            ...attempt,
+            flow: text(attempt.flow),
+            owner: attempt.owner === null ? null : text(attempt.owner),
+            reason: attempt.reason === null ? null : text(attempt.reason),
+          })),
+        })),
+      }));
       const config = await readProject(this.root, false);
       const timeZone =
         executionSnapshot.status === "recorded"
@@ -109,6 +124,7 @@ export class RunAdapter {
         data: {
           id,
           title: text(run.flow),
+          ...(acceptance.length > 0 && { acceptance }),
           testCase: flow
             ? {
                 name: text(flow.summary.name),

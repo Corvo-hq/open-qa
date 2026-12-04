@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { compile, CompileError } from "./compile";
-import { parseFlow, type FlowInput, type FlowSpec } from "./flow";
-import { conditionSchema } from "./protocol";
+import { flowAcceptance, parseFlow, type FlowInput, type FlowSpec } from "./flow";
+import { conditionSchema, type AcceptanceSnapshot } from "./protocol";
 
 const input: FlowInput = {
   key: "demo",
@@ -390,6 +390,44 @@ describe("compile", () => {
 });
 
 describe("stepHash", () => {
+  it("hashes only the ID and text of the criteria this flow covers", () => {
+    const suite: AcceptanceSnapshot = {
+      source: "_suite.yaml",
+      revision: "a".repeat(64),
+      criteria: [
+        { id: "read", text: "Read the page", source: "urn:example:read" },
+        { id: "edit", text: "Edit the page" },
+      ],
+      flows: [{ flow: "demo", covers: ["read"] }],
+    };
+    const withSuite = (acceptance: AcceptanceSnapshot, covers?: string[]) =>
+      compile({ ...flow(), covers, [flowAcceptance]: acceptance });
+    const initial = withSuite(suite, ["read"]);
+    const updated = withSuite(
+      {
+        source: "docs/_suite.yaml",
+        revision: "b".repeat(64),
+        criteria: [
+          { id: "read", text: "Read the page", source: "urn:example:new" },
+          { id: "edit", text: "Save the page" },
+        ],
+        flows: [...suite.flows, { flow: "editor", covers: ["edit"] }],
+      },
+      ["read"]
+    );
+    const edited = withSuite(
+      { ...suite, criteria: [{ id: "read", text: "Read the updated page" }, suite.criteria[1]] },
+      ["read"]
+    );
+    expect(updated.acceptance).not.toEqual(initial.acceptance);
+    expect(updated.lanes[0].steps[0].stepHash).toBe(initial.lanes[0].steps[0].stepHash);
+    expect(edited.lanes[0].steps[0].stepHash).not.toBe(initial.lanes[0].steps[0].stepHash);
+    expect(withSuite(suite, ["edit"]).lanes[0].steps[0].stepHash).not.toBe(
+      initial.lanes[0].steps[0].stepHash
+    );
+    expect(withSuite(suite).lanes[0].steps[0].stepHash).toBe(hash());
+  });
+
   it.each(["do", "judge"] as const)("normalizes only %s in the hash", (field) => {
     expect(hash({ steps: [{ expect: [], [field]: '  輸入「你好，世界」\n  {"a": 1}  ' }] })).toBe(
       hash({ steps: [{ expect: [], [field]: '輸入"你好,世界" {"a": 1}' }] })

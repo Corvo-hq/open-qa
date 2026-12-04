@@ -14,7 +14,8 @@
     "./leases": "./src/adapters/fixed-lease-pool.ts",
     "./operations": "./src/operations-api.ts",
     "./publication-check": "./src/publication-check.ts",
-    "./flows": "./src/flows-api.ts"
+    "./flows": "./src/flows-api.ts",
+    "./results": "./src/report/ctrf.ts"
   },
   "bin": {
     "open-qa": "./src/cli.ts"
@@ -63,6 +64,7 @@
     "@google-cloud/storage": "^8.4.0"
   },
   "devDependencies": {
+    "@cfworker/json-schema": "4.1.1",
     "@corvo/eslint-config": "workspace:*",
     "@corvo/tsconfig": "workspace:*",
     "@types/node": "catalog:",

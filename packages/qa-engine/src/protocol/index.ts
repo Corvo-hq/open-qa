@@ -12,5 +12,8 @@ export * from "./evidence";
 
 export * from "./reviewer";
 export * from "./classification";
+export * from "./result-trace";
+export * from "./acceptance";
+export * from "./run-context";
 
 export { ARTIFACT_NAMESPACES } from "../compatibility";

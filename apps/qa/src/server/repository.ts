@@ -21,6 +21,7 @@ import {
 import { QaDatabase, assertPostgresText } from "../db/database";
 import { publicId } from "../public-id";
 import { PgRunStore } from "../adapters/pg-run-store";
+import { buildResultTrace } from "../result-trace";
 import type { EventObjects } from "../db/event-chunks";
 
 export class Conflict extends Error {}
@@ -91,9 +92,20 @@ export class PgServerRepository implements ServerRepository {
       );
       for (const flow of request.flows) {
         const runId = randomUUID();
+        const resultTrace = buildResultTrace({
+          projectId: this.project,
+          flow,
+          attemptId: runId,
+          started: false,
+          batchId: response.id,
+          target: request.target,
+          commit: request.commit,
+          context: request.runContext,
+          parameters: { runtime: request.runtime, modelAccess: request.modelAccess },
+        });
         await client.query(
-          "INSERT INTO qa.runs(project_id,id,batch_id,flow,started_at) VALUES($1,$2,$3,$4,$5)",
-          [this.project, runId, response.id, flow, Date.now()]
+          "INSERT INTO qa.runs(project_id,id,batch_id,flow,started_at,metadata) VALUES($1,$2,$3,$4,$5,$6)",
+          [this.project, runId, response.id, flow, Date.now(), { resultTrace }]
         );
         await client.query("INSERT INTO qa.jobs(project_id,id,run_id) VALUES($1,$2,$3)", [
           this.project,

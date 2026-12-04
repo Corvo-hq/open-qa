@@ -27,6 +27,7 @@ import {
   classificationShowCommand,
 } from "./classification-command";
 import { generateReport } from "./report/generate";
+import { buildResultTrace } from "./result-trace";
 const roots: string[] = [];
 afterEach(async () => {
   vi.unstubAllEnvs();
@@ -166,8 +167,19 @@ it("classifies, reviews, evaluates and exports two independent consumer taxonomi
     expect(send).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ runId: "first", channel: "incident-intake", owner: "team" })
     );
+    const resultTrace = buildResultTrace({
+      projectId: project,
+      flow: "smoke",
+      attemptId: "first",
+      parameters: {},
+    });
     for (const id of ["first", "second", "legacy"]) {
-      await store.createRun({ id, flow: "smoke", startedAt: 0 });
+      await store.createRun({
+        id,
+        flow: "smoke",
+        startedAt: 0,
+        ...(id === "first" && { metadata: { resultTrace } }),
+      });
       await store.finishRun(id, { verdict: "failed", finishedAt: 1 });
     }
     await store.saveClassification("first", value);
@@ -196,6 +208,17 @@ it("classifies, reviews, evaluates and exports two independent consumer taxonomi
       { root, reason: "Confirmed disagreement", taxonomyVersion: version },
       { output: () => {} }
     );
+    expect(await store.getRun("first")).toMatchObject({
+      classification: { category: correction, taxonomy },
+      run: {
+        metadata: {
+          resultTrace: {
+            ...resultTrace,
+            engineResult: { verdict: "failed", reason: null, finishedAt: 1 },
+          },
+        },
+      },
+    });
     const file = join(root, "labels.json");
     const label = { runId: "second", category: correction, reason: "Confirmed" };
     for (const invalid of [

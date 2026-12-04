@@ -8,18 +8,21 @@ import {
   type ClassificationRegistry,
 } from "@corvo/qa-engine";
 import {
+  readResultTrace,
   verdictSchema,
   readClassification,
   batchDtoSchema,
   submitBatchSchema,
   type SubmitBatch,
   type BatchDto,
+  type ResultTrace,
   type Verdict,
 } from "@corvo/qa-engine/protocol";
 import { QaDatabase, publicId } from "../db/database";
 import { PgFlowStatus } from "../db/flow-status";
 import { failureCategorySchema } from "@corvo/qa-engine/protocol";
 import { savePgClassificationInTransaction } from "../adapters/pg-classification-store";
+import { buildResultTrace } from "../result-trace";
 
 export const JOB_LEASE_MS = 120_000;
 export interface JobToken {
@@ -282,6 +285,16 @@ export class PgJobQueue {
       );
     });
   }
+  async recordPreparedTrace(job: JobToken, trace: ResultTrace) {
+    this.scoped(job);
+    await this.db.transaction(async (client) => {
+      await lockJob(client, job);
+      await client.query(
+        "UPDATE qa.runs SET metadata=jsonb_set(COALESCE(metadata,'{}'::jsonb),'{resultTrace}',$3::jsonb) WHERE project_id=$1 AND id=$2 AND phase='queued' AND verdict IS NULL",
+        [job.projectId, job.runId, JSON.stringify(trace)]
+      );
+    });
+  }
   async start(job: JobToken) {
     this.scoped(job);
     return this.db.transaction(async (client) => {
@@ -451,22 +464,60 @@ export class PgJobQueue {
       retry_of: string | null;
       verdict: string;
       verified_revision: string | null;
-      retries: number;
+      flow: string;
+      batch_id: string;
+      request: SubmitBatch;
+      prior_trace: unknown;
     }>(
-      "SELECT j.attempts,j.retry_of,j.verified_revision,r.verdict,(s.response->'request'->>'retries')::int AS retries FROM qa.jobs j JOIN qa.runs r ON r.project_id=j.project_id AND r.id=j.run_id JOIN qa.server_submissions s ON s.project_id=r.project_id AND s.batch_id=r.batch_id WHERE j.project_id=$1 AND j.id=$2",
+      `SELECT j.attempts,j.retry_of,j.verified_revision,r.verdict,r.flow,r.batch_id,
+        s.response->'request' AS request,r.metadata->'resultTrace' AS prior_trace
+        FROM qa.jobs j JOIN qa.runs r ON r.project_id=j.project_id AND r.id=j.run_id
+        JOIN qa.server_submissions s ON s.project_id=r.project_id AND s.batch_id=r.batch_id
+        WHERE j.project_id=$1 AND j.id=$2`,
       [job.projectId, job.jobId]
     );
     const row = rows[0]!;
-    if (row.attempts === 0 && row.retries !== 0 && ["failed", "error"].includes(row.verdict)) {
+    if (
+      row.attempts === 0 &&
+      row.request?.retries !== 0 &&
+      ["failed", "error"].includes(row.verdict)
+    ) {
       const existing = await client.query(
         "SELECT id FROM qa.jobs WHERE project_id=$1 AND retry_of=$2",
         [job.projectId, job.runId]
       );
       if (!existing.rowCount) {
         const id = randomUUID();
+        const request = row.request;
+        const prior = readResultTrace(row.prior_trace);
+        const trace =
+          prior.status === "recorded" &&
+          prior.trace.projectId === job.projectId &&
+          prior.trace.attemptId === job.runId
+            ? prior.trace
+            : undefined;
+        const resultTrace = buildResultTrace({
+          projectId: job.projectId,
+          flow: row.flow,
+          plan: trace,
+          attemptId: id,
+          started: false,
+          retryOf: job.runId,
+          batchId: row.batch_id,
+          target: request?.target,
+          commit: request?.commit,
+          context: request?.runContext,
+          parameters: { runtime: request?.runtime, modelAccess: request?.modelAccess },
+        });
         await client.query(
-          "INSERT INTO qa.runs(project_id,id,batch_id,flow,started_at,metadata) SELECT project_id,$3,batch_id,flow,extract(epoch FROM clock_timestamp())*1000,jsonb_build_object('retryOf',id) FROM qa.runs WHERE project_id=$1 AND id=$2",
-          [job.projectId, job.runId, id]
+          "INSERT INTO qa.runs(project_id,id,batch_id,flow,started_at,metadata) VALUES($1,$2,$3,$4,extract(epoch FROM clock_timestamp())*1000,$5)",
+          [
+            job.projectId,
+            id,
+            row.batch_id,
+            row.flow,
+            { retryOf: job.runId, attempt: 2, resultTrace },
+          ]
         );
         await client.query(
           "INSERT INTO qa.jobs(project_id,id,run_id,attempts,retry_of) VALUES($1,$2,$3,1,$4)",

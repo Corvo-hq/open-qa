@@ -98,6 +98,7 @@ class SequentialIds implements IdGen {
 
 interface Setup {
   flow?: Partial<FlowInput>;
+  suite?: unknown;
   turns?: TurnScript[];
   expects?: ExpectResponse[][];
   onToolCall?: ScriptedToolHandler;
@@ -133,10 +134,46 @@ function setup(options: Setup = {}) {
     eventGraceMs: 0,
     ...options.deps,
   };
-  const plan = compile(parseFlow({ ...baseFlow, ...options.flow }));
+  const plan = compile(parseFlow({ ...baseFlow, ...options.flow }, {}, options.suite));
   return { plan, deps, clock, executor, stages, leases, hooks, runtime, store };
 }
 type Fixture = ReturnType<typeof setup>;
+
+it("provides only the full covered criteria to the independent judge", async () => {
+  const complete = vi.fn<IndependentModel["complete"]>(async ({ input }) => ({
+    text: JSON.stringify({ nonce: input.nonce, pass: true, confidence: 1, reason: "Visible" }),
+    source: "fake-model",
+  }));
+  const suite = {
+    acceptance: [
+      {
+        id: "visible",
+        text: "Payment summary is visible.\nIt includes the full amount.",
+        source: "custom:reference",
+      },
+      { id: "separate", text: "Audit entry exists." },
+    ],
+  };
+  const f = setup({
+    flow: { covers: ["visible"], steps: [{ id: "read", do: "Read", judge: "Summary is visible" }] },
+    suite,
+    deps: { judge: new ModelJudge({ complete }), retries: 0 },
+  });
+  const connect = f.deps.connectStage;
+  f.deps.connectStage = (handle) =>
+    Object.assign(connect(handle), {
+      captureEvidence: async () => ({
+        views: [
+          { view: "visitor.web", text: "Payment summary", truncated: false, unavailable: false },
+        ],
+      }),
+    });
+  expect((await runFlow(f.plan, f.deps)).verdict).toBe("passed");
+  expect(complete.mock.calls[0]?.[0].input.evidence).toMatchObject({
+    acceptance: [{ id: "visible", text: suite.acceptance[0].text }],
+  });
+  expect(complete.mock.calls[0]?.[0].input.evidence).not.toHaveProperty("acceptance.0.source");
+});
 
 it.each([true, false, "malformed"] as const)(
   "judges frozen step observations independently of actor success (%s)",
