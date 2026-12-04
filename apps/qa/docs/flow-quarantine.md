@@ -146,11 +146,12 @@ to save that subset independently. A failed metadata write never counts as a
 successful policy application; blocked artifacts expose no report/share location.
 
 Both list and release print the latest saved repeat, target, time, pass rate and
-individual classifications. A qualifying trial group automatically releases an existing
-quarantine and resets the streak. Every outcome in the first and final pass-rate denominators
-must pass, and the final denominator must reach `minimumPassedTrials` (default 3). This applies
-to overdue quarantines and legacy quarantines without an entry receipt. The pass count can
-indicate improved reliability while the underlying cause remains. `quarantine release`
+individual classifications. A qualifying trial group automatically releases a quarantine that
+was present at the start of the group and resets the streak. Every outcome in the first and final
+pass-rate denominators must pass, and the final denominator must reach `minimumPassedTrials`
+(default 3). This applies to overdue quarantines and legacy quarantines without an entry
+receipt. The pass count can indicate improved reliability while the underlying cause remains.
+`quarantine release`
 applies the same check to a named trial group and records an optional `--reason`.
 See [quarantine audit and policy](results.md#audit-quarantine-releases).
 There is no dashboard mutation UI in the read-only QA Studio,

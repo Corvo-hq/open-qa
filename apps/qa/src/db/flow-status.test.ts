@@ -512,6 +512,9 @@ describe("persistent flow quarantine", () => {
         },
       });
       expect((await a.pool.query("SELECT * FROM qa.quarantine_notifications")).rowCount).toBe(1);
+      expect(await store().quarantineHistory("smoke")).toMatchObject([
+        { action: "quarantine-entered", generation: 1 },
+      ]);
       await repeat({ cli: true });
       expect(await runs.listRuns(20)).toHaveLength(9);
       const audit = new PgTrialAudit(a, "project");
@@ -537,35 +540,23 @@ describe("persistent flow quarantine", () => {
       expect(await store().get("smoke")).toMatchObject({ status: "active", flakyStreak: 0 });
       expect(lines).toContain("  smoke · quarantine released automatically");
       const receipts = await store().quarantineHistory("smoke");
-      expect(receipts).toHaveLength(3);
-      expect(receipts).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            mode: "automatic",
-            decision: "generation-mismatch",
-            evidence: { groupId: beforeQuarantine!.groupId },
-          }),
-          expect.objectContaining({
-            action: "quarantine-release",
-            mode: "automatic",
-            decision: "released",
-            reason: null,
-            legacy: false,
-            overdue: false,
-            dbUser: (await a.pool.query("SELECT session_user AS name")).rows[0]!.name,
-            host: hostname(),
-            evidence: { groupId: evidence!.groupId },
-            conditions: expect.objectContaining({
-              trials: expect.objectContaining({
-                firstPassed: 3,
-                firstEligible: 3,
-                finalPassed: 3,
-                finalEligible: 3,
-              }),
-            }),
-          }),
-        ])
-      );
+      expect(receipts).toMatchObject([
+        { action: "quarantine-entered", generation: 1 },
+        {
+          action: "quarantine-release",
+          mode: "automatic",
+          decision: "released",
+          reason: null,
+          legacy: false,
+          overdue: false,
+          dbUser: (await a.pool.query("SELECT session_user AS name")).rows[0]!.name,
+          host: hostname(),
+          evidence: { groupId: evidence!.groupId },
+          conditions: {
+            trials: { firstPassed: 3, firstEligible: 3, finalPassed: 3, finalEligible: 3 },
+          },
+        },
+      ]);
       const after = await postgresNow(a.pool);
       for (const { at } of receipts as { at: number }[]) {
         expect(at).toBeGreaterThanOrEqual(before);

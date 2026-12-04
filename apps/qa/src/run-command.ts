@@ -347,7 +347,7 @@ export async function runCommand(
       await localAudit?.append(groupId, receipt);
     };
     let group: TrialGroup | undefined;
-    let repeatSawQuarantine = false;
+    let quarantinedAtGroupStart = false;
     const trials = plans.flatMap((plan) =>
       Array.from({ length: repeat }, (_, index) => ({ plan, index: index + 1 }))
     );
@@ -381,7 +381,7 @@ export async function runCommand(
       const caseId = resultCaseId(snapshot.projectId, plan.traceability?.caseId ?? plan.key);
       if (audit && !group) {
         const state = await flowStatus?.get(plan.key);
-        repeatSawQuarantine = state?.status === "quarantined";
+        quarantinedAtGroupStart = state?.status === "quarantined";
         const { expiresAfterHours, evidenceMaxAgeHours, minimumPassedTrials, flakyStreak } =
           config.quarantine ?? quarantinePolicySchema.parse({});
         group = redactor.json({
@@ -640,7 +640,6 @@ export async function runCommand(
         result = await engine.run(plan, signal).then(
           async (completed) => {
             await recordTrial(completed);
-            repeatSawQuarantine ||= completed.quarantined;
             if (group && index === group.planned) {
               await appendTrialReceipt(group.groupId, {
                 kind: "group-finished",
@@ -754,7 +753,7 @@ export async function runCommand(
           history = await audit!.get(group.groupId);
         }
         if (history) printTrial(summarizeTrial(history), output);
-        if (database && flowStatus instanceof PgFlowStatus && repeatSawQuarantine) {
+        if (database && flowStatus instanceof PgFlowStatus && quarantinedAtGroupStart) {
           const decision = await flowStatus.autoRelease(group.flow, {
             groupId: group.groupId,
             generation: group.generation ?? -1,
