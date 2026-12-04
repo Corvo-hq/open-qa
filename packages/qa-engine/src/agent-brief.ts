@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { CompiledStep, ExecutionLane, ExecutionPlan } from "./execution-plan";
 
 export interface AgentBriefInput {
@@ -55,4 +56,3 @@ export function buildStepInstruction(
 function section(title: string, body: string): string {
   return `## ${title}\n\n${body.trim()}`;
 }
-import { createHash } from "node:crypto";
