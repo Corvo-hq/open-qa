@@ -52,7 +52,7 @@ export function captureExecutionSnapshot(input: {
   definitions: LoadedFlow["definitions"];
   plan: ExecutionPlan;
   targetName: string;
-  runtime: "claude-code" | "codex";
+  runtime: "claude-code" | "codex" | "pi";
   retries: 0 | 1;
   placement?: "local-host" | "e2b";
   agentAt?: "host" | "stage";
@@ -77,8 +77,9 @@ export function captureExecutionSnapshot(input: {
     Object.entries(plan.views).flatMap(([view, spec]) => (spec.device ? [[view, spec.device]] : []))
   );
   const hasDevice = Object.keys(webDevices).length > 0;
+  const schemaVersion = hasDevice || input.runtime === "pi" ? 8 : 7;
   const snapshot = executionSnapshotSchema.parse({
-    schemaVersion: hasDevice ? 8 : 7,
+    schemaVersion,
     capturedAt: Date.now(),
     projectId: config.projectId,
     timeZone: zone,
@@ -119,7 +120,7 @@ export function captureExecutionSnapshot(input: {
       },
     },
     observed: {
-      ...(hasDevice && { browserViews: [] }),
+      ...(schemaVersion === 8 && { browserViews: [] }),
       runtime: null,
       modelAccess: null,
       credentialSource: null,

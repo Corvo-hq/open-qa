@@ -163,6 +163,7 @@ const executionSnapshotV7Schema = executionSnapshotV6Schema.extend({
 const executionSnapshotV8Schema = executionSnapshotV7Schema.extend({
   schemaVersion: z.literal(8),
   declared: executionSnapshotV7Schema.shape.declared.extend({
+    runtime: z.enum(["claude-code", "codex", "pi"]),
     webDevices: z.record(z.string(), webDeviceSchema).optional(),
   }),
   observed: executionSnapshotV7Schema.shape.observed.extend({
