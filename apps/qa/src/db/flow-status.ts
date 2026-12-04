@@ -1,5 +1,6 @@
 import type { PoolClient } from "pg";
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import {
   acceptance,
@@ -20,9 +21,9 @@ import {
   classificationFlakinessSchema,
   taxonomyIdentitySchema,
 } from "@corvo/qa-engine/protocol";
-import { QaDatabase, publicId, assertPostgresText } from "./database";
+import { QaDatabase, publicId, assertPostgresText, postgresAuditIdentity } from "./database";
 import { readTrialHistory } from "./trial-audit";
-import { summarizeTrial } from "../trial-audit";
+import { summarizeTrial, type TrialGroup } from "../trial-audit";
 import { resultCaseId } from "../result-trace";
 
 const flowKey = z
@@ -73,6 +74,8 @@ const quarantineEntrySchema = z.strictObject({
   action: z.literal("quarantine-entered"),
   generation: z.number().int().positive(),
   actor: z.literal("open-qa"),
+  dbUser: actorSchema.optional(),
+  host: z.string().optional(),
   at: z.number(),
   expiresAt: z.number(),
   owner: z.string().nullable(),
@@ -193,6 +196,7 @@ export class PgFlowStatus implements FlowStatusStore, FlowLifecycleStore {
         action: "quarantine-entered",
         generation,
         actor: "open-qa",
+        ...(await postgresAuditIdentity(client)),
         at,
         expiresAt: at + policy.expiresAfterHours * 3600000,
         owner,
@@ -241,19 +245,27 @@ export class PgFlowStatus implements FlowStatusStore, FlowLifecycleStore {
       const current = rows[0];
       const at = Date.now();
       const policy = quarantinePolicySchema.parse(input.policy);
+      const identity = await postgresAuditIdentity(client);
+      const { minimumPassedTrials, evidenceMaxAgeHours, expiresAfterHours, flakyStreak } = policy;
+      const expectedGroupPolicy = {
+        minimumPassedTrials,
+        evidenceMaxAgeHours,
+        expiresAfterHours,
+        flakyStreak,
+      };
+      let groupPolicy: TrialGroup["quarantinePolicy"];
       const write = (decision: string) =>
         this.appendDecision(client, flow, `release:${randomUUID()}`, {
           schemaVersion: 1,
           action: "quarantine-release",
           at,
           actor: input.actor,
+          ...identity,
           reason: input.reason,
           generation: input.generation,
           evidence: { groupId: input.groupId },
-          policy: {
-            evidenceMaxAgeHours: policy.evidenceMaxAgeHours,
-            minimumPassedTrials: policy.minimumPassedTrials,
-          },
+          policy,
+          groupPolicy: groupPolicy ?? null,
           decision,
         });
       const deny = async (reason: string) => {
@@ -275,6 +287,7 @@ export class PgFlowStatus implements FlowStatusStore, FlowLifecycleStore {
       const history = await readTrialHistory(client, this.projectId, input.groupId);
       if (!history) return deny("missing-trial-group");
       const { group } = history;
+      groupPolicy = group.quarantinePolicy;
       if (
         group.flow !== flow ||
         group.generation !== input.generation ||
@@ -286,6 +299,8 @@ export class PgFlowStatus implements FlowStatusStore, FlowLifecycleStore {
         (input.targetRevision !== undefined && input.targetRevision !== group.targetRevision)
       )
         return deny("trial-conditions-mismatch");
+      if (!isDeepStrictEqual(groupPolicy, expectedGroupPolicy))
+        return deny("trial-policy-mismatch");
       const summary = summarizeTrial(history);
       if (
         group.startedAt < entry.data.at ||

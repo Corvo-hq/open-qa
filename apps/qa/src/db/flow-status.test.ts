@@ -17,7 +17,7 @@ import type { Classification } from "@corvo/qa-engine/protocol";
 import { FakeExecutor, FakeStage, MemoryRunStore, ScriptedRuntime } from "@corvo/qa-engine/testing";
 import { createEngine } from "../engine";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { runCommand } from "../run-command";
 import { lifecycleCommand } from "../lifecycle-command";
@@ -89,6 +89,12 @@ async function releaseEvidence(flow = "public-site.home") {
     planned: 3,
     startedAt: now,
     environment: {},
+    quarantinePolicy: {
+      flakyStreak: 3,
+      expiresAfterHours: 720,
+      evidenceMaxAgeHours: 168,
+      minimumPassedTrials: 3,
+    },
   });
   for (let index = 1; index <= 3; index++) {
     const attemptId = `evidence-${generation}-${index}`;
@@ -473,6 +479,12 @@ describe("persistent flow quarantine", () => {
       ok: false,
       reason: "trial-conditions-mismatch",
     });
+    await expect(
+      store().release(flow, {
+        ...input,
+        policy: { ...input.policy, minimumPassedTrials: 1 },
+      })
+    ).resolves.toEqual({ ok: false, reason: "trial-policy-mismatch" });
     const outcomes = await Promise.all([
       store().release(flow, input),
       store(b).release(flow, input),
@@ -486,16 +498,30 @@ describe("persistent flow quarantine", () => {
     });
     expect(await store().quarantineHistory(flow)).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ action: "quarantine-entered", generation: 1 }),
+        expect.objectContaining({
+          action: "quarantine-entered",
+          generation: 1,
+          dbUser: expect.any(String),
+          host: hostname(),
+        }),
         expect.objectContaining({
           action: "quarantine-release",
           generation: 1,
           actor: "qa-operator",
+          dbUser: expect.any(String),
+          host: hostname(),
           reason: input.reason,
           decision: "released",
           evidence: { groupId: input.groupId },
+          policy: input.policy,
+          groupPolicy: expect.objectContaining({ minimumPassedTrials: 3 }),
         }),
         expect.objectContaining({ action: "quarantine-release", decision: "unauthorized" }),
+        expect.objectContaining({
+          decision: "trial-policy-mismatch",
+          policy: { ...input.policy, minimumPassedTrials: 1 },
+          groupPolicy: expect.objectContaining({ minimumPassedTrials: 3 }),
+        }),
       ])
     );
     await expect(a.pool.query("UPDATE qa.trial_groups SET document='{}'")).rejects.toThrow(

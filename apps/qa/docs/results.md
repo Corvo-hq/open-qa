@@ -189,7 +189,8 @@ open-qa judge review '<attempt-id>' '<event-seq>' --root .qa \
 
 Use `--postgres --project '<project-id>'` to review a PostgreSQL attempt. Set `judgeReviewers`
 in the QA configuration to authorize the OS accounts that can append reviews. A review stores
-the actor, timestamp, verdict and reason against an existing judge event. CTRF retains
+the actor, host, timestamp, verdict and reason against an existing judge event. PostgreSQL
+review receipts also record the connection's `session_user`. CTRF retains
 the model's original verdict and the review history next to the latest human verdict.
 Human review leaves the run's recorded outcome, original evidence and release statistics intact.
 
@@ -208,9 +209,11 @@ subtotal. The audit flags unavailable usage or costs, including subscription bil
 ## Audit quarantine releases
 
 Configure the policy in the QA configuration. The release allowlist is empty by default.
-The application uses the OS account for the CLI and the project's database connection.
-Restrict write access to the project configuration, local run directory and database
-credentials to trusted operators.
+The CLI supplies the self-declared actor from its OS account and records its hostname.
+PostgreSQL receipts also record the connection's `session_user`. Database credentials define
+the trust boundary for PostgreSQL operations. The local configuration supplies the actor
+allowlists and the policy. Restrict database credentials, configuration and local run directory
+write access to trusted operators.
 
 ```yaml
 judgeReviewers: [qa-operator]
@@ -236,7 +239,10 @@ open-qa quarantine release checkout.reserve --root .qa --generation 1 \
 The release checks for a complete, fresh repeat from the named generation, the current flow
 revision and matching target. It requires at least the configured minimum and a clean first
 and final pass in every planned trial under comparable conditions. The database saves the
-decision and applies an approved release in one transaction. Expired quarantines stay visible
+decision and applies an approved release in one transaction. Release receipts include the
+current policy and the group's recorded policy when available. The flaky streak threshold,
+expiration window, evidence age limit and minimum pass count must match the group's policy.
+Expired quarantines stay visible
 and deny release. A generation that predates audited entries is still visible in the main
 quarantine listing and release attempts record `missing-quarantine-entry`.
 Quarantined flows can continue running. Their outcomes and affected acceptance criteria

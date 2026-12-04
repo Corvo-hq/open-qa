@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { readdir } from "node:fs/promises";
+import { hostname } from "node:os";
 import { join } from "node:path";
 import { appendAuditFile, readAuditFile } from "./adapters/file-trial-audit";
 import { assertDirectory, ensureDirectory, hasCode } from "./adapters/local-files";
 import { judgeReviewSchema, type JudgeReview } from "./attempt-audit";
-import { assertPostgresText, type QaDatabase } from "./db/database";
+import { assertPostgresText, postgresAuditIdentity, type QaDatabase } from "./db/database";
 import { publicId } from "./public-id";
 
 function reviewDirectory(root: string, project: string, attempt: string) {
@@ -21,15 +22,21 @@ export async function recordJudgeReview(
   const review = judgeReviewSchema.parse(decision);
   const key = `judge:${randomUUID()}`;
   if (db) {
-    assertPostgresText(review);
-    await db.pool.query(
-      "INSERT INTO qa.audit_decisions(project_id,subject,key,document) VALUES($1,$2,$3,$4)",
-      [publicId.parse(project), `attempt:${publicId.parse(attempt)}`, key, review]
-    );
+    await db.transaction(async (client) => {
+      const receipt = { ...review, ...(await postgresAuditIdentity(client)) };
+      assertPostgresText(receipt);
+      await client.query(
+        "INSERT INTO qa.audit_decisions(project_id,subject,key,document) VALUES($1,$2,$3,$4)",
+        [publicId.parse(project), `attempt:${publicId.parse(attempt)}`, key, receipt]
+      );
+    });
   } else {
     const directory = reviewDirectory(root, project, attempt);
     await ensureDirectory(directory);
-    await appendAuditFile(join(directory, key.replace(":", "-") + ".json"), review);
+    await appendAuditFile(join(directory, key.replace(":", "-") + ".json"), {
+      ...review,
+      host: hostname(),
+    });
   }
 }
 

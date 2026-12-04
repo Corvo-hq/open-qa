@@ -31,6 +31,8 @@ export const judgeReviewSchema = z.strictObject({
   schemaVersion: z.literal(1),
   eventSeq: z.number().int().positive(),
   actor: z.string().min(1).max(200),
+  dbUser: z.string().optional(),
+  host: z.string().optional(),
   at: z.number().nonnegative(),
   reason: z.string().trim().min(1).max(500),
   verdict: judgeVerdict,

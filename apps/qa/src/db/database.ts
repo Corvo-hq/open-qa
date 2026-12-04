@@ -1,3 +1,4 @@
+import { hostname } from "node:os";
 import { fileURLToPath } from "node:url";
 import { Pool, type PoolClient, type PoolConfig } from "pg";
 import { drizzle } from "drizzle-orm/node-postgres";
@@ -5,6 +6,11 @@ import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { z } from "zod";
 
 export { publicId } from "../public-id";
+export async function postgresAuditIdentity(client: PoolClient) {
+  const { rows } = await client.query<{ dbUser: string }>('SELECT session_user AS "dbUser"');
+  return { dbUser: rows[0]!.dbUser, host: hostname() };
+}
+
 export function assertPostgresText(value: unknown): void {
   if (typeof value === "string" && value.includes("\0"))
     throw new Error("QA PostgreSQL text and JSON must not contain NUL characters");
