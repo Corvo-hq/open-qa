@@ -204,7 +204,11 @@ The audit records the independent review's own status and agent failure classifi
 The report and CTRF extension present usage by main, heal, judge, reviewer and classifier.
 They include available resolved model details, seed support, prompt or rubric identifiers,
 token counts and billing evidence. Prompt hashes cover the fixed instructions. Expanded
-prompts and credential values are excluded. The known dollar amount can be a partial
+prompts and credential values are excluded. An integer seed is the value reported by the adapter. `unsupported` means the
+execution adapter has no seed control, as with the Claude Code, Codex and native
+Pi adapters. `unknown` means the adapter could not establish the effective seed
+or seed support, as with a LiteLLM response that lacks that information. The
+known dollar amount can be a partial
 subtotal. The audit flags unavailable usage or costs, including subscription billing.
 `e2bMinutes` appears only when the executor reports an E2B measurement.
 

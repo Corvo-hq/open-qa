@@ -194,6 +194,7 @@ export class IndependentModelCaller implements IndependentModel {
               ? this.options.redactor.text(responseFields.model).slice(0, 200)
               : null,
             ...(deployment && { deployment: this.options.redactor.text(deployment).slice(0, 200) }),
+            // The gateway does not report the effective route's seed or seed capability.
             seed: "unknown" as const,
             parameters: { gateway: "litellm", requestedModel: this.options.model, imageFallback },
             billingVersion: known
