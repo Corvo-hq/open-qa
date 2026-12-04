@@ -20,6 +20,7 @@ import {
   failureCategorySchema,
   classificationFlakinessSchema,
   taxonomyIdentitySchema,
+  type JsonObject,
 } from "@corvo/qa-engine/protocol";
 import { QaDatabase, publicId, assertPostgresText, postgresAuditContext } from "./database";
 import { readTrialHistory } from "./trial-audit";
@@ -252,20 +253,30 @@ export class PgFlowStatus implements FlowStatusStore, FlowLifecycleStore {
         expiresAfterHours,
         flakyStreak,
       };
-      let groupPolicy: TrialGroup["quarantinePolicy"];
-      const write = (decision: string) =>
-        this.appendDecision(client, flow, `release:${randomUUID()}`, {
-          schemaVersion: 1,
-          action: "quarantine-release",
-          actor: input.actor,
-          ...identity,
-          reason: input.reason,
+      const reason = Array.from(input.reason.trim());
+      const conditions: JsonObject = {
+        requested: {
           generation: input.generation,
-          evidence: { groupId: input.groupId },
-          policy,
-          groupPolicy: groupPolicy ?? null,
-          decision,
-        });
+          caseId: input.caseId ?? null,
+          revision: input.revision ?? null,
+          ...(input.targetRevision !== undefined && { targetRevision: input.targetRevision }),
+        },
+        current: current ? { status: current.status, generation: current.generation } : null,
+      };
+      const receipt = {
+        schemaVersion: 1,
+        action: "quarantine-release",
+        actor: input.actor,
+        ...identity,
+        reason: reason.slice(0, 500).join("") || null,
+        generation: input.generation,
+        evidence: { groupId: input.groupId },
+        conditions,
+        policy,
+        groupPolicy: null as NonNullable<TrialGroup["quarantinePolicy"]> | null,
+      };
+      const write = (decision: string) =>
+        this.appendDecision(client, flow, `release:${randomUUID()}`, { ...receipt, decision });
       const deny = async (reason: string) => {
         await write(reason);
         return { ok: false as const, reason };
@@ -273,7 +284,7 @@ export class PgFlowStatus implements FlowStatusStore, FlowLifecycleStore {
       if (!policy.releaseActors.includes(input.actor)) return deny("unauthorized");
       if (!current || current.status !== "quarantined") return deny("not-quarantined");
       if (current.generation !== input.generation) return deny("generation-mismatch");
-      if (!input.reason.trim() || input.reason.length > 500 || !input.groupId)
+      if (!reason.length || reason.length > 500 || !input.groupId)
         return deny("missing-reason-or-evidence");
       const entryResult = await client.query<{ document: unknown }>(
         "SELECT document FROM qa.audit_decisions WHERE project_id=$1 AND subject=$2 AND key=$3",
@@ -281,25 +292,50 @@ export class PgFlowStatus implements FlowStatusStore, FlowLifecycleStore {
       );
       const entry = quarantineEntrySchema.safeParse(entryResult.rows[0]?.document);
       if (!entry.success) return deny("missing-quarantine-entry");
+      conditions.entry = {
+        caseId: entry.data.caseId,
+        revision: entry.data.revision,
+        target: entry.data.target,
+        at: entry.data.at,
+        expiresAt: entry.data.expiresAt,
+      };
       if (entry.data.expiresAt <= at) return deny("quarantine-expired");
       const history = await readTrialHistory(client, this.projectId, input.groupId);
       if (!history) return deny("missing-trial-group");
       const { group } = history;
-      groupPolicy = group.quarantinePolicy;
-      if (
-        group.flow !== flow ||
-        group.generation !== input.generation ||
-        group.caseId !== entry.data.caseId ||
-        group.caseId !== input.caseId ||
-        group.caseRevision !== input.revision ||
-        !entry.data.target ||
-        group.target !== entry.data.target ||
-        (input.targetRevision !== undefined && input.targetRevision !== group.targetRevision)
-      )
-        return deny("trial-conditions-mismatch");
-      if (!isDeepStrictEqual(groupPolicy, expectedGroupPolicy))
+      receipt.groupPolicy = group.quarantinePolicy ?? null;
+      conditions.group = {
+        flow: group.flow,
+        generation: group.generation,
+        caseId: group.caseId,
+        revision: group.caseRevision,
+        target: group.target,
+        targetRevision: group.targetRevision,
+        startedAt: group.startedAt,
+        planned: group.planned,
+      };
+      const matches = {
+        flow: group.flow === flow,
+        generation: group.generation === input.generation,
+        entryCaseId: group.caseId === entry.data.caseId,
+        requestedCaseId: group.caseId === input.caseId,
+        revision: group.caseRevision === input.revision,
+        target: Boolean(entry.data.target) && group.target === entry.data.target,
+        ...(input.targetRevision !== undefined && {
+          targetRevision: input.targetRevision === group.targetRevision,
+        }),
+      };
+      conditions.matches = matches;
+      if (!Object.values(matches).every(Boolean)) return deny("trial-conditions-mismatch");
+      if (!isDeepStrictEqual(receipt.groupPolicy, expectedGroupPolicy))
         return deny("trial-policy-mismatch");
       const summary = summarizeTrial(history);
+      conditions.trials = {
+        finishedAt: summary.finishedAt,
+        firstPassed: summary.first.passed,
+        finalPassed: summary.final.passed,
+        comparable: summary.confidence.comparable,
+      };
       if (
         group.startedAt < entry.data.at ||
         group.startedAt > at ||

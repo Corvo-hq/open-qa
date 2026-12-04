@@ -559,6 +559,12 @@ describe("persistent flow quarantine", () => {
       ok: false,
       reason: "generation-mismatch",
     });
+    const reasonLimit = "測".repeat(499) + "🧪";
+    for (const reason of ["   ", `  ${reasonLimit}x  `])
+      await expect(store().release(flow, { ...input, reason })).resolves.toEqual({
+        ok: false,
+        reason: "missing-reason-or-evidence",
+      });
     await expect(store().release(flow, { ...input, groupId: "missing" })).resolves.toMatchObject({
       ok: false,
       reason: "missing-trial-group",
@@ -607,6 +613,22 @@ describe("persistent flow quarantine", () => {
           groupPolicy: expect.objectContaining({ minimumPassedTrials: 3 }),
         }),
         expect.objectContaining({ action: "quarantine-release", decision: "unauthorized" }),
+        expect.objectContaining({ decision: "missing-reason-or-evidence", reason: null }),
+        expect.objectContaining({ decision: "missing-reason-or-evidence", reason: reasonLimit }),
+        expect.objectContaining({
+          decision: "trial-conditions-mismatch",
+          conditions: expect.objectContaining({
+            requested: expect.objectContaining({ caseId: input.caseId, revision: "b".repeat(64) }),
+            entry: expect.objectContaining({ caseId: input.caseId, target: "local" }),
+            group: expect.objectContaining({ revision: input.revision, target: "local" }),
+            matches: expect.objectContaining({
+              entryCaseId: true,
+              requestedCaseId: true,
+              revision: false,
+              target: true,
+            }),
+          }),
+        }),
         expect.objectContaining({
           decision: "trial-policy-mismatch",
           policy: { ...input.policy, minimumPassedTrials: 1 },
