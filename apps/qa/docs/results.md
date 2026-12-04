@@ -228,6 +228,10 @@ the trust boundary for PostgreSQL operations. The local configuration supplies t
 allowlists and the policy. Restrict database credentials, configuration and local run directory
 write access to trusted operators.
 
+Append-only triggers reject row updates and deletes on PostgreSQL audit tables.
+Database roles with `TRUNCATE` or permission to disable triggers can bypass these
+protections. Reserve those privileges for trusted database maintenance roles.
+
 ```yaml
 judgeReviewers: [qa-operator]
 quarantine:
