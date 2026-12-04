@@ -205,26 +205,28 @@ export function createCli(
   }
   const quarantine = cli.command("quarantine").description("Manage PostgreSQL flow quarantine");
   for (const action of ["list", "release"] as const) {
-    quarantine
+    const command = quarantine
       .command(action === "release" ? "release <flow>" : "list")
       .option("--root <directory>", ".qa configuration directory")
-      .option("--project <id>", "QA project ID (or QA_PROJECT_ID)")
-      .option("--generation <number>", "Quarantine generation to release")
-      .option("--reason <text>", "Reason for releasing")
-      .option("--group <id>", "Trial group providing release evidence")
-      .option("--flow <key>", "Show audit decisions for a flow")
-      .action(async (...args: unknown[]) => {
-        const { tsImport } = await import("tsx/esm/api");
-        const { quarantineCommand } = (await tsImport(
-          "./quarantine-command.ts",
-          import.meta.url
-        )) as typeof import("./quarantine-command.ts");
-        process.exitCode = await quarantineCommand(
-          action,
-          action === "release" ? String(args[0]) : undefined,
-          args[action === "release" ? 1 : 0] as Parameters<typeof quarantineCommand>[2]
-        );
-      });
+      .option("--project <id>", "QA project ID (or QA_PROJECT_ID)");
+    if (action === "list") command.option("--flow <key>", "Show audit decisions for a flow");
+    else
+      command
+        .option("--generation <number>", "Quarantine generation to release")
+        .option("--reason <text>", "Reason for releasing")
+        .option("--group <id>", "Trial group providing release evidence");
+    command.action(async (...args: unknown[]) => {
+      const { tsImport } = await import("tsx/esm/api");
+      const { quarantineCommand } = (await tsImport(
+        "./quarantine-command.ts",
+        import.meta.url
+      )) as typeof import("./quarantine-command.ts");
+      process.exitCode = await quarantineCommand(
+        action,
+        action === "release" ? String(args[0]) : undefined,
+        args[action === "release" ? 1 : 0] as Parameters<typeof quarantineCommand>[2]
+      );
+    });
   }
   const trial = cli.command("trial").description("Read the immutable repeat history");
   for (const action of ["list", "show"] as const) {

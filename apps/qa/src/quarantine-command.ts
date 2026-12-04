@@ -54,7 +54,11 @@ export async function quarantineCommand(
       store = new PgFlowStatus(database, project!);
     }
     if (action === "list") {
-      if (options.flow && store instanceof PgFlowStatus) {
+      if (options.flow !== undefined) {
+        if (!(store instanceof PgFlowStatus)) {
+          output("Quarantine audit history requires PostgreSQL");
+          return 1;
+        }
         for (const decision of await store.quarantineHistory(options.flow))
           output(JSON.stringify(decision));
         return 0;
