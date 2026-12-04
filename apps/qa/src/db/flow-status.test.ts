@@ -196,6 +196,7 @@ type RepeatOptions = {
   count?: number;
   flaky?: boolean;
   failFirst?: boolean;
+  cancelAt?: number;
   cli?: boolean;
   local?: boolean;
   onFirstStage?: () => Promise<void>;
@@ -258,12 +259,14 @@ async function withRepeatFixture(
       count = 3,
       flaky = false,
       failFirst = false,
+      cancelAt,
       cli = false,
       local = false,
       onFirstStage,
     }: RepeatOptions = {}) => {
       let stages = 0;
       let sessions = 0;
+      const controller = new AbortController();
       const executor = new FakeExecutor();
       const provision = executor.provision.bind(executor);
       executor.provision = async (...args) => {
@@ -275,6 +278,7 @@ async function withRepeatFixture(
         classifications,
         ...(!local && { runStore: runs }),
         executor,
+        signal: controller.signal,
         runtime: {
           id: "scripted",
           start(options, signal) {
@@ -301,9 +305,15 @@ async function withRepeatFixture(
         },
         connectStage: () => {
           stages++;
-          return new FakeStage(undefined, [
+          const stage = new FakeStage(undefined, [
             { passed: !(failFirst && stages === 1) && (!flaky || stages % 2 === 0), evidence: {} },
           ]);
+          if (stages === cancelAt)
+            vi.spyOn(stage, "expect").mockImplementation(async () => {
+              controller.abort();
+              throw controller.signal.reason;
+            });
+          return stage;
         },
         output: (line) => lines.push(line),
       };
@@ -315,9 +325,9 @@ async function withRepeatFixture(
       } else {
         await expect(
           runCommand(file, { root, repeat: count, ...(failFirst && { retries: 0 }) }, adapters)
-        ).resolves.toBe(0);
+        ).resolves.toBe(cancelAt === undefined ? 0 : 1);
       }
-      expect(stages).toBe(flaky ? count * 2 : count);
+      expect(stages).toBe(cancelAt ?? (flaky ? count * 2 : count));
     };
     await use({ root, runs, repeat, lines, printed });
   } finally {
@@ -631,6 +641,42 @@ describe("persistent flow quarantine", () => {
           }),
         }),
       ]);
+    });
+  });
+
+  it.each([2, 3])("denies automatic release when trial 2 of %i is canceled", async (count) => {
+    await withRepeatFixture(1, async ({ repeat, lines }) => {
+      await seedLegacyQuarantine();
+      await repeat({ count, cancelAt: 2 });
+
+      const audit = new PgTrialAudit(a, "project");
+      const [group] = await audit.list("smoke");
+      const summary = summarizeTrial((await audit.get(group!.groupId))!);
+      expect(summary).toMatchObject({
+        completed: 2,
+        final: { passed: 1, n: 1 },
+        counts: { canceled: 1, notRun: count - 2 },
+      });
+      expect(await store().get("smoke")).toMatchObject({
+        status: "quarantined",
+        latestRepeat: {
+          requested: count,
+          runs: [
+            expect.objectContaining({ verdict: "passed" }),
+            expect.objectContaining({ verdict: "canceled" }),
+          ],
+        },
+      });
+      expect(await store().quarantineHistory("smoke")).toMatchObject([
+        {
+          mode: "automatic",
+          decision: "trial-incomplete-or-expired",
+          evidence: { groupId: group!.groupId },
+        },
+      ]);
+      expect(lines).toContain(
+        "  smoke · automatic quarantine release denied · trial-incomplete-or-expired"
+      );
     });
   });
 
