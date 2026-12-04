@@ -48,6 +48,26 @@ function start(
   };
 }
 
+it.each([
+  { verdict: "failed", lower: 0, upper: 0.7934507 },
+  { verdict: "passed", lower: 0.2065493, upper: 1 },
+] as const)("reports the 95% Wilson interval for one $verdict trial", ({ verdict, lower, upper }) => {
+  const group = { ...plan("one-trial"), planned: 1 };
+  const attemptId = "only-attempt";
+  const summary = summarizeTrial({
+    group,
+    receipts: [
+      start(group, 1, attemptId),
+      { kind: "attempt-finished", attemptId, at: 12, verdict },
+      { kind: "trial-finished", index: 1, attemptId, quarantined: false },
+    ],
+  });
+  expect(summary.first).toEqual(summary.final);
+  expect(summary.final.n).toBe(1);
+  expect(summary.final.interval?.lower).toBeCloseTo(lower, 6);
+  expect(summary.final.interval?.upper).toBeCloseTo(upper, 6);
+});
+
 it("keeps immutable groups and separates retries, cancellation and an unstarted trial after restarting", async () => {
   const root = await mkdtemp(join(tmpdir(), "qa-trial-audit-"));
   try {
