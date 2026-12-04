@@ -8,7 +8,7 @@ import {
   judgeResultSchema,
   millisecondsSchema,
   runPhaseSchema,
-  usageSchema,
+  tokenUsageSchema,
   verdictSchema,
 } from "./common";
 
@@ -151,7 +151,7 @@ export const runEventSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     ...context,
     kind: z.literal("usage"),
-    ...usageSchema.shape,
+    ...tokenUsageSchema.shape,
     source: z.enum(["main", "heal", "judge", "reviewer"]).optional(),
     billing: z.enum(["subscription", "metered"]).optional(),
   }),

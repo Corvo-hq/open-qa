@@ -71,6 +71,8 @@ export async function assessIndependent<
   redactor: SecretRedactor;
   config: { confidenceThreshold: number; timeoutMs: number; screenshots?: boolean };
   label: string;
+  promptVersion?: string;
+  rubricHash?: string;
   system: string;
   request: JsonObject;
   evidence: JsonObject;
@@ -88,6 +90,8 @@ export async function assessIndependent<
     source: "unavailable",
     confidenceThreshold: config.confidenceThreshold,
     injectionWarnings: warnings,
+    rubricVersion: options.promptVersion ?? null,
+    rubricHash: options.rubricHash ?? null,
   };
   const inconclusive = (reason: string) => ({
     ok: false as const,
@@ -121,7 +125,27 @@ export async function assessIndependent<
     const result = await Promise.race([
       model.complete(
         {
-          onUsage: options.onUsage,
+          onUsage:
+            options.onUsage &&
+            ((usage) =>
+              options.onUsage!({
+                ...usage,
+                model: {
+                  provider: null,
+                  model: null,
+                  seed: "unknown",
+                  billingVersion: null,
+                  ...usage.model,
+                  ...(options.promptVersion && { promptVersion: options.promptVersion }),
+                  ...(options.rubricHash && { promptHash: options.rubricHash }),
+                  parameters: {
+                    ...usage.model?.parameters,
+                    timeoutMs: config.timeoutMs,
+                    confidenceThreshold: config.confidenceThreshold,
+                    screenshots: config.screenshots !== false,
+                  },
+                },
+              })),
           system,
           input,
           responseSchema: z.toJSONSchema(schema) as JsonObject,

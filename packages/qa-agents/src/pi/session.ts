@@ -20,6 +20,8 @@ const toolSchema = z.object({
 });
 const messageSchema = z.object({
   role: z.string(),
+  model: z.string().max(200).optional(),
+  provider: z.string().max(200).optional(),
   stopReason: z.string().optional(),
   errorMessage: z.string().optional(),
   content: z
@@ -275,6 +277,21 @@ export class PiSession implements AgentSession {
             outputTokens: message.usage.output,
             cacheReadTokens: message.usage.cacheRead,
             cacheWriteTokens: message.usage.cacheWrite,
+            model: {
+              provider: this.redact(message.provider ?? this.environment.provider),
+              model: message.model ? this.redact(message.model) : null,
+              ...(this.pendingModelId && {
+                deployment: this.redact(this.pendingModelId).slice(0, 200),
+              }),
+              parameters: { thinking: "off" },
+              seed: "unsupported",
+              billingVersion:
+                this.pendingCost !== undefined
+                  ? "litellm-response-cost-v1"
+                  : costUsd !== undefined
+                    ? "litellm-model-info-v1"
+                    : null,
+            },
             ...(costUsd !== undefined ? { costUsd } : { costUnknown: true as const }),
           })
         )

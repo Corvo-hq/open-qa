@@ -57,6 +57,18 @@ function delay(ms: number): { promise: Promise<void>; cancel(): void } {
 }
 
 export class ClaudeCodeSession implements AgentSession {
+  private resolvedModel: string | null = null;
+  private runtimeVersion: string | null = null;
+  get model() {
+    return {
+      provider: "anthropic",
+      model: this.resolvedModel,
+      seed: "unsupported" as const,
+      billingVersion: this.runtimeVersion
+        ? `claude-code:${this.runtimeVersion}:total_cost_usd`
+        : null,
+    };
+  }
   private readonly queue = new MessageQueue();
   private readonly closedController = new AbortController();
   private readonly exited: Promise<void>;
@@ -80,7 +92,14 @@ export class ClaudeCodeSession implements AgentSession {
     const lines = createInterface({ input: child.stdout });
     lines.on("line", (line) => {
       const message = parseStreamLine(line);
-      if (message) this.queue.push(message);
+      if (message) {
+        if (message.type === "system" && message.subtype === "init") {
+          this.resolvedModel = message.model ? this.redact(message.model) : null;
+          const runtimeVersion = message.claude_code_version ?? message.version;
+          this.runtimeVersion = runtimeVersion ? this.redact(runtimeVersion).slice(0, 100) : null;
+        }
+        this.queue.push(message);
+      }
     });
     const stdoutClosed = new Promise<void>((resolve) => lines.once("close", resolve));
     this.exited = new Promise((resolve) =>

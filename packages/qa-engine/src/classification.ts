@@ -7,6 +7,7 @@ import {
   type FailureCategory,
   type ClassificationRecord,
   type ClassificationCorrection,
+  type Usage,
 } from "./protocol";
 import type { ProjectClassificationRegistry } from "./classification-registry";
 import { loadClassificationRegistry } from "./load-classification-registry";
@@ -16,7 +17,8 @@ export interface Classifier {
   readonly version?: string;
   classify(
     context: { gitDiff: string; failure: string },
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    onUsage?: (usage: Usage) => void
   ): Promise<{
     category: FailureCategory | null;
     confidence: number;
@@ -49,7 +51,8 @@ export async function classifyFailure(
   context: FailureContext,
   model: Classifier,
   signal?: AbortSignal,
-  scope = loadClassificationRegistry().forProject("local")
+  scope = loadClassificationRegistry().forProject("local"),
+  onUsage?: (usage: Usage) => void
 ): Promise<Classification> {
   const taxonomy = { project: scope.project, version: scope.current.version };
   const flakiness = context.sameVersionRetryPassed ? "observed" : "unknown";
@@ -121,10 +124,10 @@ export async function classifyFailure(
       context.gitDiffUnavailableReason ?? "No verified last-passed source diff is available"
     );
   try {
-    const prediction = await model.classify(
-      { gitDiff: context.gitDiff, failure: context.failure },
-      signal
-    );
+    const input = { gitDiff: context.gitDiff, failure: context.failure };
+    const prediction = onUsage
+      ? await model.classify(input, signal, onUsage)
+      : await model.classify(input, signal);
     const { modelVersion, ...result } = rawClassificationPredictionSchema.parse({
       category: prediction.category,
       confidence: prediction.confidence,

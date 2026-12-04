@@ -6,6 +6,7 @@ import type {
   Verdict,
   Finding,
   RunUsage,
+  Usage,
   ResultEvidence,
 } from "../protocol";
 
@@ -23,6 +24,7 @@ export interface FinishRun {
   findings?: Finding[];
   // Merge measured conditions into the existing snapshot at the finish commit point.
   executionObservation?: ExecutionObservation;
+  attemptAudit?: JsonObject;
   verdict: Verdict;
   finishedAt: number;
   reason?: string;
@@ -41,6 +43,7 @@ export interface RunStore {
   // Append atomically; reject duplicate/decreasing seq, decreasing t and writes after finishRun.
   appendEvents(runId: string, events: readonly RunEvent[]): Promise<void>;
   finishRun(runId: string, result: FinishRun): Promise<void>;
+  recordClassifierUsage?(runId: string, samples: readonly Usage[]): Promise<void>;
 }
 export interface ArtifactStore {
   put(runId: string, artifact: Artifact, data: Uint8Array): Promise<void>;

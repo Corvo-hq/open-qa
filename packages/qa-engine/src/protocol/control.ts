@@ -138,6 +138,8 @@ export const openViewResponseSchema = z.strictObject({
   type: z.enum(["page", "rendered"]),
   url: z.url(),
   viewport: dimensionsSchema.optional(),
+  browser: z.string().max(200).optional(),
+  device: z.string().max(200).optional(),
 });
 export const setStepRequestSchema = z.strictObject({
   actor: idSchema,

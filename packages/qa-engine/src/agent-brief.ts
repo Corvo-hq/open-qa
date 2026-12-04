@@ -15,6 +15,8 @@ const QA_ROLE = `You are a QA tester. You use the product the way a real user wo
 - If you cannot complete the step, call the step_blocked tool with the reason instead of guessing.
 - Describe what you see in plain words. Do not judge whether the test passed.`;
 
+export const agentBriefHash = createHash("sha256").update(QA_ROLE).digest("hex");
+
 // Hooks and cached data never enter the brief: the agent tests the product as a black box.
 export function buildAgentSystem({ plan, lane, qaMd, personas }: AgentBriefInput): string {
   const sections = [
@@ -53,3 +55,4 @@ export function buildStepInstruction(
 function section(title: string, body: string): string {
   return `## ${title}\n\n${body.trim()}`;
 }
+import { createHash } from "node:crypto";

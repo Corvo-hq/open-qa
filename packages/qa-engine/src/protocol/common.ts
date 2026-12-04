@@ -26,7 +26,21 @@ export const runPhaseSchema = z.enum([
 ]);
 export type RunPhase = z.infer<typeof runPhaseSchema>;
 
-export const usageSchema = z.strictObject({
+export const usageModelSchema = z.strictObject({
+  provider: z.string().max(200).nullable(),
+  model: z.string().max(200).nullable(),
+  deployment: z.string().max(200).optional(),
+  promptVersion: z.string().max(200).optional(),
+  promptHash: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
+  parameters: jsonObjectSchema.optional(),
+  seed: z.union([z.number().int(), z.enum(["unsupported", "unknown"])]),
+  billingVersion: z.string().max(200).nullable(),
+});
+export type UsageModel = z.infer<typeof usageModelSchema>;
+export const tokenUsageSchema = z.strictObject({
   inputTokens: z.number().int().nonnegative(),
   outputTokens: z.number().int().nonnegative(),
   cacheReadTokens: z.number().int().nonnegative().optional(),
@@ -35,9 +49,16 @@ export const usageSchema = z.strictObject({
   /** At least one metered message could not be priced; costUsd may be a partial subtotal. */
   costUnknown: z.literal(true).optional(),
 });
+export const usageSchema = tokenUsageSchema.extend({
+  model: usageModelSchema.optional(),
+  billingMode: z.enum(["subscription", "metered"]).optional(),
+  costUnknownReason: z
+    .enum(["unpriced", "usage-unavailable", "subscription", "billing-unrecorded"])
+    .optional(),
+});
 export type Usage = z.infer<typeof usageSchema>;
 
-export const runUsageSchema = usageSchema.extend({
+export const runUsageSchema = tokenUsageSchema.extend({
   actions: z.number().int().nonnegative(),
   minutes: z.number().finite().nonnegative(),
   /** Optional E2B adapter measurement; generic consumers report actions and minutes. */

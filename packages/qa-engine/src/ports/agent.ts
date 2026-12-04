@@ -1,4 +1,4 @@
-import type { JsonObject, ModelAccess, ToolResult, Usage } from "../protocol";
+import type { JsonObject, ModelAccess, ToolResult, Usage, UsageModel } from "../protocol";
 
 export type AgentEvent =
   | { kind: "text"; text: string }
@@ -28,6 +28,7 @@ export interface AgentRuntime {
   start(options: AgentStartOptions, signal?: AbortSignal): Promise<AgentSession>;
 }
 export interface AgentSession {
+  readonly model?: UsageModel;
   // Each turn ends with one turn_end and reports usage, including cancellation.
   turn(
     instruction: string,
