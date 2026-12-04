@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { appendAuditFile, readAuditFile } from "./adapters/file-trial-audit";
 import { assertDirectory, ensureDirectory, hasCode } from "./adapters/local-files";
 import { judgeReviewSchema, type JudgeReview } from "./attempt-audit";
-import { assertPostgresText, postgresAuditIdentity, type QaDatabase } from "./db/database";
+import { assertPostgresText, postgresAuditContext, type QaDatabase } from "./db/database";
 import { publicId } from "./public-id";
 
 function reviewDirectory(root: string, project: string, attempt: string) {
@@ -23,7 +23,7 @@ export async function recordJudgeReview(
   const key = `judge:${randomUUID()}`;
   if (db) {
     await db.transaction(async (client) => {
-      const receipt = { ...review, ...(await postgresAuditIdentity(client)) };
+      const receipt = { ...review, ...(await postgresAuditContext(client)) };
       assertPostgresText(receipt);
       await client.query(
         "INSERT INTO qa.audit_decisions(project_id,subject,key,document) VALUES($1,$2,$3,$4)",

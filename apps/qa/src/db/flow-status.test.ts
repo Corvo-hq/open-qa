@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { QaDatabase, migrateQa } from "./database";
+import { QaDatabase, migrateQa, postgresNow } from "./database";
 import { postgresFixture } from "./testing/postgres";
 import { PgFlowStatus } from "./flow-status";
 import { PgResultNotifications } from "../worker/result-notifications";
@@ -68,13 +68,13 @@ const record = (
     quarantine: { target: "local" },
   });
 
-async function releaseEvidence(flow = "public-site.home") {
+async function releaseEvidence(flow = "public-site.home", evidenceAt?: number) {
   const generation = (await store().get(flow))!.generation!;
   const batchId = `release-batch-${generation}`;
   const caseId = resultCaseId("project", flow);
   const groupId = `trial:${batchId}:${caseId}`;
   const audit = new PgTrialAudit(a, "project");
-  const now = Date.now();
+  const now = evidenceAt ?? (await postgresNow(a.pool));
   await audit.create({
     schemaVersion: 1,
     groupId,
@@ -528,35 +528,64 @@ describe("persistent flow quarantine", () => {
       "append-only"
     );
   });
-  it("denies stale evidence and expired quarantine while keeping the flow quarantined", async () => {
+  it("uses the database clock for entry, release and audit under client clock skew", async () => {
     const flow = "public-site.home";
-    await record("one");
-    await record("two");
-    await record("three");
-    const evidence = await releaseEvidence();
-    const clock = vi.spyOn(Date, "now");
+    const before = await postgresNow(a.pool);
+    const clock = vi.spyOn(Date, "now").mockReturnValue(before + 31 * 24 * 3600_000);
     try {
-      const now = Date.now();
-      clock.mockReturnValue(now + 8 * 24 * 3600_000);
-      await expect(store().release(flow, evidence)).resolves.toEqual({
-        ok: false,
-        reason: "trial-incomplete-or-expired",
-      });
-      clock.mockReturnValue(now + 31 * 24 * 3600_000);
-      await expect(store().release(flow, evidence)).resolves.toEqual({
-        ok: false,
-        reason: "quarantine-expired",
-      });
+      await record("one");
+      await record("two");
+      await record("three");
+      const evidence = await releaseEvidence();
+      await expect(store().release(flow, evidence)).resolves.toMatchObject({ ok: true });
     } finally {
       clock.mockRestore();
     }
-    expect(await store().get(flow)).toMatchObject({ status: "quarantined", generation: 1 });
-    expect(await store().quarantineHistory(flow)).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ decision: "trial-incomplete-or-expired" }),
-        expect.objectContaining({ decision: "quarantine-expired" }),
-      ])
+    const after = await postgresNow(a.pool);
+    const receipts = (await store().quarantineHistory(flow)) as { at: number }[];
+    expect(receipts).toHaveLength(2);
+    for (const { at } of receipts) {
+      expect(at).toBeGreaterThanOrEqual(before);
+      expect(at).toBeLessThanOrEqual(after);
+    }
+  });
+  it.each([
+    { ageDays: 8, expected: "trial-incomplete-or-expired" },
+    { ageDays: 31, expected: "quarantine-expired" },
+  ])("denies $expected at the database's current time", async ({ ageDays, expected }) => {
+    const flow = "public-site.home";
+    const day = 24 * 3600_000;
+    const evidenceAt = (await postgresNow(a.pool)) - ageDays * day;
+    const enteredAt = evidenceAt - 1000;
+    await a.pool.query(
+      "INSERT INTO qa.flow_statuses(project_id,flow,status,generation) VALUES('project',$1,'quarantined',1)",
+      [flow]
     );
+    await a.pool.query(
+      "INSERT INTO qa.audit_decisions(project_id,subject,key,document) VALUES('project',$1,'entry:1',$2)",
+      [
+        `quarantine:${flow}`,
+        {
+          schemaVersion: 1,
+          action: "quarantine-entered",
+          generation: 1,
+          actor: "open-qa",
+          at: enteredAt,
+          expiresAt: enteredAt + 30 * day,
+          owner: null,
+          reason: "Synthetic quarantine",
+          fixIssue: null,
+          caseId: resultCaseId("project", flow),
+          revision: testRevision,
+          target: "local",
+          evidence: { attemptId: "synthetic-attempt" },
+        },
+      ]
+    );
+    const evidence = await releaseEvidence(flow, evidenceAt);
+    await expect(store().release(flow, evidence)).resolves.toEqual({ ok: false, reason: expected });
+    expect(await store().get(flow)).toMatchObject({ status: "quarantined", generation: 1 });
+    expect((await store().quarantineHistory(flow)).at(-1)).toMatchObject({ decision: expected });
   });
   it.each(["pr-label", "new-flow"] as const)(
     "keeps active failures blocking and quarantined-only %s results silent",

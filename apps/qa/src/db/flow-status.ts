@@ -21,7 +21,7 @@ import {
   classificationFlakinessSchema,
   taxonomyIdentitySchema,
 } from "@corvo/qa-engine/protocol";
-import { QaDatabase, publicId, assertPostgresText, postgresAuditIdentity } from "./database";
+import { QaDatabase, publicId, assertPostgresText, postgresAuditContext } from "./database";
 import { readTrialHistory } from "./trial-audit";
 import { summarizeTrial, type TrialGroup } from "../trial-audit";
 import { resultCaseId } from "../result-trace";
@@ -190,15 +190,14 @@ export class PgFlowStatus implements FlowStatusStore, FlowLifecycleStore {
         "INSERT INTO qa.quarantine_notifications(project_id,flow,generation,run_id,owner) VALUES($1,$2,$3,$4,$5)",
         [...key, generation, input.executionId, owner]
       );
-      const at = Date.now();
+      const receipt = await postgresAuditContext(client);
       const entry = quarantineEntrySchema.parse({
         schemaVersion: 1,
         action: "quarantine-entered",
         generation,
         actor: "open-qa",
-        ...(await postgresAuditIdentity(client)),
-        at,
-        expiresAt: at + policy.expiresAfterHours * 3600000,
+        ...receipt,
+        expiresAt: receipt.at + policy.expiresAfterHours * 3600000,
         owner,
         reason: details?.reason ?? `Flaky result threshold reached (${policy.flakyStreak})`,
         fixIssue: details?.fixIssue ?? null,
@@ -243,9 +242,9 @@ export class PgFlowStatus implements FlowStatusStore, FlowLifecycleStore {
         key
       );
       const current = rows[0];
-      const at = Date.now();
       const policy = quarantinePolicySchema.parse(input.policy);
-      const identity = await postgresAuditIdentity(client);
+      const identity = await postgresAuditContext(client);
+      const { at } = identity;
       const { minimumPassedTrials, evidenceMaxAgeHours, expiresAfterHours, flakyStreak } = policy;
       const expectedGroupPolicy = {
         minimumPassedTrials,
@@ -258,7 +257,6 @@ export class PgFlowStatus implements FlowStatusStore, FlowLifecycleStore {
         this.appendDecision(client, flow, `release:${randomUUID()}`, {
           schemaVersion: 1,
           action: "quarantine-release",
-          at,
           actor: input.actor,
           ...identity,
           reason: input.reason,

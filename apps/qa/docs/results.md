@@ -242,7 +242,8 @@ and final pass in every planned trial under comparable conditions. The database 
 decision and applies an approved release in one transaction. Release receipts include the
 current policy and the group's recorded policy when available. The flaky streak threshold,
 expiration window, evidence age limit and minimum pass count must match the group's policy.
-Expired quarantines stay visible
+PostgreSQL supplies the clock for entry, release decisions, judge review receipts and trial
+evidence timestamps. Expired quarantines stay visible
 and deny release. A generation that predates audited entries is still visible in the main
 quarantine listing and release attempts record `missing-quarantine-entry`.
 Quarantined flows can continue running. Their outcomes and affected acceptance criteria

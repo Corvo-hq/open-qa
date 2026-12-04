@@ -39,7 +39,7 @@ import { buildResultTrace, readRunContext, resultCaseId } from "./result-trace";
 import { readConsumerManifest } from "./hooks/consumer";
 import { TerminalReporter } from "./terminal-reporter";
 import { scanRunArtifacts } from "./artifact-scan";
-import { QaDatabase } from "./db/database";
+import { QaDatabase, postgresNow } from "./db/database";
 import { PgFlowStatus } from "./db/flow-status";
 import { printRepeat } from "./quarantine-command";
 import { selectByLifecycle } from "./flow-lifecycle";
@@ -337,6 +337,8 @@ export async function runCommand(
           : new FileTrialAudit(root, config.projectId);
     const localAudit =
       database && localStore && audit ? new FileTrialAudit(root, config.projectId) : undefined;
+    const trialTime = (localTime = Date.now()) =>
+      database ? postgresNow(database.pool) : localTime;
     const appendTrialReceipt = async (
       groupId: string,
       receipt: Parameters<FileTrialAudit["append"]>[1]
@@ -392,7 +394,7 @@ export async function runCommand(
           targetRevision: "revision" in snapshot.target ? (snapshot.target.revision ?? null) : null,
           generation: state?.generation ?? null,
           planned: repeat,
-          startedAt: repeatResult.startedAt,
+          startedAt: await trialTime(repeatResult.startedAt),
           environment: snapshot,
           ...(options.dependentTrials && { independent: false }),
           quarantinePolicy: {
@@ -511,7 +513,7 @@ export async function runCommand(
             await appendTrialReceipt(group.groupId, {
               kind: "attempt-finished",
               attemptId: id,
-              at: result.finishedAt,
+              at: await trialTime(result.finishedAt),
               verdict: result.verdict,
               ...(result.attemptAudit && { audit: attemptAuditSchema.parse(result.attemptAudit) }),
               observation: { ...engine.observation },
@@ -637,10 +639,9 @@ export async function runCommand(
           async (completed) => {
             await recordTrial(completed);
             if (group && index === group.planned) {
-              repeatResult.finishedAt = Date.now();
               await appendTrialReceipt(group.groupId, {
                 kind: "group-finished",
-                at: repeatResult.finishedAt,
+                at: await trialTime(),
               });
             }
             if (localStore && flowStatus)
@@ -735,7 +736,7 @@ export async function runCommand(
         if (history && !history.receipts.some(({ kind }) => kind === "group-finished")) {
           await appendTrialReceipt(group.groupId, {
             kind: "group-finished",
-            at: repeatResult.finishedAt,
+            at: await trialTime(repeatResult.finishedAt),
           });
           history = await audit!.get(group.groupId);
         }

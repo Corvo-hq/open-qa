@@ -6,9 +6,18 @@ import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { z } from "zod";
 
 export { publicId } from "../public-id";
-export async function postgresAuditIdentity(client: PoolClient) {
-  const { rows } = await client.query<{ dbUser: string }>('SELECT session_user AS "dbUser"');
-  return { dbUser: rows[0]!.dbUser, host: hostname() };
+const clockMs = "floor(extract(epoch FROM clock_timestamp()) * 1000)::double precision";
+
+export async function postgresNow(client: Pool | PoolClient) {
+  const { rows } = await client.query<{ at: number }>(`SELECT ${clockMs} AS at`);
+  return rows[0]!.at;
+}
+
+export async function postgresAuditContext(client: PoolClient) {
+  const { rows } = await client.query<{ dbUser: string; at: number }>(
+    `SELECT session_user AS "dbUser", ${clockMs} AS at`
+  );
+  return { ...rows[0]!, host: hostname() };
 }
 
 export function assertPostgresText(value: unknown): void {
