@@ -153,6 +153,95 @@ in scope. Per-attempt reasons and owners are included where recorded. Eligibilit
 by suite source and revision. A worker that stops before loading the definition has no suite
 snapshot of its own.
 
+## Read repeat history
+
+```sh
+open-qa trial list --root .qa --flow checkout.reserve
+open-qa trial show '<trial-group-id>' --root .qa
+open-qa trial show '<trial-group-id>' --postgres --project '<project-id>'
+```
+
+`run --repeat N` writes a group before execution. The group keeps the planned count,
+flow revision, target, invocation parameters and available tool versions. Receipts link each
+trial to its first and final attempts and capture the available browser version, viewport,
+device, stage image and runtime. A second repeat creates its own group. A stopped invocation
+can leave a partial group with pending attempts and unstarted trials. Older `latestRepeat`
+summaries remain readable in the quarantine listing. Trial history begins with this release.
+
+The first rate uses the first attempt of each trial. The final rate uses the selected outcome
+after retries. Each rate shows passed trials divided by its own eligible sample count.
+Passed, failed, expected failure, blocked, error and inconclusive outcomes count toward the
+denominator. Canceled, skipped, pending and unstarted outcomes are displayed separately.
+For example, a first-attempt pass, a failure recovered by retry, a blocked trial and a canceled
+trial give first and final rates of 1/3 and 2/3.
+
+The interval is a two-sided 95% Wilson score interval, conditional on independent trials under
+comparable recorded conditions. The interval is unavailable at zero eligible trials and is
+suppressed for observed differences in environment or when `run --dependent-trials` is set.
+Use that flag when trials share mutable fixtures or product state that could affect later outcomes.
+
+## Review judge decisions and costs
+
+```sh
+open-qa judge review '<attempt-id>' '<event-seq>' --root .qa \
+  --verdict passed --reason 'Confirmed the product outcome in the recorded response'
+```
+
+Use `--postgres --project '<project-id>'` to review a PostgreSQL attempt. Set `judgeReviewers`
+in the QA configuration to authorize the OS accounts that can append reviews. A review stores
+the actor, timestamp, verdict and reason against an existing judge event. CTRF retains
+the model's original verdict and the review history next to the latest human verdict.
+Human review leaves the run's recorded outcome, original evidence and release statistics intact.
+
+The conductor records the HTTP and database expectations before model judgment. A failed
+deterministic expectation blocks the model from overriding it. An inconclusive model judgment,
+a conflicting outcome or an incomplete independent review can flag a judgment for human review.
+The audit records the independent review's own status and agent failure classification.
+
+The report and CTRF extension present usage by main, heal, judge, reviewer and classifier.
+They include available resolved model details, seed support, prompt or rubric identifiers,
+token counts and billing evidence. Prompt hashes cover the fixed instructions. Expanded
+prompts and credential values are excluded. The known dollar amount can be a partial
+subtotal. The audit flags unavailable usage or costs, including subscription billing.
+`e2bMinutes` appears only when the executor reports an E2B measurement.
+
+## Audit quarantine releases
+
+Configure the policy in the QA configuration. The release allowlist is empty by default.
+The application uses the OS account for the CLI and the project's database connection.
+Restrict write access to the project configuration, local run directory and database
+credentials to trusted operators.
+
+```yaml
+judgeReviewers: [qa-operator]
+quarantine:
+  flakyStreak: 3
+  expiresAfterHours: 720
+  evidenceMaxAgeHours: 168
+  minimumPassedTrials: 3
+  releaseActors: [qa-operator]
+  flows:
+    checkout.reserve:
+      owner: Checkout
+      reason: Reservation confirmation is intermittent
+      fixIssue: https://tracker.example.test/qa/16
+```
+
+```sh
+open-qa quarantine list --root .qa --flow checkout.reserve
+open-qa quarantine release checkout.reserve --root .qa --generation 1 \
+  --group '<trial-group-id>' --reason 'Verified the checkout fix'
+```
+
+The release checks for a complete, fresh repeat from the named generation, the current flow
+revision and matching target. It requires at least the configured minimum and a clean first
+and final pass in every planned trial under comparable conditions. The database saves the
+decision and applies an approved release in one transaction. Expired quarantines stay visible
+and deny release. A generation that predates audited entries is still visible in the main
+quarantine listing and release attempts record `missing-quarantine-entry`.
+Quarantined flows can continue running. Their outcomes and affected acceptance criteria
+remain in CI export.
+
 ## Standards
 
 CTRF is pinned to [CTRF 0.3.0](https://github.com/ctrf-io/ctrf/tree/v0.3.0).
@@ -162,7 +251,8 @@ Tests validate the report against its versioned JSON Schema.
   Bump the version for schema changes, including added optional fields and enum values,
   and retain compatibility with earlier traces in the reader.
 - `extra.openQa.schemaVersion` versions the CTRF extension independently. Bump it when
-  the extension contract changes. The current version is 1.
+  the extension contract changes. Version 2 adds trial summaries, attempt audits and
+  judge reviews alongside the version 1 fields. Readers can encounter exports in either version.
 - CTRF's `specVersion` follows the pinned upstream schema. The npm release train
   version is independent of all three schema versions.
 

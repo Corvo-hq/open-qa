@@ -1346,7 +1346,6 @@ it.each([
         flowStatus: {
           get: async () => undefined,
           list: async () => [],
-          release: async () => undefined,
           record,
           saveRepeat,
         },
@@ -1401,7 +1400,6 @@ it("includes repeat iterations in the preflight estimate before provisioning", a
       outputTokens: 0,
       actions: 300,
       minutes: 1,
-      e2bMinutes: 0,
     },
   ]);
   const executor = new FakeExecutor();

@@ -13,6 +13,9 @@ const {
   replay,
   executionSnapshot,
   classificationHistory,
+  attemptAudit,
+  trial,
+  quarantined,
   resources,
   healShots = {},
 } = JSON.parse(document.getElementById("report-data")!.textContent!) as {
@@ -20,6 +23,9 @@ const {
   replay: ReplayBundle;
   executionSnapshot?: ReturnType<typeof readExecutionSnapshot>;
   classificationHistory?: ClassificationHistory;
+  attemptAudit?: unknown;
+  trial?: unknown;
+  quarantined?: boolean;
   resources: ReportAssets;
   healShots?: Record<string, string>;
 };
@@ -47,6 +53,15 @@ text("verdict", data.status.word);
 get("verdict-icon").append(statusIcon(data.status));
 
 text("reason", data.reason ?? "Run event log");
+if (attemptAudit || trial || quarantined) {
+  const details = document.createElement("details");
+  const heading = document.createElement("summary");
+  heading.textContent = "Trial and attempt audit";
+  const body = document.createElement("pre");
+  body.textContent = JSON.stringify({ attemptAudit, trial, quarantined }, null, 2);
+  details.append(heading, body);
+  get("run-details").append(details);
+}
 if (classificationHistory?.classification) {
   const { category, reason, taxonomy } = classificationHistory.classification;
   const status = classificationHistory.status.replaceAll("-", " ");

@@ -10,6 +10,7 @@ import {
 } from "./protocol/acceptance";
 import type { ProgramContext, ProgramRun } from "./program-flow";
 import { projectIdSchema, timeZoneSchema } from "./execution-snapshot";
+import { quarantinePolicySchema } from "./flow-status";
 
 export const FLOW_SCHEMA_VERSION = 2;
 export const MAX_ACTOR_COUNT = 20;
@@ -243,6 +244,8 @@ export const qaConfigSchema = z.strictObject({
   confirmAbove: budgetSchema.optional(),
   judge: judgeConfigSchema.optional(),
   reviewer: judgeConfigSchema.optional(),
+  judgeReviewers: z.array(z.string().trim().min(1).max(200)).optional(),
+  quarantine: quarantinePolicySchema.optional(),
   classifier: judgeConfigSchema
     .omit({ confidenceThreshold: true })
     .extend({

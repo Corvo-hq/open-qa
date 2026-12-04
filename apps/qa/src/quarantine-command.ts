@@ -1,8 +1,16 @@
 import { resolve } from "node:path";
-import type { FlowStatusStore, RepeatResult } from "@corvo/qa-engine";
+import { userInfo } from "node:os";
+import {
+  quarantinePolicySchema,
+  SecretRedactor,
+  type FlowStatusStore,
+  type RepeatResult,
+} from "@corvo/qa-engine";
 import { QaDatabase, publicId } from "./db/database";
 import { PgFlowStatus } from "./db/flow-status";
-import { loadConfig } from "./flow-loader";
+import { loadConfig, loadFlowDocuments } from "./flow-loader";
+import { resultCaseId } from "./result-trace";
+import { PgTrialAudit } from "./db/trial-audit";
 
 export function printRepeat(result: RepeatResult | null, output: (line: string) => void) {
   if (!result) {
@@ -21,18 +29,24 @@ export function printRepeat(result: RepeatResult | null, output: (line: string) 
 export async function quarantineCommand(
   action: "list" | "release",
   flow: string | undefined,
-  options: { project?: string; root?: string } = {},
+  options: {
+    project?: string;
+    root?: string;
+    generation?: string;
+    reason?: string;
+    group?: string;
+    flow?: string;
+  } = {},
   adapters: { store?: FlowStatusStore; output?: (line: string) => void } = {}
 ): Promise<number> {
   const output = adapters.output ?? console.log;
   let database: QaDatabase | undefined;
   try {
     let store = adapters.store;
+    const root = resolve(options.root ?? ".qa");
+    const config = !store ? await loadConfig(root) : undefined;
+    const project = options.project ?? process.env.QA_PROJECT_ID ?? config?.projectId;
     if (!store) {
-      const project =
-        options.project ??
-        process.env.QA_PROJECT_ID ??
-        (await loadConfig(resolve(options.root ?? ".qa"))).projectId;
       if (!publicId.safeParse(project).success)
         throw new Error("Quarantine requires a valid QA project ID");
       if (!process.env.QA_DATABASE_URL) throw new Error("Quarantine requires QA_DATABASE_URL");
@@ -40,28 +54,52 @@ export async function quarantineCommand(
       store = new PgFlowStatus(database, project!);
     }
     if (action === "list") {
+      if (options.flow && store instanceof PgFlowStatus) {
+        for (const decision of await store.quarantineHistory(options.flow))
+          output(JSON.stringify(decision));
+        return 0;
+      }
       const rows = await store.list();
       if (!rows.length) output("No quarantined flows");
       for (const row of rows) {
         output(
-          `${row.flow} · quarantined · flaky streak ${row.flakyStreak} · owner ${row.owner ?? "unassigned"}`
+          `${row.flow} · quarantined · generation ${row.generation ?? "unknown"} · flaky streak ${row.flakyStreak} · owner ${row.owner ?? "unassigned"}`
         );
         printRepeat(row.latestRepeat, output);
+        if (store instanceof PgFlowStatus)
+          for (const decision of await store.quarantineHistory(row.flow))
+            output(JSON.stringify(decision));
       }
       return 0;
     }
     if (!flow) throw new Error("quarantine release requires a flow");
-    const current = await store.get(flow);
-    if (current?.status === "active") {
-      output(`${current.flow} · already active · flaky streak unchanged (${current.flakyStreak})`);
-      printRepeat(current.latestRepeat, output);
-      return 0;
-    }
-    const row = await store.release(flow);
-    if (!row) {
-      output("Flow has no recorded quarantine state");
+    if (!store.release) throw new Error("Quarantine release is unavailable");
+    const groupId = options.group ?? "";
+    const history =
+      database && groupId && (await new PgTrialAudit(database, project!).get(groupId));
+    const target = history ? config?.targets?.[history.group.target] : undefined;
+    const document =
+      config &&
+      (await loadFlowDocuments(root, root, () => {})).find((item) => item.flow.key === flow);
+    const generation = Number(options.generation);
+    const decision = await store.release(flow, {
+      generation: Number.isSafeInteger(generation) && generation > 0 ? generation : 0,
+      groupId,
+      actor: userInfo().username,
+      reason: new SecretRedactor().text(options.reason ?? ""),
+      policy: config?.quarantine ?? quarantinePolicySchema.parse({}),
+      caseId:
+        document && project && target
+          ? resultCaseId(project, document.flow.traceability?.caseId ?? flow)
+          : undefined,
+      revision: document?.definitions.flow.sha256,
+      targetRevision: target?.revision ?? null,
+    });
+    if (!decision.ok) {
+      output(`Quarantine release denied · ${decision.reason}`);
       return 1;
     }
+    const row = decision.status;
     output(`${row.flow} · active · flaky streak reset`);
     printRepeat(row.latestRepeat, output);
     return 0;

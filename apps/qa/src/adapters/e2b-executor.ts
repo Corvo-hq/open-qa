@@ -180,6 +180,7 @@ export class E2bExecutor implements Executor {
           ? { screenAccess: { url: `${sandbox.endpoint}/watch`, token: watchToken } }
           : {}),
         placement: "e2b",
+        image: { template },
         conductorToken,
         actorTokens,
         asyncDispose: dispose,

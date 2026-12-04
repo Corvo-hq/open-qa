@@ -100,14 +100,15 @@ export class PgQueries implements RunQueries, ResourceQueries {
     // Read the whole candidate set from one PostgreSQL snapshot. Older rows may
     // have a batch ID only in metadata, or have no batch at all.
     const { rows } = await this.db.pool.query<
-      RunRow & { batch_id: string | null; findings: Finding[] }
+      RunRow & { batch_id: string | null; findings: Finding[]; quarantined: number | null }
     >(
       `SELECT r.*, COALESCE((SELECT jsonb_agg(jsonb_build_object(
         'actor', f.actor, 'step', f.step, 'category', f.category, 'severity', f.severity,
         'description', f.description, 'eventSeqs', f.event_seqs, 'shots', f.shots
       ) ORDER BY f.ordinal) FROM qa.findings f
-      WHERE f.project_id=r.project_id AND f.run_id=r.id), '[]'::jsonb) AS findings
-      FROM qa.runs r WHERE r.project_id=$1 AND
+      WHERE f.project_id=r.project_id AND f.run_id=r.id), '[]'::jsonb) AS findings, fr.quarantined
+      FROM qa.runs r LEFT JOIN qa.flow_results fr ON fr.project_id=r.project_id AND fr.execution_id=r.id
+      WHERE r.project_id=$1 AND
         (($3::boolean AND (r.batch_id=$2 OR r.metadata->>'batchId'=$2 OR r.metadata->'resultTrace'->>'batchId'=$2))
         OR (NOT $3::boolean AND r.flow=(SELECT flow FROM qa.runs WHERE project_id=$1 AND id=$2)))`,
       [this.project, id, batch]
@@ -116,6 +117,7 @@ export class PgQueries implements RunQueries, ResourceQueries {
       ...toStoredRun(row),
       batchId: row.batch_id,
       findings: row.findings.map((finding) => findingSchema.parse(finding)),
+      ...(row.quarantined !== null && { quarantined: row.quarantined === 1 }),
     }));
   }
   async listRuns(filter: RunFilter = {}) {

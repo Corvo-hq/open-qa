@@ -100,6 +100,7 @@ export function createCli(
     .option("--tag <tag>", "Select flows containing this tag")
     .option("--retries <count>", "Retry a failed flow (0 or 1)", "1")
     .option("--repeat <count>", "Repeat one flow in fresh stages and leases (1-100)")
+    .option("--dependent-trials", "Record shared conditions that make repeat trials dependent")
     .action(async (path, options) => {
       if (options.remote) {
         if (options.repeat !== undefined)
@@ -115,6 +116,7 @@ export function createCli(
         ...options,
         retries: Number(options.retries),
         ...(options.repeat !== undefined ? { repeat: Number(options.repeat) } : {}),
+        ...(options.dependentTrials && { dependentTrials: true }),
       });
     });
   cli
@@ -207,6 +209,10 @@ export function createCli(
       .command(action === "release" ? "release <flow>" : "list")
       .option("--root <directory>", ".qa configuration directory")
       .option("--project <id>", "QA project ID (or QA_PROJECT_ID)")
+      .option("--generation <number>", "Quarantine generation to release")
+      .option("--reason <text>", "Reason for releasing")
+      .option("--group <id>", "Trial group providing release evidence")
+      .option("--flow <key>", "Show audit decisions for a flow")
       .action(async (...args: unknown[]) => {
         const { tsImport } = await import("tsx/esm/api");
         const { quarantineCommand } = (await tsImport(
@@ -216,10 +222,47 @@ export function createCli(
         process.exitCode = await quarantineCommand(
           action,
           action === "release" ? String(args[0]) : undefined,
-          args[action === "release" ? 1 : 0] as { root?: string; project?: string }
+          args[action === "release" ? 1 : 0] as Parameters<typeof quarantineCommand>[2]
         );
       });
   }
+  const trial = cli.command("trial").description("Read the immutable repeat history");
+  for (const action of ["list", "show"] as const) {
+    trial
+      .command(action === "show" ? "show <group>" : "list")
+      .option("--root <directory>", ".qa configuration directory")
+      .option("--project <id>", "QA project ID")
+      .option("--postgres", "Read QA PostgreSQL")
+      .option("--flow <key>", "Filter groups by flow")
+      .action(async (...args: unknown[]) => {
+        const { tsImport } = await import("tsx/esm/api");
+        const { trialCommand } = (await tsImport(
+          "./audit-command.ts",
+          import.meta.url
+        )) as typeof import("./audit-command.ts");
+        process.exitCode = await trialCommand(
+          action === "show" ? String(args[0]) : undefined,
+          args[action === "show" ? 1 : 0] as Parameters<typeof trialCommand>[1]
+        );
+      });
+  }
+  cli
+    .command("judge")
+    .description("Review recorded judge evidence")
+    .command("review <attempt> <event-seq>")
+    .option("--root <directory>", ".qa configuration directory")
+    .option("--project <id>", "QA project ID")
+    .option("--postgres", "Use QA PostgreSQL")
+    .option("--verdict <verdict>", "Human verdict (passed, failed, inconclusive)")
+    .option("--reason <text>", "Reason for the human verdict")
+    .action(async (attempt, seq, options) => {
+      const { tsImport } = await import("tsx/esm/api");
+      const { judgeReviewCommand } = (await tsImport(
+        "./audit-command.ts",
+        import.meta.url
+      )) as typeof import("./audit-command.ts");
+      process.exitCode = await judgeReviewCommand(attempt, seq, options);
+    });
   for (const action of ["accept", "retire"] as const) {
     const command = cli
       .command(action === "accept" ? "accept [flow]" : "retire <flow>")

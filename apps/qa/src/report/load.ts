@@ -1,5 +1,12 @@
 import { createHash } from "node:crypto";
-import { readExecutionSnapshot, runEventSchema, type RunEvent } from "@corvo/qa-engine/protocol";
+import {
+  jsonObjectSchema,
+  readExecutionSnapshot,
+  readResultTrace,
+  runEventSchema,
+  runUsageSchema,
+  type RunEvent,
+} from "@corvo/qa-engine/protocol";
 import { viewTimeline, type ReplayBundle } from "@corvo/qa-replay";
 import {
   readHealShot,
@@ -13,6 +20,10 @@ import {
 import type { ReportAssets } from "./resource-table";
 import { assetMime, embeddedAssets } from "./assets";
 import { loadConfig } from "../flow-loader";
+import { projectAttemptAudit } from "../attempt-audit";
+import { readJudgeReviews } from "../judge-review-store";
+import { FileTrialAudit } from "../adapters/file-trial-audit";
+import { summarizeTrial } from "../trial-audit";
 
 const hash = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 function lines(bytes: Buffer) {
@@ -36,6 +47,9 @@ export async function loadReport(root: string, runId: string, projectId?: string
   let result: { verdict: string; reason?: string } | null = null;
   let executionSnapshot = readExecutionSnapshot(undefined);
   let classificationHistory: ClassificationHistory | undefined;
+  let attemptAudit: ReturnType<typeof projectAttemptAudit> = null;
+  let trial: ReturnType<typeof summarizeTrial> | undefined;
+  let quarantined: boolean | null = null;
   try {
     const metadata: unknown = JSON.parse(
       (await file(directory, "run.json", 1024 * 1024)).toString("utf8")
@@ -43,6 +57,29 @@ export async function loadReport(root: string, runId: string, projectId?: string
     const run =
       metadata && typeof metadata === "object" && "run" in metadata ? metadata.run : undefined;
     const values = run && typeof run === "object" && "metadata" in run ? run.metadata : undefined;
+    const parsed = jsonObjectSchema.safeParse(values);
+    if (parsed.success) {
+      const trace = readResultTrace(parsed.data.resultTrace);
+      const scope = trace.status === "recorded" ? trace.trace.projectId : project;
+      const outcome =
+        metadata && typeof metadata === "object" && "result" in metadata ? metadata.result : null;
+      const usage = runUsageSchema.safeParse(
+        outcome && typeof outcome === "object" && "usage" in outcome ? outcome.usage : undefined
+      );
+      attemptAudit = projectAttemptAudit(
+        parsed.data,
+        usage.data,
+        scope ? await readJudgeReviews(root, undefined, scope, runId) : []
+      );
+      if (typeof parsed.data.flowQuarantined === "boolean")
+        quarantined = parsed.data.flowQuarantined;
+      if (trace.status === "recorded" && trace.trace.trial) {
+        const history = await new FileTrialAudit(root, trace.trace.projectId).get(
+          trace.trace.trial.groupId
+        );
+        if (history) trial = summarizeTrial(history);
+      }
+    }
     if (metadata && typeof metadata === "object" && "eventIndex" in metadata) {
       committed = true;
     }
@@ -108,6 +145,9 @@ export async function loadReport(root: string, runId: string, projectId?: string
       executionSnapshot,
       classificationHistory,
       result,
+      attemptAudit,
+      trial,
+      quarantined,
     };
   }
   replay.manifest = manifest;
@@ -172,5 +212,16 @@ export async function loadReport(root: string, runId: string, projectId?: string
       replay.warnings.push(`${view.view}: Recording unavailable.`);
     }
   }
-  return { events, replay, resources, healShots, executionSnapshot, classificationHistory, result };
+  return {
+    events,
+    replay,
+    resources,
+    healShots,
+    executionSnapshot,
+    classificationHistory,
+    result,
+    attemptAudit,
+    trial,
+    quarantined,
+  };
 }

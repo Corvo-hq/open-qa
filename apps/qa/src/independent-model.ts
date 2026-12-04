@@ -160,8 +160,10 @@ export class IndependentModelCaller implements IndependentModel {
           }
           const body = await readBounded(response);
           const parsed = parseUniqueJson(body);
-          const reported = z
+          const responseFields = z
             .object({
+              model: z.string().max(200).optional(),
+              provider: z.string().max(200).optional(),
               usage: z
                 .object({
                   prompt_tokens: z.number().int().nonnegative(),
@@ -173,20 +175,57 @@ export class IndependentModelCaller implements IndependentModel {
                 })
                 .optional(),
             })
-            .parse(parsed).usage;
+            .parse(parsed);
+          const reported = responseFields.usage;
+          const headerCost = response.headers.get("x-litellm-response-cost");
+          const cost =
+            headerCost === null
+              ? reported?.cost
+              : headerCost.trim()
+                ? Number(headerCost)
+                : undefined;
+          const known = cost !== undefined && Number.isFinite(cost) && cost >= 0;
+          const deployment = response.headers.get("x-litellm-model-id");
+          const provider =
+            responseFields.provider ?? response.headers.get("x-litellm-model-provider");
+          const model = {
+            provider: provider ? this.options.redactor.text(provider).slice(0, 200) : null,
+            model: responseFields.model
+              ? this.options.redactor.text(responseFields.model).slice(0, 200)
+              : null,
+            ...(deployment && { deployment: this.options.redactor.text(deployment).slice(0, 200) }),
+            seed: "unknown" as const,
+            parameters: { gateway: "litellm", requestedModel: this.options.model, imageFallback },
+            billingVersion: known
+              ? headerCost === null
+                ? "litellm-usage-cost-v1"
+                : "litellm-response-cost-v1"
+              : null,
+          };
           if (reported) {
-            const headerCost = response.headers.get("x-litellm-response-cost");
-            const cost = headerCost === null ? reported.cost : Number(headerCost);
             request.onUsage?.(
               usageSchema.parse({
+                billingMode: "metered",
                 inputTokens: reported.prompt_tokens,
                 outputTokens: reported.completion_tokens,
                 ...(reported.prompt_tokens_details?.cached_tokens !== undefined && {
                   cacheReadTokens: reported.prompt_tokens_details.cached_tokens,
                 }),
-                ...(cost !== undefined && Number.isFinite(cost) && cost >= 0 && { costUsd: cost }),
+                ...(known
+                  ? { costUsd: cost }
+                  : { costUnknown: true, costUnknownReason: "unpriced" }),
+                model,
               })
             );
+          } else {
+            request.onUsage?.({
+              inputTokens: 0,
+              outputTokens: 0,
+              billingMode: "metered",
+              ...(known ? { costUsd: cost } : { costUnknown: true }),
+              costUnknownReason: "usage-unavailable",
+              model,
+            });
           }
           signal?.throwIfAborted();
           const result = completionSchema.parse(parsed);
@@ -216,6 +255,8 @@ export class IndependentModelCaller implements IndependentModel {
           },
           signal
         );
+        let measured = false;
+        const billingMode = this.options.localAccess?.mode === "env" ? "metered" : "subscription";
         try {
           let text = "";
           let finished = false;
@@ -225,8 +266,19 @@ export class IndependentModelCaller implements IndependentModel {
             imageFallback ? undefined : request.images
           )) {
             if (event.kind === "usage") {
+              measured = true;
               const { kind: _kind, ...usage } = event;
-              request.onUsage?.(usage);
+              request.onUsage?.({
+                ...usage,
+                billingMode,
+                model: usage.model ??
+                  session.model ?? {
+                    provider: null,
+                    model: null,
+                    seed: "unknown",
+                    billingVersion: null,
+                  },
+              });
             }
             signal?.throwIfAborted();
             if (finished || event.kind === "tool_call")
@@ -257,6 +309,15 @@ export class IndependentModelCaller implements IndependentModel {
           if (!(error instanceof UnsupportedImages)) throw error;
           signal?.throwIfAborted();
         } finally {
+          if (!measured)
+            request.onUsage?.({
+              inputTokens: 0,
+              outputTokens: 0,
+              billingMode,
+              costUnknown: true,
+              costUnknownReason: "usage-unavailable",
+              model: session.model,
+            });
           await session.close();
         }
       }

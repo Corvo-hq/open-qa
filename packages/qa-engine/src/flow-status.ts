@@ -1,4 +1,52 @@
 import type { Classification, FailureCategory, TaxonomyIdentity, Verdict } from "./protocol";
+import { z } from "zod";
+
+const auditText = z.string().trim().min(1).max(500);
+export const quarantinePolicySchema = z.strictObject({
+  flakyStreak: z.number().int().min(1).max(100).default(3),
+  expiresAfterHours: z
+    .number()
+    .int()
+    .positive()
+    .max(24 * 365)
+    .default(24 * 30),
+  evidenceMaxAgeHours: z
+    .number()
+    .int()
+    .positive()
+    .max(24 * 365)
+    .default(24 * 7),
+  minimumPassedTrials: z.number().int().min(1).max(100).default(3),
+  releaseActors: z.array(auditText).default([]),
+  flows: z
+    .record(
+      auditText,
+      z.strictObject({
+        owner: auditText.optional(),
+        reason: auditText.optional(),
+        fixIssue: z
+          .url({ protocol: /^https?$/ })
+          .max(2048)
+          .optional(),
+      })
+    )
+    .default({}),
+});
+export type QuarantinePolicy = z.output<typeof quarantinePolicySchema>;
+
+export interface QuarantineRelease {
+  generation: number;
+  groupId: string;
+  actor: string;
+  reason: string;
+  policy: QuarantinePolicy;
+  caseId?: string;
+  revision?: string;
+  targetRevision?: string | null;
+}
+export type QuarantineReleaseResult =
+  | { ok: true; status: FlowStatus }
+  | { ok: false; reason: string };
 
 export const FLOW_LIFECYCLE = ["draft", "review", "active", "quarantined", "retired"] as const;
 export type FlowLifecycle = (typeof FLOW_LIFECYCLE)[number];
@@ -17,7 +65,8 @@ export function nextFlowStatus(
   verdict: Verdict,
   category: FailureCategory | null,
   revision?: string,
-  flakiness?: Classification["flakiness"]
+  flakiness?: Classification["flakiness"],
+  threshold = 3
 ): FlowState {
   if (verdict === "canceled" || current.status === "retired") return current;
   if (current.status === "draft" || current.status === "review")
@@ -26,7 +75,7 @@ export function nextFlowStatus(
   const observed = flakiness === undefined ? category === "flaky" : flakiness === "observed";
   const flakyStreak = observed ? current.flakyStreak + 1 : 0;
   return {
-    status: current.status === "quarantined" || flakyStreak >= 3 ? "quarantined" : "active",
+    status: current.status === "quarantined" || flakyStreak >= threshold ? "quarantined" : "active",
     flakyStreak,
   };
 }
@@ -81,6 +130,7 @@ export interface FlowStatus extends FlowState {
   acceptedAt: number | null;
   acceptedBy: string | null;
   retiredAt: number | null;
+  generation?: number;
 }
 export interface FlowStatusStore {
   get(flow: string): Promise<FlowStatus | undefined>;
@@ -93,9 +143,14 @@ export interface FlowStatusStore {
     flakiness?: Classification["flakiness"];
     owner?: string;
     revision?: string;
+    quarantine?: {
+      policy?: QuarantinePolicy;
+      caseId?: string;
+      target?: string | null;
+    };
   }): Promise<{ quarantined: boolean; status?: FlowLifecycle }>;
   saveRepeat(flow: string, result: RepeatResult): Promise<void>;
-  release(flow: string): Promise<FlowStatus | undefined>;
+  release?(flow: string, input: QuarantineRelease): Promise<QuarantineReleaseResult>;
 }
 export interface FlowLifecycleStore {
   get(flow: string): Promise<FlowStatus | undefined>;

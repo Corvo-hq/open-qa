@@ -37,5 +37,9 @@ export function jobRunStore(queue: PgJobQueue, job: JobToken, objects: EventObje
       if (id !== job.runId) throw new Error("Worker run ID mismatch");
       return store.finishRun(id, result);
     },
+    recordClassifierUsage: (id, samples) => {
+      if (id !== job.runId) throw new Error("Worker run ID mismatch");
+      return store.recordClassifierUsage(id, samples);
+    },
   };
 }

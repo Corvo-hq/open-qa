@@ -1003,7 +1003,7 @@ describe.skipIf(!fixture)(integrationSuite, () => {
       await db!.pool.query(`DROP DATABASE ${database}`);
     }
   });
-  it.each([0, 6, 13, 14, 15, 16, 17])(
+  it.each([0, 6, 13, 14, 15, 16, 17, 18])(
     "upgrades schema index %d additively and keeps its explicit-column writes working",
     async (lastMigration) => {
       const database = `upgrade_${randomUUID().replaceAll("-", "")}`;
@@ -1018,7 +1018,7 @@ describe.skipIf(!fixture)(integrationSuite, () => {
           await readFile(join(migrationsFolder, "meta/_journal.json"), "utf8")
         );
         const entries = journal.entries;
-        expect(entries.at(-1)).toMatchObject({ idx: 18, tag: "0018_classification_registry" });
+        expect(entries.at(-1)).toMatchObject({ idx: 19, tag: "0019_trial_audit" });
         expect(entries.at(-1).when).toBeGreaterThan(
           Math.max(...entries.slice(0, -1).map((entry: { when: number }) => entry.when))
         );
@@ -1137,8 +1137,8 @@ describe.skipIf(!fixture)(integrationSuite, () => {
              JOIN qa.classification_labels l ON (l.project_id,l.run_id)=(r.project_id,r.id)`
             )
           ).rows;
-          const next = entries.at(-1);
-          journal.entries = entries;
+          const next = entries[lastMigration + 1];
+          journal.entries = entries.slice(0, lastMigration + 2);
           await writeFile(join(folder, "meta/_journal.json"), JSON.stringify(journal));
           const sql = await readFile(join(migrationsFolder, `${next.tag}.sql`), "utf8");
           await writeFile(
@@ -1153,6 +1153,12 @@ describe.skipIf(!fixture)(integrationSuite, () => {
             previous.pool.query("UPDATE qa.runs SET classification='custom-bug'")
           ).rejects.toMatchObject({ code: "23514" });
         }
+        if (lastMigration === 18)
+          await previous.pool.query(
+            `INSERT INTO qa.flow_statuses(project_id,flow,status,generation,latest_repeat)
+             VALUES('compat','old-client','quarantined',2,$1)`,
+            [oldRepeat]
+          );
         if (lastMigration === 15) {
           journal.entries = entries.slice(0, 18);
           await writeFile(join(folder, "meta/_journal.json"), JSON.stringify(journal));
@@ -1326,6 +1332,19 @@ describe.skipIf(!fixture)(integrationSuite, () => {
               )
             ).rows[0]
           ).toEqual({ status: "active", first_run_id: null, accepted_at: null, retired_at: null });
+        if (lastMigration === 18) {
+          expect(
+            (
+              await previous.pool.query(
+                "SELECT status,generation,latest_repeat FROM qa.flow_statuses WHERE project_id='compat' AND flow='old-client'"
+              )
+            ).rows[0]
+          ).toEqual({ status: "quarantined", generation: 2, latest_repeat: oldRepeat });
+          expect(
+            (await previous.pool.query("SELECT count(*)::int AS count FROM qa.trial_groups"))
+              .rows[0].count
+          ).toBe(0);
+        }
         expect(
           (
             await previous.pool.query(
