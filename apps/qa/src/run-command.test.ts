@@ -22,6 +22,7 @@ import {
 } from "@corvo/qa-engine";
 import { readResultTrace, type RunEvent } from "@corvo/qa-engine/protocol";
 import { reportData } from "./report/data";
+import { buildCtrfReport } from "./report/ctrf";
 import { generateReport } from "./report/generate";
 
 const roots: string[] = [];
@@ -100,8 +101,16 @@ async function withLocalFixture(
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 }
-it("runs a neutral web flow on a real local stage and retains capability identity in its offline replay", async () => {
+it("runs a typed Web check on a real local stage and exports device and evidence", async () => {
   const root = await fixture();
+  const flow = join(root, "test.flow.yaml");
+  await writeFile(
+    flow,
+    (await readFile(flow, "utf8"))
+      .replace("record: []", "record: [rrweb]")
+      .replace("surface: web", "surface: web\n    device: { preset: mobile, locale: fr-CA }") +
+      "      - web.network: { method: GET, path: /, status: 200, scope: view }\n"
+  );
   await withLocalFixture(root, async () => {
     expect(
       await runCommand(
@@ -113,7 +122,8 @@ it("runs a neutral web flow on a real local stage and retains capability identit
         }
       )
     ).toBe(0);
-    const [run] = await new FileRunStore(root).listRuns();
+    const store = new FileRunStore(root);
+    const [run] = await store.listRuns();
     const html = await readFile(await generateReport(root, run.run.id), "utf8");
     const payload = /<script id="report-data" type="application\/json">([^<]+)<\/script>/.exec(
       html
@@ -123,16 +133,57 @@ it("runs a neutral web flow on a real local stage and retains capability identit
       executionSnapshot: {
         status: "recorded",
         snapshot: {
-          schemaVersion: 7,
+          schemaVersion: 8,
           declared: {
+            webDevices: { web: { preset: "mobile", locale: "fr-CA" } },
             capabilities: {
               providers: [{ kind: "surface", id: "web", provider: "open-qa", version: "1.0.0" }],
             },
+          },
+          observed: {
+            browserViews: [
+              {
+                actor: "visitor",
+                view: "web",
+                device: { browser: "chromium", preset: "mobile", locale: "fr-CA", hasTouch: true },
+              },
+            ],
           },
         },
       },
       replay: expect.any(Object),
     });
+    const events = await store.readEvents(run.run.id);
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        kind: "expect_result",
+        condition: expect.objectContaining({ type: "web.network" }),
+        result: expect.objectContaining({ passed: true }),
+      })
+    );
+    const diagnostic = events.find((event) => event.kind === "web_evidence")!;
+    expect(diagnostic).toBeDefined();
+    const path = `stage/${diagnostic.path}`;
+    const bytes = await readFile(join(root, "runs", run.run.id, path), "utf8");
+    expect(JSON.parse(bytes)).toMatchObject({
+      requests: expect.arrayContaining([expect.objectContaining({ method: "GET", status: 200 })]),
+    });
+    const report = buildCtrfReport([run], { id: "web-fixture" });
+    expect(report.results.tests[0]?.attachments).toContainEqual(
+      expect.objectContaining({
+        name: path,
+        extra: {
+          openQa: {
+            sha256: expect.stringMatching(/^[a-f0-9]{64}$/),
+            context: expect.objectContaining({
+              eventSeq: diagnostic.seq,
+              actor: "visitor",
+              view: "web",
+            }),
+          },
+        },
+      })
+    );
   });
 }, 40_000);
 it("loads a deployed module on both sides of the stage boundary and reports its version", async () => {

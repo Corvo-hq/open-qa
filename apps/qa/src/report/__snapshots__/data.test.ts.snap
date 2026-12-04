@@ -199,5 +199,6 @@ exports[`derives verdict, failure seek, evidence and panels only from the event 
     },
   ],
   "verdict": "failed",
+  "webEvidence": [],
 }
 `;

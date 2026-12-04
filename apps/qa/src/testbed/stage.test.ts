@@ -147,7 +147,7 @@ describe("testbed through the real stage CLI and HTTP/MCP", () => {
     });
   }, 20000);
 
-  it("shares server state across independent views and rejects another actor's access", async () => {
+  it("shares server state across managed views and closes the child with its owner", async () => {
     await open("/shared.html");
     await data("web_wait_for", { text: "Item exists" });
     await data("web_open_window", { newView: "second", url: `${site!.origin}/shared.html` });
@@ -160,7 +160,7 @@ describe("testbed through the real stage CLI and HTTP/MCP", () => {
     expect((await stage!.call("view_text", { view: "second" }, "bob")).result.ok).toBe(false);
     await stage!.client.closeView({ view: "main" });
     expect((await call("view_snapshot")).result.ok).toBe(false);
-    expect((await call("view_snapshot", {}, "second")).result.ok).toBe(true);
+    expect((await call("view_snapshot", {}, "second")).result.ok).toBe(false);
   }, 20000);
 
   it("loads cookie and localStorage authentication without leaking state into new views or logs", async () => {
