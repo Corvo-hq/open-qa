@@ -1,6 +1,6 @@
 {
   "scope": "@open-qa",
-  "version": "0.1.0-alpha.4",
+  "version": "0.1.0-alpha.5",
   "bin": "open-qa",
   "repository": "Corvo-hq/open-qa",
   "approved": true,
