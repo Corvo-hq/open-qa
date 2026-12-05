@@ -515,6 +515,9 @@ importers:
         version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@22.19.19)(happy-dom@20.14.6)(msw@2.14.2(@types/node@22.19.19)(typescript@6.0.3))(vite@8.0.10(@types/node@22.19.19)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.22.0)(yaml@2.9.1))
   packages/qa-stage:
     dependencies:
+      "@axe-core/playwright":
+        specifier: 4.14.0
+        version: 4.14.0(playwright-core@1.64.1)
       "@corvo/qa-agents":
         specifier: workspace:*
         version: link:../qa-agents
@@ -533,6 +536,9 @@ importers:
       "@rrweb/record":
         specifier: 2.1.7
         version: 2.1.7
+      axe-core:
+        specifier: 4.14.0
+        version: 4.14.0
       hono:
         specifier: "catalog:"
         version: 4.13.13

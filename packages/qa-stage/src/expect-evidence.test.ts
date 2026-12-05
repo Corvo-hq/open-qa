@@ -41,6 +41,15 @@ it("redacts overlapping and JSON-escaped state values, including lone surrogates
   ).toEqual(["***", '"***"', "***"]);
 });
 
+it("redacts a known JWT after encoded delimiters and word characters", () => {
+  const jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJmaXh0dXJlIn0.Zml4dHVyZQ";
+  expect(
+    redactExpectEvidence([`%22${jwt}%22`, `sid_${jwt}`, `apikey%3D${jwt}`, `1${jwt}`], [jwt], {
+      full: true,
+    })
+  ).toEqual(["%22***%22", "sid_***", "apikey%3D***", "1***"]);
+});
+
 it("preserves full condition arrays, text and safe URL queries while masking credentials", () => {
   const condition = {
     type: "web.no_console_errors",

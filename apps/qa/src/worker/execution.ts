@@ -16,8 +16,9 @@ import { PgArtifactCatalog } from "../adapters/gcs/pg-catalog";
 import type { ArtifactCatalog } from "../adapters/gcs/artifact-store";
 import { JobExecutionError } from "./execution-error";
 import { PgClassificationStore } from "../adapters/pg-classification-store";
-import { buildResultTrace } from "../result-trace";
+import { buildResultTrace, resultCaseId } from "../result-trace";
 import { jobRunStore } from "./store";
+import { captureExecutionSnapshot, sourceVersions } from "../execution-snapshot";
 import { lockJob, type JobClaim, type JobOutcome, type PgJobQueue } from "./queue";
 
 export interface WorkerExecution {
@@ -232,6 +233,44 @@ export function createJobExecution(deps: WorkerExecution) {
           return handle;
         },
       };
+      const flowRevision = options.flowRevision;
+      const executionSnapshot =
+        flowRevision &&
+        /^[a-f0-9]{64}$/.test(flowRevision) &&
+        Object.values(plan.views).some(({ surface }) => surface === "web")
+          ? captureExecutionSnapshot({
+              config: {
+                projectId: job.projectId,
+                heal: options.heal,
+                targets: {
+                  [target]: {
+                    url: options.target.url,
+                    revision: /^[a-f0-9]{40,64}$/.test(revision ?? "") ? revision : undefined,
+                    allow: page?.allowedHosts ?? [new URL(options.target.url).hostname],
+                    access: page?.access ? "cloudflare" : "none",
+                  },
+                },
+              },
+              definitions: {
+                flow: { source: plan.key, sha256: flowRevision },
+                suite: null,
+                config: null,
+              },
+              plan,
+              targetName: target,
+              runtime: options.runtimeId ?? job.request.runtime,
+              modelAccess: options.modelAccess,
+              retries: 0,
+              placement,
+              agentAt: options.agentAt,
+              headed: options.stage?.headed,
+              level: options.level,
+              versions: await sourceVersions(options.root),
+              env: options.env ?? {},
+              publicEnv: options.consumerPublicEnv,
+              subscriptionToken: options.subscriptionToken,
+            })
+          : undefined;
       const store = jobRunStore(deps.queue, job, deps.objects);
       const engine = createEngine({
         ...prepared.options,
@@ -243,6 +282,10 @@ export function createJobExecution(deps: WorkerExecution) {
             ? "subscription"
             : "metered",
         runId: job.runId,
+        visualBaseline: {
+          caseId: resultCaseId(job.projectId, plan.traceability?.caseId ?? plan.key),
+          environment: target,
+        },
         batchId: job.batchId,
         principalId: job.createdBy,
         executor,
@@ -263,6 +306,7 @@ export function createJobExecution(deps: WorkerExecution) {
               metadata: {
                 ...input.metadata,
                 attempt: job.retryOf ? 2 : 1,
+                ...(executionSnapshot && { executionSnapshot }),
                 ...(options.quarantine && { quarantinePolicy: options.quarantine }),
                 resultTrace: buildResultTrace({
                   ...resultInput,

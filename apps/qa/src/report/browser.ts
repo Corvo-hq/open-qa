@@ -77,7 +77,10 @@ if (classificationHistory?.classification) {
   text("classification-reason", reason);
 }
 text("status-sources", JSON.stringify(data.status.sources, null, 2));
-if (executionSnapshot?.status === "recorded" && executionSnapshot.snapshot.schemaVersion === 7) {
+if (
+  executionSnapshot?.status === "recorded" &&
+  (executionSnapshot.snapshot.schemaVersion === 7 || executionSnapshot.snapshot.schemaVersion === 8)
+) {
   const providers = executionSnapshot.snapshot.declared.capabilities.providers;
   const details = get("run-providers");
   const list = details.querySelector("ul")!;
@@ -87,6 +90,33 @@ if (executionSnapshot?.status === "recorded" && executionSnapshot.snapshot.schem
     item.textContent = `${provider.kind}/${provider.id} · ${provider.provider}@${provider.version}`;
     list.append(item);
   }
+  if (executionSnapshot.snapshot.schemaVersion === 8) {
+    const views = executionSnapshot.snapshot.observed.browserViews;
+    if (views.length) {
+      const details = document.createElement("details");
+      const summary = document.createElement("summary");
+      summary.textContent = "Observed browser settings";
+      const body = document.createElement("pre");
+      body.textContent = JSON.stringify(views, null, 2);
+      details.append(summary, body);
+      get("run-details").append(details);
+    }
+  }
+}
+if (data.webEvidence.length) {
+  const details = document.createElement("details");
+  const summary = document.createElement("summary");
+  summary.textContent = "Browser diagnostic artifacts";
+  const list = document.createElement("ul");
+  for (const { path, actor, view, step, seq } of data.webEvidence) {
+    const item = document.createElement("li");
+    item.textContent = [actor, view, step, `Event ${seq}`, `stage/${path}`]
+      .filter(Boolean)
+      .join(" · ");
+    list.append(item);
+  }
+  details.append(summary, list);
+  get("run-details").append(details);
 }
 if (data.deadlock) {
   get("deadlock").hidden = false;

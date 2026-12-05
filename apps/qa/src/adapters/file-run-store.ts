@@ -5,6 +5,7 @@ import { z } from "zod";
 import { artifactScanSchema, type ArtifactScan } from "../artifact-scan";
 import {
   withExecutionObservation,
+  withExecutionBrowserViews,
   type CreateRun,
   ClassificationRegistryError,
   readExecutionSnapshot,
@@ -153,6 +154,7 @@ export class FileRunStore implements RunStore {
       if (stored.result) throw new Error(`Run is finished: ${runId}`);
       const {
         executionObservation,
+        browserViews,
         findings = [],
         outcome: resultOutcome,
         evidence,
@@ -161,15 +163,18 @@ export class FileRunStore implements RunStore {
       } = result;
       if (executionObservation)
         stored.run.metadata = withExecutionObservation(stored.run.metadata, executionObservation);
-      stored.run.metadata = withResultDetails(stored.run.metadata, {
-        engineResult: {
-          verdict: outcome.verdict,
-          reason: outcome.reason ?? null,
-          finishedAt: outcome.finishedAt,
-        },
-        ...(resultOutcome && { outcome: resultOutcome }),
-        ...(evidence && { evidence }),
-      });
+      stored.run.metadata = withResultDetails(
+        withExecutionBrowserViews(stored.run.metadata, browserViews),
+        {
+          engineResult: {
+            verdict: outcome.verdict,
+            reason: outcome.reason ?? null,
+            finishedAt: outcome.finishedAt,
+          },
+          ...(resultOutcome && { outcome: resultOutcome }),
+          ...(evidence && { evidence }),
+        }
+      );
       if (attemptAudit) stored.run.metadata = { ...stored.run.metadata, attemptAudit };
       await this.save(runId, runSchema.parse({ ...stored, result: outcome, findings }));
     });

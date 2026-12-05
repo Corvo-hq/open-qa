@@ -237,7 +237,8 @@ describe("real page views and MCP tools", () => {
     expect(await readFile(join(dir, "events.ndjson"), "utf8")).not.toContain("private-");
     expect((await control("/views/close", { view: "web" })).status).toBe(200);
     expect((await call("view_snapshot")).ok).toBe(false);
-    expect((await call("view_snapshot", { view: "second" })).ok).toBe(true);
+    expect((await call("view_snapshot", { view: "second" })).ok).toBe(false);
+    expect((await call("view_snapshot", { view: "fresh" })).ok).toBe(true);
   }, 15000);
 
   it("rejects external URLs and redirect chains, and blocks prod writes", async () => {

@@ -208,26 +208,30 @@ map), `run` (text), `expect`, `judge` (text), `save` (name-to-text map), `level`
 signal as `<actor>.<signal>` or one expect), `together` (actor name array), and `within`. Durations use a positive
 number followed by `ms`, `s`, `m` or `h`.
 
-Every expect is a single-key object. All parameter objects accept optional `view`
-and `within`:
+Every expect is a single-key object. Parameters accept optional `view`. Timed
+checks also accept `within`.
 
-| Kind                    | Other parameters                                                                 |
-| ----------------------- | -------------------------------------------------------------------------------- |
-| `web.url`               | Required `matches`                                                               |
-| `web.visible`           | `text`, or both `role` and `name`                                                |
-| `web.images_loaded`     | None                                                                             |
-| `web.no_console_errors` | Optional `ignore` text array                                                     |
-| `telegram.message`      | Optional `from`, `contains`, `reply_to`, positive integer `count`                |
-| `telegram.no_message`   | Same as message, plus required duration `for`                                    |
-| `discord.message`       | Same as message, plus optional `channel`, `embed_title`, `has_button`            |
-| `email.received`        | Required `to`, optional `subject`                                                |
-| `http.status`           | Required `url`, integer `equals` from 100 to 599                                 |
-| `db.count`              | Required `sql`, nonnegative integer `equals`                                     |
-| `db.row`                | Required `sql`, nonnegative row count or object `equals` with JSON values        |
-| `logs.contains`         | Required `filter`                                                                |
-| `logs.entry`            | Required `filter`, optional `contains`                                           |
-| `http.json`             | Required `url`, JSON `equals`                                                    |
-| `github.pr`             | Required `repo`, optional `title_contains`, `state` (`open`, `closed`, `merged`) |
+| Kind                    | Other parameters                                                                                                                        |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `web.url`               | Required `matches`                                                                                                                      |
+| `web.visible`           | `text`, or both `role` and `name`                                                                                                       |
+| `web.images_loaded`     | None                                                                                                                                    |
+| `web.no_console_errors` | Optional `ignore` text array                                                                                                            |
+| `web.trace`             | Required `operation`, optional `outcome` (`passed` or `failed`), `scope` (`step` or `view`), and `within`                               |
+| `web.network`           | Required uppercase `method`, exact `path` without query or fragment and integer `status` from 100 to 599, optional `scope` and `within` |
+| `web.visual`            | Required `baseline` ID, optional `maxDiffRatio` (0–1, default 0) and `mask` CSS selector array                                          |
+| `web.a11y`              | Optional axe `tags` and `exemptions` of `{rule, target, reason}`                                                                        |
+| `telegram.message`      | Optional `from`, `contains`, `reply_to`, positive integer `count`                                                                       |
+| `telegram.no_message`   | Same as message, plus required duration `for`                                                                                           |
+| `discord.message`       | Same as message, plus optional `channel`, `embed_title`, `has_button`                                                                   |
+| `email.received`        | Required `to`, optional `subject`                                                                                                       |
+| `http.status`           | Required `url`, integer `equals` from 100 to 599                                                                                        |
+| `db.count`              | Required `sql`, nonnegative integer `equals`                                                                                            |
+| `db.row`                | Required `sql`, nonnegative row count or object `equals` with JSON values                                                               |
+| `logs.contains`         | Required `filter`                                                                                                                       |
+| `logs.entry`            | Required `filter`, optional `contains`                                                                                                  |
+| `http.json`             | Required `url`, JSON `equals`                                                                                                           |
+| `github.pr`             | Required `repo`, optional `title_contains`, `state` (`open`, `closed`, `merged`)                                                        |
 
 Unknown fields and expect kinds are rejected. Strings allow `{{run.marker}}`,
 `{{lease.some.path}}`, `{{vars.name}}` and `{{secrets.name}}`. Validation checks
@@ -235,6 +239,121 @@ only syntax; it never reads secrets or substitutes values. Only `{{` followed
 by an identifier (allowing whitespace) starts a variable. Other braces, including
 JSON closings `}}`, remain literal text. Missing closings after an identifier,
 unknown variable paths, and extra braces such as `{{{run.marker}}}` are errors.
+
+## Typed Web checks and device settings
+
+```yaml
+views:
+  web:
+    surface: web
+    start: /sign-in
+    device:
+      browser: chromium
+      preset: mobile
+      locale: zh-TW
+      colorScheme: dark
+steps:
+  - do: "Open the sign-in form and submit the synthetic account."
+    expect:
+      - web.trace: { operation: web_click }
+      - web.network: { method: POST, path: /sign-in, status: 200, within: 2s }
+      - web.visual: { baseline: sign-in, maxDiffRatio: 0.001, mask: ["#clock"] }
+      - web.a11y: {}
+```
+
+`device` is optional and applies to Web views. Chromium is the supported browser.
+Firefox and WebKit declarations fail validation. The standard desktop viewport is
+1568×980. The mobile preset uses Chromium's Playwright Pixel 7 emulation. Overrides
+are `viewport: {width, height}`, `userAgent`, `hasTouch`, `isMobile`, BCP 47
+`locale`, `colorScheme` (`light` or `dark`) and `deviceScaleFactor` (1–3).
+Execution snapshots and rrweb manifests include the observed Chromium version
+and effective browser settings when available.
+
+Trace matches a Web tool operation such as `web_wait_for` or `web_click`, or
+`web_callback` for a managed window. The default outcome is `passed`. Network
+matches the request method, path and observed response status on the selected
+view. In YAML, both searches start with the current step and also support
+`scope: view` for retained observations in earlier steps. TypeScript
+`ctx.expect.web.trace` and `ctx.expect.web.network` default to `scope: view`
+because program tool calls and expectations run in separate steps. Visual and
+accessibility are one-shot checks under an explicit step. Use the step's `within`
+to bound the whole step.
+
+A view may declare `popup: { allowedOrigins: [https://login.example.test,
+https://app.example.test], callbackOrigin: https://app.example.test }`. Origins
+must match exactly and must also pass the stage allowlist. Use
+`web_open_window` with an existing view and a new view ID. The child inherits
+the actor and emulation, copies supported cookies and localStorage, and closes
+when the owning view closes or disconnects. By default, child navigations and
+redirects are restricted to the owner's current page origin when the tool runs.
+Existing cross-origin flows must list every permitted child navigation and
+redirect origin in the owner view's `popup.allowedOrigins`. Complete child
+actions before closing the owner. Declare a separate top-level view if it must
+outlive the owner. Visiting the declared callback origin records an observation
+on the owner. Check the application outcome separately. Unmanaged popups and
+imports of IndexedDB or sessionStorage are blocked.
+
+### Visual baseline workflow
+
+1. Run the check in the intended environment and Chromium/device configuration.
+   A missing baseline fails the check and publishes an actual PNG and JSON
+   candidate. The JSON records the exact `repositoryPath`, `key`, `actualSha256`,
+   `attemptId`, masks and threshold.
+2. Review the candidate and its contents. In the consumer repository's QA
+   directory (typically `.qa`), copy the actual PNG to
+   `<repositoryPath>.png`. Add a sibling `<repositoryPath>.json` with
+   `schemaVersion: 1`, the candidate's `key`, a positive integer `version`,
+   `sha256` of the approved PNG, `updatedBy`, `reason`, and `sourceAttempt`
+   from the candidate's attempt. Commit both in a consumer PR. Increase
+   `version` when replacing a baseline for the same key.
+3. Rerun after review. Each execution reads the baseline from its checkout.
+   The key includes case ID, flow revision, check ID, environment and the
+   observed device settings. Any edit to the flow file changes its revision
+   and requires renewed approval of every visual baseline in that flow. Remove
+   superseded PNG and manifest pairs in the consumer PR once no maintained flow
+   revision needs them. Browser changes can also yield a new key.
+   Each check ID is unique per attempt (up to 12 captures per stage attempt).
+   Steps with a visual expectation run directly to capture the current page.
+   A comparison publishes expected, actual and diff PNGs plus JSON with the
+   baseline audit and threshold. Different dimensions fail. Otherwise the
+   ratio is changed RGBA pixels divided by total pixels. The runner never
+   promotes captures to baselines.
+
+Capture waits for fonts, disables animations, hides the caret and masks form
+controls, iframes and `[data-open-qa-redact]` by default. Add CSS masks for
+other sensitive or dynamic content before capture. Review rendered pixels
+before sharing a candidate.
+
+### Accessibility scope and diagnostic downloads
+
+The scan runs axe against the view and its same-origin frames. Default tags are
+`wcag2a`, `wcag2aa`, `wcag21a` and `wcag21aa`. The check also accepts
+`wcag22aa` and `best-practice`. The evidence includes the engine version,
+executed rules, violation impacts and node selectors, and rule IDs requiring
+manual review. Exemptions apply to an exact rule and single node selector and
+require a reason. Test keyboard order, visible focus, dialog focus return,
+screen reader announcements, zoom and cross-origin frames manually.
+
+Lightweight diagnostics capture selector or wait information, last browser
+state, request IDs and redirect relationships, response status and timing,
+console errors and page errors. Native Playwright trace is disabled. Request
+and response headers and bodies are excluded, and URL credentials and query
+parameters are removed. Console and page error text masks known secrets,
+credential labels, bearer values, and compact JWT-shaped strings with an `eyJ`
+header prefix. Unlabeled opaque tokens and JWTs logged in encoded or split form
+can still appear. Keep credentials out of application logs.
+
+Evidence is bounded to 150 rows per category, 64 retained step groups per view,
+and the first 16 page view openings per attempt. Reopened views count toward
+this limit. Diagnostic JSON records dropped rows and groups and the total
+number of omitted view openings in `retention.droppedViews`.
+
+Files follow the run's artifact retention and authorization rules. The local
+run directory contains `stage/evidence/` when retained. The authenticated
+project run artifact endpoint serves the same paths when indexed. Verified
+CTRF attachments carry SHA-256 and their result trace context, including the
+attempt, actor, view, step and event sequence. See [server downloads](server-api.md)
+and [cloud retention](gcs-artifacts.md).
 
 ## TypeScript flows
 

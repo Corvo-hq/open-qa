@@ -446,6 +446,12 @@ export async function startStageServer(
         recording
       )
     : undefined;
+  pages?.addRedactions([
+    ...redactions,
+    config.conductorToken,
+    ...Object.values(config.actorTokens),
+    ...Object.values(extensions.gateway?.secrets ?? {}),
+  ]);
   const telegram = pages
     ? new TelegramSurface(pages, pages.drivers.renderView, pages.drivers.openView, {
         ...extensions.telegram,
@@ -654,6 +660,24 @@ export async function startStageServer(
             },
           } satisfies Partial<StageDrivers>)
         : {}),
+      ...(pages &&
+        recording && {
+          flushArtifacts: async (request, context) => {
+            const flush = extensions.drivers?.flushArtifacts ?? recording.drivers.flushArtifacts;
+            if (
+              request.destination.type === "signed-urls" &&
+              (request.destination.snapshot || Object.keys(request.destination.urls).length)
+            )
+              return flush(request, context);
+            try {
+              await pages.flushDiagnostics(context);
+            } catch (error) {
+              await flush(request, context);
+              throw error;
+            }
+            return flush(request, context);
+          },
+        }),
       setStep: async (request, context) => {
         await pages?.drivers.setStep?.(request, context);
         await recording?.drivers.setStep(request, context);

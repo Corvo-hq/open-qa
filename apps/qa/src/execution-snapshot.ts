@@ -52,7 +52,7 @@ export function captureExecutionSnapshot(input: {
   definitions: LoadedFlow["definitions"];
   plan: ExecutionPlan;
   targetName: string;
-  runtime: "claude-code" | "codex";
+  runtime: "claude-code" | "codex" | "pi";
   retries: 0 | 1;
   placement?: "local-host" | "e2b";
   agentAt?: "host" | "stage";
@@ -73,8 +73,13 @@ export function captureExecutionSnapshot(input: {
     const value = Intl.DateTimeFormat().resolvedOptions().timeZone;
     zone = value ? { value, source: "machine" } : { value: "UTC", source: "fallback" };
   }
+  const webDevices = Object.fromEntries(
+    Object.entries(plan.views).flatMap(([view, spec]) => (spec.device ? [[view, spec.device]] : []))
+  );
+  const hasDevice = Object.keys(webDevices).length > 0;
+  const schemaVersion = hasDevice || input.runtime === "pi" ? 8 : 7;
   const snapshot = executionSnapshotSchema.parse({
-    schemaVersion: 7,
+    schemaVersion,
     capturedAt: Date.now(),
     projectId: config.projectId,
     timeZone: zone,
@@ -97,6 +102,7 @@ export function captureExecutionSnapshot(input: {
       level: input.level ?? null,
     },
     declared: {
+      ...(hasDevice && { webDevices }),
       heal: {
         runtime: config.heal?.runtime ?? input.runtime,
         model: config.heal?.model ?? null,
@@ -114,6 +120,7 @@ export function captureExecutionSnapshot(input: {
       },
     },
     observed: {
+      ...(schemaVersion === 8 && { browserViews: [] }),
       runtime: null,
       modelAccess: null,
       credentialSource: null,
@@ -150,7 +157,8 @@ export function captureExecutionSnapshot(input: {
   if (
     (snapshot.schemaVersion === 5 ||
       snapshot.schemaVersion === 6 ||
-      snapshot.schemaVersion === 7) &&
+      snapshot.schemaVersion === 7 ||
+      snapshot.schemaVersion === 8) &&
     snapshot.declared.heal.model
   )
     snapshot.declared.heal.model = redactor.text(snapshot.declared.heal.model);

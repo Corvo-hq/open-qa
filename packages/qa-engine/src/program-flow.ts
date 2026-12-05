@@ -1,8 +1,8 @@
-import { expectKinds, type ExpectSpec } from "./flow";
+import { expectKinds, expectSchema, type ExpectInput, type ExpectSpec } from "./flow";
 import type { ExecutionLane } from "./execution-plan";
 import type { JsonObject, ToolResult } from "./protocol";
 
-type Expectations = { [E in ExpectSpec as keyof E & string]: E[keyof E] };
+type Expectations = { [E in ExpectInput as keyof E & string]: E[keyof E] };
 type Kind = keyof Expectations;
 type Surface = Kind extends `${infer S}.${string}` ? S : never;
 export type ProgramExpect<A extends string = string> = {
@@ -108,6 +108,8 @@ export async function executeProgram(run: ProgramRun, host: ProgramHost): Promis
     const [surface, name] = kind.split(".") as [string, string];
     (expectations[surface] ??= {})[name] = (input: Record<string, unknown>) => {
       const { actor: requested, ...params } = input;
+      if ((kind === "web.trace" || kind === "web.network") && params.scope === undefined)
+        params.scope = "view";
       const candidates = host.lanes.filter((lane) =>
         requested !== undefined
           ? lane.actor === requested
@@ -124,7 +126,7 @@ export async function executeProgram(run: ProgramRun, host: ProgramHost): Promis
         throw new Error(`Expectation ${kind} requires an explicit actor`);
       return enqueue(candidates[0]!.actor, () =>
         host.step<void>(candidates[0]!.actor, {
-          expect: [{ [kind]: params } as ExpectSpec],
+          expect: [expectSchema.parse({ [kind]: params })],
           ...(typeof params.within === "string" ? { within: params.within } : {}),
         })
       );

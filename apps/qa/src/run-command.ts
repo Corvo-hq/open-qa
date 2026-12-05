@@ -540,6 +540,7 @@ export async function runCommand(
         targetRevision:
           adapters.targetRevision ?? (target.revision ? async () => target.revision! : undefined),
         flowRevision: flows[plans.indexOf(plan)].definitions.flow.sha256,
+        visualBaseline: { caseId, environment: targetName },
         quarantine: config.quarantine,
         quarantineCaseId: caseId,
         quarantineTarget: targetName,

@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { expect, it } from "vitest";
 import { bundleStage } from "./bundle";
@@ -14,12 +14,18 @@ it("runs the isolated single-file server with embedded rrweb and records a local
     const output = await bundleStage(join(dir, "image"));
     const repeated = await bundleStage(join(dir, "repeat"));
     expect(repeated.bundle.equals(output.bundle)).toBe(true);
+    const { dependencies } = JSON.parse(
+      await readFile(join(output.outDir, "package.json"), "utf8")
+    );
+    expect(dependencies).toMatchObject({ "@axe-core/playwright": "4.14.0", "axe-core": "4.14.0" });
     // Only declared runtime dependencies exist beside the bundle; no workspace or rrweb package.
     await mkdir(join(output.outDir, "node_modules"));
-    for (const name of Object.keys(JSON.parse(output.runtime).dependencies)) {
+    for (const name of Object.keys(dependencies)) {
+      const link = join(output.outDir, "node_modules", name);
+      await mkdir(dirname(link), { recursive: true });
       await symlink(
         await realpath(new URL(`../node_modules/${name}`, import.meta.url)),
-        join(output.outDir, "node_modules", name),
+        link,
         "dir"
       );
     }

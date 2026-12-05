@@ -67,7 +67,7 @@ export async function flushReplayArtifacts(
     } else throw new StageError(400, "unsafe_artifact", "Unsupported artifact file");
   }
   // Never recursively export stage configuration, authentication files or host data.
-  for (const name of ["manifest.json", "events.ndjson", "views", "assets", "shots"])
+  for (const name of ["manifest.json", "events.ndjson", "views", "assets", "shots", "evidence"])
     await collect(join(from, name));
   const artifacts: Artifact[] = [];
   for (const path of files.sort()) {

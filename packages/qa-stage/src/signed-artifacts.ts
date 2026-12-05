@@ -55,7 +55,8 @@ function capture(source: string) {
     } else if (!stat.isFile()) throw invalid();
   }
   // Capture synchronously so recording callbacks cannot mutate this snapshot during PUTs.
-  for (const name of ["manifest.json", "events.ndjson", "views", "assets", "shots"]) collect(name);
+  for (const name of ["manifest.json", "events.ndjson", "views", "assets", "shots", "evidence"])
+    collect(name);
   return files;
 }
 function inventory(files: ReadonlyMap<string, Buffer>): Artifact[] {

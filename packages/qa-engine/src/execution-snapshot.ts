@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { observedWebViewSchema, webDeviceSchema, type ObservedWebView } from "./protocol/web";
 import { providerIdSchema, providerReferenceSchema } from "./providers";
 import type { JsonObject } from "./protocol/common";
 
@@ -159,6 +160,16 @@ const executionSnapshotV7Schema = executionSnapshotV6Schema.extend({
   }),
   observed: legacyObservationSchema.extend({ capabilities: providerCapabilitiesSchema.nullable() }),
 });
+const executionSnapshotV8Schema = executionSnapshotV7Schema.extend({
+  schemaVersion: z.literal(8),
+  declared: executionSnapshotV7Schema.shape.declared.extend({
+    runtime: z.enum(["claude-code", "codex", "pi"]),
+    webDevices: z.record(z.string(), webDeviceSchema).optional(),
+  }),
+  observed: executionSnapshotV7Schema.shape.observed.extend({
+    browserViews: z.array(observedWebViewSchema),
+  }),
+});
 export const executionSnapshotSchema = z.discriminatedUnion("schemaVersion", [
   executionSnapshotV1Schema,
   executionSnapshotV2Schema,
@@ -167,9 +178,11 @@ export const executionSnapshotSchema = z.discriminatedUnion("schemaVersion", [
   executionSnapshotV5Schema,
   executionSnapshotV6Schema,
   executionSnapshotV7Schema,
+  executionSnapshotV8Schema,
 ]);
 export type ExecutionSnapshot = z.infer<typeof executionSnapshotSchema>;
 export const executionObservationSchema = legacyObservationSchema.extend({
+  browserViews: z.array(observedWebViewSchema).optional(),
   capabilities: z
     .union([capabilitiesSchema, neutralCapabilitiesSchema, providerCapabilitiesSchema])
     .nullable(),
@@ -191,7 +204,8 @@ export function readExecutionSnapshot(input: unknown) {
     input.schemaVersion !== 4 &&
     input.schemaVersion !== 5 &&
     input.schemaVersion !== 6 &&
-    input.schemaVersion !== 7
+    input.schemaVersion !== 7 &&
+    input.schemaVersion !== 8
   )
     return {
       status: "unsupported",
@@ -213,7 +227,30 @@ export function withExecutionObservation(
     throw new Error("Cannot record observations without a valid execution snapshot");
   const parsed = executionObservationSchema.safeParse(observation);
   if (!parsed.success) throw new Error("Invalid execution observation");
-  const observed = parsed.data;
+  const { browserViews, ...current } = parsed.data;
+  const observed =
+    snapshot.snapshot.schemaVersion === 8
+      ? { ...current, browserViews: browserViews ?? snapshot.snapshot.observed.browserViews }
+      : current;
   const updated = executionSnapshotSchema.parse({ ...snapshot.snapshot, observed });
   return { ...metadata, executionSnapshot: updated };
+}
+
+export function withExecutionBrowserViews(
+  metadata: JsonObject | undefined,
+  browserViews: readonly ObservedWebView[] | undefined
+): JsonObject | undefined {
+  if (!browserViews?.length) return metadata;
+  const read = readExecutionSnapshot(metadata?.executionSnapshot);
+  if (
+    read.status !== "recorded" ||
+    (read.snapshot.schemaVersion !== 7 && read.snapshot.schemaVersion !== 8)
+  )
+    return metadata;
+  const snapshot = executionSnapshotV8Schema.parse({
+    ...read.snapshot,
+    schemaVersion: 8,
+    observed: { ...read.snapshot.observed, browserViews },
+  });
+  return { ...metadata, executionSnapshot: snapshot };
 }

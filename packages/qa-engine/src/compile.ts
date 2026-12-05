@@ -1,3 +1,4 @@
+import { webEvidenceParameters } from "./protocol/web";
 import { invariantConditions } from "./invariant-conditions";
 import { expandActorCount } from "./actor-count";
 import { createHash } from "node:crypto";
@@ -190,7 +191,12 @@ export function compile(
   const conditions = (expectations: ExpectSpec[], views: string[]): Condition[] =>
     expectations.map((expectation) => {
       const [type, params] = Object.entries(expectation)[0];
-      const surface = type.startsWith("web.") ? ["web", "testapp"] : [type.split(".")[0]];
+      const extendedWeb = Object.hasOwn(webEvidenceParameters, type);
+      const surface = extendedWeb
+        ? ["web"]
+        : type.startsWith("web.")
+          ? ["web", "testapp"]
+          : [type.split(".")[0]];
       const candidates = views.filter((name) => surface.includes(flow.views[name].surface));
       return structuredClone({
         type,
@@ -328,6 +334,16 @@ export function compile(
           : {}),
         stepHash: "",
       };
+      for (const condition of [
+        ...compiled.expect,
+        ...(typeof compiled.waitFor === "object" ? [compiled.waitFor] : []),
+      ]) {
+        if (
+          Object.hasOwn(webEvidenceParameters, condition.type) &&
+          (typeof condition.view !== "string" || !lane.views.includes(condition.view))
+        )
+          fail(["steps", i], `${condition.type} requires an actor-owned web view`);
+      }
       const referencedViews = [...lane.views];
       for (const condition of [
         ...compiled.expect,

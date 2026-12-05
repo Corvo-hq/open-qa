@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { replayLocator, verifyReplayCrop } from "./page-replay";
 import { pixelCoordinates, movePointer, pixelTarget, saveTargetCrop } from "./page-pixels";
@@ -11,6 +12,7 @@ import {
 import type { PageViews } from "./page-views";
 import { StageError } from "./drivers";
 import { boundedToolText } from "./tool-limits";
+import { diagnosticUrl } from "./page-diagnostics";
 import { assertPageUrl } from "./page-policy";
 import type { ToolCommand, ToolContext, ToolOutput } from "./surface-adapter";
 
@@ -188,8 +190,12 @@ export function webTools(views: PageViews, fallback?: PixelFallback): ToolComman
         );
         return { ...target, point, viewport: page.viewportSize()!, crop };
       }),
-    execute: (args, context) =>
-      views
+    execute: async (args, context) => {
+      const diagnostics = views.entry(context.view!, context.actor).diagnostics;
+      const operationId = randomUUID();
+      const startedMs = diagnostics.elapsed();
+      const page = views.entry(context.view!, context.actor).page;
+      const result = await views
         .run(context.view!, context, async (page, context) => {
           const opts = {
             signal: context.signal,
@@ -359,13 +365,24 @@ export function webTools(views: PageViews, fallback?: PixelFallback): ToolComman
                 assertPageUrl(String(args.url), views.config);
                 const source = views.entry(context.view!, context.actor);
                 const state = await source.context.storageState();
-                const opened = await views.open(
+                const opened = await views.openWindow(
+                  source,
                   {
                     actor: context.actor,
                     view: String(args.newView),
                     type: "page",
                     url: String(args.url),
                     storageState: state,
+                    device: source.info.browserSettings && {
+                      preset: source.info.browserSettings.preset,
+                      viewport: source.info.browserSettings.viewport,
+                      userAgent: source.info.browserSettings.userAgent,
+                      hasTouch: source.info.browserSettings.hasTouch,
+                      isMobile: source.info.browserSettings.isMobile,
+                      locale: source.info.browserSettings.locale,
+                      colorScheme: source.info.browserSettings.colorScheme,
+                      deviceScaleFactor: source.info.browserSettings.deviceScaleFactor,
+                    },
                     viewport: page.viewportSize()!,
                   },
                   {
@@ -399,6 +416,24 @@ export function webTools(views: PageViews, fallback?: PixelFallback): ToolComman
             };
           }
         })
-        .catch((error) => ({ data: {}, error: actionError(error) })),
+        .catch((error): ToolOutput => ({ data: {}, error: actionError(error) }));
+      diagnostics.recordOperation({
+        operationId,
+        operation: tool,
+        outcome: result.error ? "failed" : "passed",
+        startedMs,
+        durationMs: diagnostics.elapsed() - startedMs,
+        ...(typeof args.ref === "string" && { ref: args.ref }),
+        ...(tool === "web_wait_for" && {
+          wait: {
+            state: "visible",
+            text: typeof args.text === "string" && args.text.length <= 240 ? args.text : null,
+          },
+        }),
+        ...(result.error && { error: result.error.code }),
+        lastState: { url: diagnosticUrl(page.url()), closed: page.isClosed() },
+      });
+      return { ...result, evidence: { ...result.evidence, browserOperationId: operationId } };
+    },
   }));
 }

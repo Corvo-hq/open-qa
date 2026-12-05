@@ -4,6 +4,7 @@ import type { PoolClient } from "pg";
 import { z } from "zod";
 import {
   withExecutionObservation,
+  withExecutionBrowserViews,
   type CreateRun,
   type FinishRun,
   type RunStore,
@@ -150,6 +151,7 @@ export class PgRunStore implements RunStore {
     publicId.parse(runId);
     const {
       executionObservation,
+      browserViews,
       findings: rawFindings = [],
       outcome: resultOutcome,
       evidence,
@@ -185,15 +187,18 @@ export class PgRunStore implements RunStore {
       const observedMetadata = executionObservation
         ? withExecutionObservation(run.metadata ?? undefined, executionObservation)
         : run.metadata;
-      const metadata = withResultDetails(observedMetadata ?? undefined, {
-        engineResult: {
-          verdict: result.verdict,
-          reason: result.reason ?? null,
-          finishedAt: result.finishedAt,
-        },
-        ...(resultOutcome && { outcome: resultOutcome }),
-        ...(evidence && { evidence }),
-      });
+      const metadata = withResultDetails(
+        withExecutionBrowserViews(observedMetadata ?? undefined, browserViews),
+        {
+          engineResult: {
+            verdict: result.verdict,
+            reason: result.reason ?? null,
+            finishedAt: result.finishedAt,
+          },
+          ...(resultOutcome && { outcome: resultOutcome }),
+          ...(evidence && { evidence }),
+        }
+      );
       const updatedMetadata = attemptAudit ? { ...metadata, attemptAudit } : metadata;
       assertPostgresText(updatedMetadata);
       await client.query(

@@ -1,9 +1,19 @@
-import { appendFile, mkdtemp, writeFile, readFile, rm, stat, symlink } from "node:fs/promises";
+import {
+  appendFile,
+  copyFile,
+  mkdir,
+  mkdtemp,
+  writeFile,
+  readFile,
+  rm,
+  stat,
+  symlink,
+} from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { createServer } from "node:http";
 import { promisify } from "node:util";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { LocalHostExecutor, type LocalHostStageHandle } from "./local-host-executor";
 import { afterEach, expect, it, vi } from "vitest";
@@ -22,6 +32,7 @@ import {
 } from "@corvo/qa-engine";
 import { readResultTrace, type RunEvent } from "@corvo/qa-engine/protocol";
 import { reportData } from "./report/data";
+import { buildCtrfReport } from "./report/ctrf";
 import { generateReport } from "./report/generate";
 
 const roots: string[] = [];
@@ -81,10 +92,11 @@ async function fixture(prod = "never") {
 }
 async function withLocalFixture(
   root: string,
-  run: (origin: string) => Promise<void>
+  run: (origin: string) => Promise<void>,
+  html = () => "<h1>Hello</h1>"
 ): Promise<void> {
   const server = createServer((_request, response) => {
-    response.writeHead(200, { "content-type": "text/html" }).end("<h1>Hello</h1>");
+    response.writeHead(200, { "content-type": "text/html" }).end(html());
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   try {
@@ -100,8 +112,16 @@ async function withLocalFixture(
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 }
-it("runs a neutral web flow on a real local stage and retains capability identity in its offline replay", async () => {
+it("runs a typed Web check on a real local stage and exports device and evidence", async () => {
   const root = await fixture();
+  const flow = join(root, "test.flow.yaml");
+  await writeFile(
+    flow,
+    (await readFile(flow, "utf8"))
+      .replace("record: []", "record: [rrweb]")
+      .replace("surface: web", "surface: web\n    device: { preset: mobile, locale: fr-CA }") +
+      "      - web.network: { method: GET, path: /, status: 200, scope: view }\n"
+  );
   await withLocalFixture(root, async () => {
     expect(
       await runCommand(
@@ -113,7 +133,8 @@ it("runs a neutral web flow on a real local stage and retains capability identit
         }
       )
     ).toBe(0);
-    const [run] = await new FileRunStore(root).listRuns();
+    const store = new FileRunStore(root);
+    const [run] = await store.listRuns();
     const html = await readFile(await generateReport(root, run.run.id), "utf8");
     const payload = /<script id="report-data" type="application\/json">([^<]+)<\/script>/.exec(
       html
@@ -123,18 +144,137 @@ it("runs a neutral web flow on a real local stage and retains capability identit
       executionSnapshot: {
         status: "recorded",
         snapshot: {
-          schemaVersion: 7,
+          schemaVersion: 8,
           declared: {
+            webDevices: { web: { preset: "mobile", locale: "fr-CA" } },
             capabilities: {
               providers: [{ kind: "surface", id: "web", provider: "open-qa", version: "1.0.0" }],
             },
+          },
+          observed: {
+            browserViews: [
+              {
+                actor: "visitor",
+                view: "web",
+                device: { browser: "chromium", preset: "mobile", locale: "fr-CA", hasTouch: true },
+              },
+            ],
           },
         },
       },
       replay: expect.any(Object),
     });
+    const events = await store.readEvents(run.run.id);
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        kind: "expect_result",
+        condition: expect.objectContaining({ type: "web.network" }),
+        result: expect.objectContaining({ passed: true }),
+      })
+    );
+    const diagnostic = events.find((event) => event.kind === "web_evidence")!;
+    expect(diagnostic).toBeDefined();
+    const path = `stage/${diagnostic.path}`;
+    const bytes = await readFile(join(root, "runs", run.run.id, path), "utf8");
+    expect(JSON.parse(bytes)).toMatchObject({
+      requests: expect.arrayContaining([expect.objectContaining({ method: "GET", status: 200 })]),
+    });
+    const report = buildCtrfReport([run], { id: "web-fixture" });
+    expect(report.results.tests[0]?.attachments).toContainEqual(
+      expect.objectContaining({
+        name: path,
+        extra: {
+          openQa: {
+            sha256: expect.stringMatching(/^[a-f0-9]{64}$/),
+            context: expect.objectContaining({
+              eventSeq: diagnostic.seq,
+              actor: "visitor",
+              view: "web",
+            }),
+          },
+        },
+      })
+    );
   });
 }, 40_000);
+
+it("uses the approved checkout baseline and captures a style change after a passing CLI run", async () => {
+  const root = await fixture();
+  const flow = join(root, "test.flow.yaml");
+  await writeFile(
+    flow,
+    (await readFile(flow, "utf8")).replace(
+      "      - web.visible:\n          text: Hello",
+      "      - web.visual: { baseline: home }"
+    )
+  );
+  const store = new FileRunStore(root);
+  let background = "lightblue";
+  await withLocalFixture(
+    root,
+    async () => {
+      const runVisual = async () => {
+        await runCommand(
+          root,
+          { root, retries: 0 },
+          {
+            runtime: new ScriptedRuntime([[{ kind: "turn_end", reason: "done" }]]),
+            output: () => {},
+          }
+        );
+        const [run] = await store.listRuns();
+        const events = await store.readEvents(run.run.id);
+        const results = events.filter(
+          (event) => event.kind === "expect_result" && event.condition.type === "web.visual"
+        );
+        expect(results).toHaveLength(1);
+        const [check] = results;
+        if (check.kind !== "expect_result") throw new Error("Expected a visual check result");
+        const dir = join(root, "runs", run.run.id, "stage");
+        const paths = check.result.evidence.artifactPaths as string[];
+        return { result: check.result, dir, paths };
+      };
+
+      const first = await runVisual();
+      expect(first.result.reason).toBe("Visual baseline is missing");
+      const candidate = JSON.parse(
+        await readFile(join(first.dir, first.paths.find((path) => path.endsWith(".json"))!), "utf8")
+      );
+      const baseline = join(root, candidate.repositoryPath);
+      await mkdir(dirname(baseline), { recursive: true });
+      await copyFile(
+        join(first.dir, first.paths.find((path) => path.endsWith("-actual.png"))!),
+        baseline + ".png"
+      );
+      await writeFile(
+        baseline + ".json",
+        JSON.stringify({
+          schemaVersion: 1,
+          key: candidate.key,
+          version: 1,
+          sha256: candidate.actualSha256,
+          updatedBy: "fixture-reviewer",
+          reason: "Review synthetic capture",
+          sourceAttempt: candidate.attemptId,
+        })
+      );
+      expect((await runVisual()).result.passed).toBe(true);
+      background = "yellow";
+      const changed = await runVisual();
+      expect(changed.result).toMatchObject({
+        passed: false,
+        reason: "Visual difference exceeds threshold",
+      });
+      for (const suffix of ["-expected.png", "-actual.png", "-diff.png"]) {
+        const artifact = changed.paths.find((path) => path.endsWith(suffix));
+        expect(artifact).toBeDefined();
+        expect((await stat(join(changed.dir, artifact!))).size).toBeGreaterThan(0);
+      }
+    },
+    () => `<!doctype html><h1 style="background:${background}">Hello</h1>`
+  );
+}, 40_000);
+
 it("loads a deployed module on both sides of the stage boundary and reports its version", async () => {
   const root = await fixture();
   const module = join(root, "demo-provider.mjs");

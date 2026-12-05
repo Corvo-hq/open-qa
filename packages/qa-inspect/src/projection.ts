@@ -30,6 +30,7 @@ export function projectRun(
   const leases: Event<"lease_acquired">["resources"] = [];
   let hasLeases = false;
   const steps: Step[] = [];
+  const webEvidence: Event<"web_evidence">[] = [];
   const heals: (Omit<Event<"heal_result">, "runtime" | "model" | "modelAccess"> & {
     runtime: string | null;
     model: string | null;
@@ -97,6 +98,9 @@ export function projectRun(
         break;
       case "network":
         network.push(event.seq);
+        break;
+      case "web_evidence":
+        webEvidence.push(event);
         break;
       case "console":
       case "page_error":
@@ -198,6 +202,7 @@ export function projectRun(
     usage,
     usageBreakdown: [...groups.values()],
     steps,
+    webEvidence,
     heals,
     events: [...events],
     agent,

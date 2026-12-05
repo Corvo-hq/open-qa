@@ -73,7 +73,17 @@ export function credentialOrigin(config: PageConfig): string | undefined {
   return config.access?.origin ?? config.accessHeaders?.origin;
 }
 
-export async function installPagePolicy(context: BrowserContext, config: PageConfig, page: Page) {
+export function assertWindowOrigin(url: string, origins?: readonly string[]) {
+  if (origins && !origins.includes(new URL(url).origin))
+    throw new StageError(403, "url_forbidden", "URL is outside the managed window origins");
+}
+
+export async function installPagePolicy(
+  context: BrowserContext,
+  config: PageConfig,
+  page: Page,
+  windowOrigins?: readonly string[]
+) {
   await context.route("**/*", async (route) => {
     const request = route.request();
     try {
@@ -82,6 +92,7 @@ export async function installPagePolicy(context: BrowserContext, config: PageCon
       if (request.isNavigationRequest() && request.frame().page() !== page)
         throw new Error("Unmanaged popup navigation");
       assertPageUrl(request.url(), config);
+      if (request.isNavigationRequest()) assertWindowOrigin(request.url(), windowOrigins);
       if (config.target === "prod" && !["GET", "HEAD", "OPTIONS"].includes(request.method())) {
         await route.abort("blockedbyclient");
         return;
@@ -133,7 +144,11 @@ export const storageStateSchema = z.strictObject({
   ),
 });
 
-export async function installRedirectPolicy(page: Page, config: PageConfig) {
+export async function installRedirectPolicy(
+  page: Page,
+  config: PageConfig,
+  windowOrigins?: readonly string[]
+) {
   const session = await page.context().newCDPSession(page);
   // Playwright's routes only see the first URL of a redirect chain. Chromium's
   // response interception sees every hop before the next request is sent.
@@ -141,6 +156,7 @@ export async function installRedirectPolicy(page: Page, config: PageConfig) {
     void (async () => {
       try {
         assertPageUrl(event.request.url, config);
+        if (event.resourceType === "Document") assertWindowOrigin(event.request.url, windowOrigins);
         const location = event.responseHeaders?.find(
           (header) => header.name.toLowerCase() === "location"
         )?.value;
@@ -152,6 +168,8 @@ export async function installRedirectPolicy(page: Page, config: PageConfig) {
         ) {
           const destination = new URL(location, event.request.url);
           assertPageUrl(destination.href, config);
+          if (event.resourceType === "Document")
+            assertWindowOrigin(destination.href, windowOrigins);
           // Route headers persist across redirects. Never forward service tokens
           // from the credential origin to another (even allowlisted) origin.
           if (

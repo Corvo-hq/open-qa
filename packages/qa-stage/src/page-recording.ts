@@ -35,7 +35,7 @@ const messageSchema = z.discriminatedUnion("kind", [
     events: z.array(rrwebEventSchema).max(1000),
   }),
 ]);
-type ViewManifest = ReplayManifest["views"][number];
+type ViewManifest = Extract<ReplayManifest, { schemaVersion: 2 }>["views"][number];
 interface RecordingView {
   entry: PageView;
   active: boolean;
@@ -275,6 +275,12 @@ export class PageRecording implements PageViewLifecycle {
       index: view.writer.path,
       browser: `Chromium ${view.entry.browser.version()}`,
       viewport: view.entry.info.viewport!,
+      ...(view.entry.info.browserSettings && {
+        browserSettings: {
+          ...view.entry.info.browserSettings,
+          userAgent: this.privacy.text(view.entry.info.browserSettings.userAgent),
+        },
+      }),
       segments: [],
     };
     view.active = true;
@@ -568,7 +574,7 @@ export class PageRecording implements PageViewLifecycle {
   }
   private persist() {
     const manifest: ReplayManifest = {
-      schemaVersion: 1,
+      schemaVersion: 2,
       format: "rrweb",
       recorder: { name: "@rrweb/record", version: recorderVersion() },
       player: { name: "@rrweb/replay", version: recorderVersion() },
