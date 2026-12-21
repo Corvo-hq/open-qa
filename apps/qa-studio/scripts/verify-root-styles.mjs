@@ -3,7 +3,6 @@ import path from "node:path";
 import { readFile } from "node:fs/promises";
 import { chromium } from "playwright";
 import { frameHtml } from "../src/replay-frame.ts";
-import { verifyActionTargets } from "./verify-action-targets.mjs";
 import { buildReplay } from "./replay-runtime.mjs";
 
 const app = path.resolve(import.meta.dirname, "..");
@@ -40,12 +39,6 @@ const head = elem("head", {}, [
 ]);
 const body = elem("body", {}, [
   elem("header", {}, [text("Workshop handbook")]),
-  elem("button", { style: "position:absolute;left:0;top:400px;width:1000px;height:30px" }, [
-    text("Tags"),
-  ]),
-  elem("button", { style: "position:absolute;left:0;top:500px;width:80px;height:30px" }, [
-    text("Save"),
-  ]),
   elem("div", { style: "height:30px;overflow:auto", rr_scrollTop: 40 }, [
     elem("div", { style: "height:500px" }),
   ]),
@@ -101,7 +94,6 @@ const events = [
   incremental(490, { source: 3, id: doc.id, x: 0, y: 100 }),
   incremental(500, { source: 8, styleId: 1, replace: ":root{--async:yes}" }),
   incremental(600, { source: 15, id: doc.id, styleIds: [] }),
-  incremental(1100, { source: 3, id: doc.id, x: 0, y: 0 }),
 ];
 const nextMetaSeq = events.length + 1;
 events.push({ ...events[0], timestamp: 2000 }, { ...events[1], timestamp: 2001 });
@@ -122,20 +114,6 @@ const view = {
     ],
   },
   blocks: { block: rows },
-  actions: [
-    {
-      seq: 1,
-      view: "web",
-      kind: "click",
-      tool: "web_click",
-      label: "Click Save",
-      role: "button",
-      name: "Save",
-      point: { x: 20, y: 410 },
-      start: 150,
-      end: 900,
-    },
-  ],
 };
 const resources = {
   block: {
@@ -175,17 +153,9 @@ try {
       iframe.height = "850";
       iframe.srcdoc = srcdoc;
       window.messages = [];
-      window.highlightWidths = [];
       addEventListener("message", (e) => {
         if (e.source !== iframe.contentWindow || e.data.nonce !== nonce) return;
         window.messages.push(e.data.kind);
-        if (e.data.kind === "overlay") {
-          window.lastHighlight = e.data.frame.highlight;
-          window.lastCamera = e.data.frame.camera;
-        }
-        if (e.data.kind === "overlay" && e.data.frame.highlight) {
-          window.highlightWidths.push(e.data.frame.highlight.width);
-        }
       });
       document.body.append(iframe);
     },
@@ -196,7 +166,6 @@ try {
     await page.evaluate(
       ({ nonce, data }) => {
         window.messages = [];
-        window.highlightWidths = [];
         document.querySelector("iframe").contentWindow.postMessage({ nonce, ...data }, "*");
       },
       { nonce, data }
@@ -208,7 +177,6 @@ try {
     );
     assert.equal(await page.evaluate(() => window.messages.includes("error")), false);
   }
-  await verifyActionTargets(page, send, nonce);
   await send({ kind: "load", view, resources, t: 10, playing: false, speed: 1 });
   const surface = page.frameLocator("iframe").locator("[data-rrweb-surface]");
   const presentedColor = () =>
@@ -265,39 +233,6 @@ try {
         }
         poll();
       })
-  );
-  // The camera can measure the future target before rrweb scrolls it into view.
-  await page.waitForFunction(() => window.highlightWidths.includes(80), undefined, {
-    timeout: 2500,
-  });
-  assert.ok(
-    await page.evaluate(() => window.highlightWidths.includes(1000)),
-    "measured pre-scroll target"
-  );
-  // After the click, scrolling the Save button down must move its box. Tags
-  // now occupies the old point, but the camera still follows Save.
-  await page.waitForFunction(
-    () =>
-      window.lastHighlight?.width === 80 &&
-      Math.abs(window.lastHighlight.y - 500) < 1 &&
-      window.lastCamera.scale === 2 &&
-      window.lastCamera.y === 515,
-    undefined,
-    { timeout: 2500 }
-  );
-  await page.evaluate(async (nonce) => {
-    document
-      .querySelector("iframe")
-      .contentWindow.postMessage(
-        { nonce, kind: "options", options: { effects: true, camera: true } },
-        "*"
-      );
-    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-  }, nonce);
-  assert.equal(
-    await page.evaluate(() => window.lastHighlight?.width),
-    1000,
-    "layout refresh rechecks the click without a recorded ID"
   );
   await send({ kind: "advance", t: 2010 });
   assert.equal(await presentedColor(), "rgb(20, 20, 20)", "theme at checkpoint");

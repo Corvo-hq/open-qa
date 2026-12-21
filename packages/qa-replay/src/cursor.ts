@@ -6,7 +6,6 @@ export interface TrackPoint extends ReplayPoint {
   source: "native" | "action";
 }
 export interface Press extends ReplayPoint {
-  nodeId?: number;
   t: number;
   kind: "click" | "dblclick";
 }
@@ -39,45 +38,6 @@ export function easeInOut(u: number) {
 }
 const distance = (a: ReplayPoint, b: ReplayPoint) => Math.hypot(a.x - b.x, a.y - b.y);
 
-// Match in run time, once per view. Give presses inside an action's recorded
-// interval priority before using the cursor tolerance for clock skew.
-function matchPresses(actions: readonly ReplayAction[], presses: readonly Press[]) {
-  const matches = new Map<number, Press>();
-  const used = new Set<Press>();
-  const ordered = [...presses].sort((a, b) => a.t - b.t);
-  for (const padding of [0, MATCH_MS]) {
-    for (const action of actions) {
-      if (
-        !action.point ||
-        matches.has(action.seq) ||
-        (action.kind !== "click" && action.kind !== "dblclick")
-      )
-        continue;
-      const at = actionMoment(action);
-      let best: Press | undefined;
-      const last = lastIndexAtOrBefore(ordered, action.end + padding);
-      for (let i = last; i >= 0 && ordered[i].t >= action.start - padding; i--) {
-        const press = ordered[i];
-        if (used.has(press) || press.kind !== action.kind) continue;
-        const near = distance(press, action.point) <= MATCH_PX;
-        if (padding && !near) continue;
-        const bestNear = best && distance(best, action.point) <= MATCH_PX;
-        if (
-          !best ||
-          (near && !bestNear) ||
-          (near === bestNear && Math.abs(press.t - at) <= Math.abs(best.t - at))
-        )
-          best = press;
-      }
-      if (best) {
-        matches.set(action.seq, best);
-        used.add(best);
-      }
-    }
-  }
-  return matches;
-}
-
 /**
  * Merges real rrweb pointer samples with action targets. Real samples win: an action point is
  * kept only where rrweb recorded no pointer near it, as for keyboard and semantic actions.
@@ -86,12 +46,11 @@ export function cursorTrack(
   native: readonly TrackPoint[],
   actions: readonly ReplayAction[],
   nativePresses: readonly Press[] = []
-): CursorTrack & { actionPresses: ReadonlyMap<number, Press> } {
+): CursorTrack {
   const real = [...native].sort((a, b) => a.t - b.t);
   const points: TrackPoint[] = [...real];
   const presses: Press[] = [];
   const drags: Drag[] = [];
-  const actionPresses = matchPresses(actions, nativePresses);
   for (const action of actions) {
     if (!action.point) continue;
     const at = actionMoment(action);
@@ -103,7 +62,9 @@ export function cursorTrack(
     );
     if (!confirmed) points.push({ t: at, ...action.point, source: "action" });
     if (action.kind === "click" || action.kind === "dblclick") {
-      const pressed = actionPresses.get(action.seq);
+      const pressed = nativePresses.find(
+        (p) => Math.abs(p.t - at) <= MATCH_MS && distance(p, action.point!) <= MATCH_PX
+      );
       presses.push(
         pressed ? { ...pressed, kind: action.kind } : { t: at, ...action.point, kind: action.kind }
       );
@@ -127,7 +88,7 @@ export function cursorTrack(
       presses.push(press);
   points.sort((a, b) => a.t - b.t);
   presses.sort((a, b) => a.t - b.t);
-  return { points, presses, drags, actionPresses };
+  return { points, presses, drags };
 }
 
 function lastIndexAtOrBefore<T extends { t: number }>(items: readonly T[], t: number) {
