@@ -72,6 +72,7 @@ export async function verifyReplayCrop(page: Page, context: ToolContext): Promis
     type: "png",
     scale: "css",
     clip: { x: left, y: top, width, height },
+    verifyPoint: pixel.point,
     signal: context.signal,
   });
   if (!capture.available) return unsafe("Replay mask unavailable");

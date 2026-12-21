@@ -21,6 +21,7 @@ interface Options {
   mask?: string[];
   maskColor?: string;
   signal?: AbortSignal;
+  verifyPoint?: { x: number; y: number };
   clip?: { x: number; y: number; width: number; height: number };
 }
 
@@ -177,6 +178,7 @@ export async function maskedScreenshot(page: Page, options: Options = {}) {
         top! < y + height / sy
     );
     let area = 0;
+    const point = options.verifyPoint;
     for (const [left, top, w, h] of after.rects) {
       if (![left, top, w, h].every(Number.isFinite)) throw new Error("Invalid mask bounds");
       const px = Math.max(0, Math.floor((left! - x) * sx) - 2);
@@ -184,6 +186,12 @@ export async function maskedScreenshot(page: Page, options: Options = {}) {
       const right = Math.min(width, Math.ceil((left! + w! - x) * sx) + 2);
       const bottom = Math.min(height, Math.ceil((top! + h! - y) * sy) + 2);
       if (right <= px || bottom <= py) continue;
+      if (point) {
+        const pointX = (point.x - (options.clip?.x ?? 0)) * sx;
+        const pointY = (point.y - (options.clip?.y ?? 0)) * sy;
+        if (px <= pointX && pointX < right && py <= pointY && pointY < bottom)
+          throw new Error("Replay target is covered by a mask");
+      }
       area += (right - px) * (bottom - py);
       if (area > 40_000_000 || overlays.length >= 2048)
         throw new Error("Mask area exceeds capture limit");

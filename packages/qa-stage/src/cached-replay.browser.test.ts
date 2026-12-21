@@ -146,6 +146,19 @@ it("uses an unchanged canvas crop when semantic identity disappears", async () =
   expect(await page().evaluate("window.hits")).toBe(2);
   expect(events.at(-1)).toMatchObject({ by: "replay", target: { layer: "pixel" } });
 }, 10000);
+it("declines pixel replay when a privacy mask conceals the target", async () => {
+  await page().setContent(
+    '<button data-open-qa-redact style="width:180px;height:80px" onclick="window.hits=(window.hits||0)+1">Private action</button>'
+  );
+  const command = await record("screen_click", { x: 60, y: 40 });
+  await page()
+    .locator("button")
+    .evaluate((node) => {
+      node.textContent = "Another action";
+    });
+  expect(await replay([command])).toMatchObject({ ok: false });
+  expect(await page().evaluate("window.hits")).toBe(1);
+}, 10000);
 it("compares pixel crops and refuses changed, missing and inconsistent evidence", async () => {
   await page().setContent(
     '<canvas width="200" height="100" onclick="window.hits=(window.hits||0)+1"></canvas>'
