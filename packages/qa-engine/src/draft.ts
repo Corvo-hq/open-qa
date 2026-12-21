@@ -292,6 +292,7 @@ export interface DraftOptions {
   /** Derived by the host from effective defaults; never send raw config or hooks. */
   requiresBudget?: boolean;
   images?: readonly AgentImage[];
+  screenshotMasking?: readonly boolean[];
   signal?: AbortSignal;
   timeoutMs?: number;
   /** Host-approved suite hooks, never authored by the model. */
@@ -373,7 +374,14 @@ export async function generateDraft(
       session = await options.runtime.start(
         {
           actor,
-          system: `${policy}\n${system}`,
+          system: [
+            policy,
+            system,
+            ...(options.screenshotMasking ?? []).map(
+              (verified, i) =>
+                `Screenshot ${i + 1} masking: ${verified ? "verified" : "unverified"}.`
+            ),
+          ].join("\n"),
           toolMode: "none",
           mcp: { url: "", token: "" },
           access,

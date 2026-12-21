@@ -99,7 +99,8 @@ it("masks XHTML form controls and the complete frame", async () => {
     setScreenshotPolicy(page, new Set(), []);
     const shot = await maskedScreenshot(page);
     expect(shot.masked).toBe(true);
-    for (const y of [10, 40, 70, 100, 130]) expect(await sample(shot.buffer, 40, y)).toEqual([0, 0, 0]);
+    for (const y of [10, 40, 70, 100, 130])
+      expect(await sample(shot.buffer, 40, y)).toEqual([0, 0, 0]);
     expect(await sample(shot.buffer, 180, 40)).toEqual([255, 255, 255]);
   } finally {
     await browser.close();
@@ -225,6 +226,135 @@ it("accounts for a pinch-zoomed visual viewport and detects scrolling without a 
     });
     expect((await maskedScreenshot(page)).masked).toBe(false);
     await session.detach();
+  } finally {
+    await browser.close();
+  }
+});
+
+it("normalizes both sides across line breaks, zero-width and templated text without masking short fragments", async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 400, height: 200 } });
+    await page.setContent(
+      "<style>*{margin:0}p{font:20px/25px monospace;color:red}aside{background:lime;height:25px}</style><p>FAKE<br><span>\n 12\u200b</span><b>3\u00ad4</b></p><aside>A</aside>"
+    );
+    setScreenshotPolicy(page, new Set(["FA KE\n1234"]), []);
+    const shot = await maskedScreenshot(page);
+    expect(shot.masked).toBe(true);
+    expect(await sample(shot.buffer, 8, 8)).toEqual([0, 0, 0]);
+    expect(await sample(shot.buffer, 30, 35)).toEqual([0, 0, 0]);
+    setScreenshotPolicy(page, new Set([" \n A "]), []);
+    const short = await maskedScreenshot(page);
+    expect(short.masked).toBe(false);
+    expect(await sample(short.buffer, 4, 65)).not.toEqual([0, 0, 0]);
+    await page.setContent(
+      '<article style="columns:2;width:300px;height:75px;background:lime"><div style="height:70px"></div>fake-column</article>'
+    );
+    setScreenshotPolicy(page, new Set(["fake-column"]), []);
+    const columns = await maskedScreenshot(page);
+    expect(columns.masked).toBe(false);
+    expect(await sample(columns.buffer, 250, 66)).toEqual([0, 0, 0]);
+    expect(await sample(columns.buffer, 310, 70)).toEqual([255, 255, 255]);
+  } finally {
+    await browser.close();
+  }
+});
+
+it("retains early registry matches on overflow and distinguishes translations from unbounded ink", async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    setScreenshotPolicy(
+      page,
+      new Set(["fixture-value", ...Array.from({ length: 2500 }, (_, i) => "unused-" + i)]),
+      []
+    );
+    await page.setContent("<b>fixture-value</b><pre>" + "z".repeat(30000) + "</pre>");
+    const budget = await maskedScreenshot(page);
+    expect(budget.masked).toBe(false);
+    expect(await sample(budget.buffer, 15, 15)).toEqual([0, 0, 0]);
+    setScreenshotPolicy(page, new Set(["fixture-value"]), []);
+    for (const [css, verified] of [
+      ["transform:translate(-2px, 3px)", true],
+      ["transform:scale(1.1)", false],
+      ["-webkit-box-reflect:below", false],
+      ["filter:url(#shadow)", false],
+    ] as const) {
+      await page.setContent('<article style="' + css + '">fixture-value</article>');
+      expect((await maskedScreenshot(page)).masked, css).toBe(verified);
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
+it("covers both sampled locations and the space between them, and checks a replay point independently of unrelated motion", async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    setScreenshotPolicy(page, new Set(["moving-secret"]), []);
+    await page.setContent('<i style="position:absolute;top:10px;left:10px">moving-secret</i>');
+    const capture = page.screenshot.bind(page);
+    const spy = vi.spyOn(page, "screenshot").mockImplementation(async (options) => {
+      await page.locator("i").evaluate((el) => {
+        el.style.left = el.style.left === "10px" ? "210px" : "10px";
+      });
+      return capture(options);
+    });
+    const shot = await maskedScreenshot(page, {
+      verifyPoint: { x: 500, y: 100 },
+      mask: [".optional"],
+    });
+    expect(shot).toMatchObject({ masked: false, pointVerified: true });
+    for (const x of [20, 160, 230]) expect(await sample(shot.buffer, x, 15)).toEqual([0, 0, 0]);
+    expect(
+      spy.mock.calls.at(-1)?.[0]?.mask?.some((locator) => locator.toString().includes(".optional"))
+    ).toBe(true);
+    expect((await maskedScreenshot(page, { verifyPoint: { x: 160, y: 15 } })).pointVerified).toBe(
+      false
+    );
+    // A replaced text node has no matching backend ID in the later scan.
+    spy.mockImplementation(async (options) => {
+      const png = await capture(options);
+      await page.locator("i").evaluate((el) => {
+        const fresh = el.cloneNode(true) as HTMLElement;
+        fresh.style.left = el.style.left === "10px" ? "210px" : "10px";
+        el.replaceWith(fresh);
+      });
+      return png;
+    });
+    const replaced = await maskedScreenshot(page);
+    expect(replaced.masked).toBe(false);
+    for (const x of [20, 230]) expect(await sample(replaced.buffer, x, 15)).toEqual([0, 0, 0]);
+  } finally {
+    await browser.close();
+  }
+});
+
+it("uses locator masks when snapshots fail and keeps text matches when selector lookup fails", async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.setContent(
+      '<input style="position:absolute;left:10px;top:10px;width:100px;height:20px;background:lime"><p style="position:absolute;top:70px;margin:0">fixture-value</p>'
+    );
+    setScreenshotPolicy(page, new Set(["fixture-value"]), [".private"]);
+    const session = await page.context().newCDPSession(page);
+    vi.spyOn(page.context(), "newCDPSession").mockResolvedValue(session);
+    const send = session.send.bind(session);
+    let failure = "DOMSnapshot.captureSnapshot";
+    const requests = vi.spyOn(session, "send").mockImplementation(async (method, params) => {
+      if (method === failure) throw new Error("Synthetic scan failure");
+      return send(method, params);
+    });
+    const fallback = await maskedScreenshot(page);
+    expect(fallback.masked).toBe(false);
+    expect(await sample(fallback.buffer, 30, 20)).toEqual([0, 0, 0]);
+    expect(requests.mock.calls.at(-1)?.[0]).toBe("DOM.disable");
+    failure = "DOM.getDocument";
+    const partial = await maskedScreenshot(page);
+    expect(partial.masked).toBe(false);
+    expect(await sample(partial.buffer, 20, 75)).toEqual([0, 0, 0]);
   } finally {
     await browser.close();
   }

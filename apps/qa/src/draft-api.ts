@@ -50,6 +50,7 @@ export interface DraftRequest {
 export interface DraftScreenshot {
   url: string;
   image: AgentImage;
+  shotMasked?: boolean;
 }
 export interface DraftDependencies {
   onUsage?: (usage: Usage) => void;
@@ -199,6 +200,7 @@ async function createDraft(request: DraftRequest, dependencies: DraftDependencie
     runtime: dependencies.runtime,
     credentials: { resolve: async () => access },
     model: request.model,
+    screenshotMasking: screenshots.map((item) => item.shotMasked === true),
     images: screenshots.map((item) => item.image),
     timeoutMs,
     requiresBudget:

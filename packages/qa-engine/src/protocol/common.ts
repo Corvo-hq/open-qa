@@ -88,6 +88,7 @@ export const toolResultSchema = z.discriminatedUnion("ok", [
     changed: z.boolean().optional(),
     shot: idSchema.optional(),
     shotMasked: z.boolean().optional(),
+    imageMasked: z.boolean().optional(),
   }),
   z.strictObject({
     ok: z.literal(false),
@@ -95,6 +96,7 @@ export const toolResultSchema = z.discriminatedUnion("ok", [
     ms: millisecondsSchema,
     shot: idSchema.optional(),
     shotMasked: z.boolean().optional(),
+    imageMasked: z.boolean().optional(),
   }),
 ]);
 export type ToolResult = z.infer<typeof toolResultSchema>;

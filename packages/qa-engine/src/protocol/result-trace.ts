@@ -12,6 +12,7 @@ export const resultEvidenceSchema = z.strictObject({
   actor: z.string().max(512).nullable(),
   view: z.string().max(512).nullable(),
   step: z.string().max(512).nullable(),
+  shotMasked: z.boolean().optional(),
   eventSeq: z.number().int().positive(),
 });
 export type ResultEvidence = z.infer<typeof resultEvidenceSchema>;

@@ -216,3 +216,29 @@ it("removes only the leading repeated completed prefix, detects later overlap an
     overlap: false,
   });
 });
+
+it("deduplicates drag repairs across old caches and changed endpoint mask attestations", () => {
+  const base = {
+    layer: "pixel" as const,
+    x: 10,
+    y: 10,
+    viewport: { width: 100, height: 100 },
+    image: { width: 100, height: 100 },
+    end: { x: 20, y: 20, crop: "shots/end.png" },
+  };
+  const command = {
+    tool: "screen_drag" as const,
+    args: { view: "web", from: [10, 10], to: [20, 20] },
+    target: base,
+  };
+  const fresh = {
+    ...command,
+    target: { ...base, cropMasked: true, end: { ...base.end, cropMasked: true } },
+  };
+  for (const prefix of [
+    command,
+    { ...fresh, target: { ...fresh.target, cropMasked: false } },
+    { ...fresh, target: { ...fresh.target, end: { ...fresh.target.end, cropMasked: false } } },
+  ])
+    expect(composeHealedCommands([prefix], [fresh])).toEqual({ commands: [prefix], overlap: true });
+});

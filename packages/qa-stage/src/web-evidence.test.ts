@@ -221,7 +221,23 @@ it("compares an explicitly approved baseline and writes a failing pixel diff wit
     content:
       "@keyframes spin {to {transform:rotate(360deg)}} #panel::before {content:' ';display:inline-block;width:10px;height:4px;background:red;animation:spin 1s infinite linear}",
   });
+  await pages.entry("web").page.evaluate(() => {
+    document
+      .querySelector("form")!
+      .animate([{ transform: "translateX(0)" }, { transform: "translateX(100px)" }], {
+        duration: 1200,
+        iterations: Infinity,
+      });
+    document.body.insertAdjacentHTML("beforeend", "<div>row</div>".repeat(3000));
+  });
   const condition = { type: "web.visual", baseline: "form", mask: ["label"], maxDiffRatio: 0 };
+  expect(
+    await check({ ...condition, mask: ["label", "["] }, { attemptId: "invalid", key })
+  ).toMatchObject({
+    passed: false,
+    reason: "Invalid visual mask selector at index 1: [",
+    evidence: { artifactPaths: [expect.stringMatching(/\.json$/)] },
+  });
   const first = await check(condition, { attemptId: "capture", key });
   expect(first).toMatchObject({ passed: false, reason: "Visual baseline is missing" });
   const paths = first.evidence.artifactPaths as string[];

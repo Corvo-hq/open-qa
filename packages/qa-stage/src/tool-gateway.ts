@@ -494,12 +494,12 @@ export class ToolGateway {
               ...(after.shotMasked !== undefined && { shotMasked: after.shotMasked }),
             }
           : {}),
-        ...(output?.image ? { image: output.image } : {}),
+        ...(output?.image ? { image: output.image, imageMasked: output.data.masked === true } : {}),
       };
     } catch (error) {
       firing?.failed(error);
       result = {
-        ...(output?.image ? { image: output.image } : {}),
+        ...(output?.image ? { image: output.image, imageMasked: output.data.masked === true } : {}),
         ok: false,
         error:
           error instanceof ToolFailure

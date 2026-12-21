@@ -96,8 +96,14 @@ export async function captureDraftPages(
         { actor: "draft", step: "draft", screenshots: true, phase: "before" },
         signal
       );
-      const image = evidence?.screenshots?.find((item) => item.view === "page")?.image;
-      if (image) screenshots.push({ url, image: { data: image.data, mimeType: image.mimeType } });
+      const shot = evidence?.screenshots?.find((item) => item.view === "page");
+      const image = shot?.image;
+      if (image)
+        screenshots.push({
+          url,
+          shotMasked: shot?.shotMasked === true,
+          image: { data: image.data, mimeType: image.mimeType },
+        });
       await stage.closeView({ view: "page" }, signal);
     }
     return screenshots;

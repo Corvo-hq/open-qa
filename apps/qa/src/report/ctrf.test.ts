@@ -83,6 +83,7 @@ function row(input: {
           evidence: [
             {
               path: "stage/failure.png",
+              shotMasked: true,
               actor: "visitor",
               view: "visitor.web",
               step: "buy",
@@ -252,6 +253,7 @@ describe("CTRF 0.3.0", () => {
               extra: {
                 openQa: {
                   sha256: digest,
+                  shotMasked: true,
                   context: { actor: "visitor", view: "visitor.web", step: "buy", eventSeq: 9 },
                 },
               },

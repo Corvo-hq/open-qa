@@ -456,8 +456,9 @@ Crops carry `cropMasked`. True means the DOM policy was applied. Missing
 metadata denotes an older capture or an adapter with unknown coverage.
 Visible raster media (including CSS images) yields unverified status. Mark
 its container to cover it. If paint effects cannot be bounded, or the layout
-changes twice during capture, the stage retains the actual image, paints all
-known sensitive bounds and reports unverified coverage. The image can still
+changes twice during capture, the stage retains the actual image and reports
+unverified coverage. Successful scans supply sensitive bounds. Retries also
+apply available locator masks during capture. The image can still
 contain sensitive pixels. A capture error produces missing evidence. Pixel
 replay requires stable geometry and a target outside the mask.
 
@@ -468,7 +469,20 @@ Use semantic actions and assertions for those controls. Both formats match
 registered literals; rrweb checks individual serialized strings. An inline
 element can split a secret across strings in a recording even though screenshot
 masking matches the joined text. Mark the enclosing element for both formats.
-Inserted spaces or zero-width characters can break literal matches.
+Screenshot matching removes whitespace, zero-width separators and soft hyphens
+from each layout run and registered value. Values shorter than four UTF-16 units
+after normalization are skipped and leave text coverage unverified. Configured
+secrets enter the registry before cookies and local storage. The scan prioritizes registry
+order and reports incomplete coverage when its text or comparison budget runs
+out. Multi-column text matches cover the container and remain unverified.
+Failed scans may leave registered text visible. A background propagated from a
+zero-height body and text painted by `::first-letter` may be missed even in a
+verified image. Mark the enclosing visible element when using those styles.
+Motion between samples can exceed the rectangle joining their positions.
+Pseudo-elements are invalid sensitivity targets. Mark their originating element.
+CTRF PNG attachments expose `extra.openQa.shotMasked`. The artifact API includes
+`X-Open-QA-Shot-Masked` and the status in the downloaded PNG filename. Legacy
+images and derived PNGs without their own verification are labeled unverified.
 
 After upgrading, review and approve new visual baselines because both the
 mask geometry and the pixels of matching text can change. Visual mask entries

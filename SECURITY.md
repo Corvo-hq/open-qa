@@ -22,3 +22,8 @@ Keep artifacts private until reviewed. TypeScript/program flows execute code;
 review them before running. Linux seccomp and Node permissions are defense in
 depth, not a hostile-code service boundary. Optional remote services require
 consumer-owned identity, least privilege, TLS, retention and cost controls.
+
+Discord heal notifications attach only individually verified captures. For
+unverified or legacy captures, the notification directs operators to the
+local report. See the [screenshot coverage limits](packages/qa-stage/README.md)
+before sharing captures of fragmented text, motion or CSS-generated content.

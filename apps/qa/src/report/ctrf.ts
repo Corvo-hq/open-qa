@@ -131,7 +131,13 @@ function attachments(item: ReportAttempt, trace: ResultTrace | undefined) {
       name: path,
       path: `runs/${item.run.id}/${path}`,
       contentType: MIME.get(extname(path)) ?? "application/octet-stream",
-      extra: { openQa: { sha256, context: references.get(path) ?? null } },
+      extra: {
+        openQa: {
+          sha256,
+          context: references.get(path) ?? null,
+          ...(path.endsWith(".png") && { shotMasked: references.get(path)?.shotMasked === true }),
+        },
+      },
     }));
 }
 

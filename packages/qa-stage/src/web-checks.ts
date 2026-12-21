@@ -1,4 +1,4 @@
-import { maskedScreenshot } from "./screenshot-mask";
+import { maskedScreenshot, validMaskSelector } from "./screenshot-mask";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -89,6 +89,12 @@ export async function visualCheck(
   let passed = false;
   let reason: string | undefined;
   try {
+    for (const [index, selector] of condition.mask.entries()) {
+      if (!(await validMaskSelector(entry.page, selector))) {
+        reason = `Invalid visual mask selector at index ${index}: ${selector}`;
+        throw new Error("Invalid visual mask");
+      }
+    }
     const viewport = device.viewport;
     if (viewport.width * viewport.height * device.deviceScaleFactor ** 2 > maxPixels)
       throw new Error("Viewport exceeds evidence limit");
@@ -165,7 +171,7 @@ export async function visualCheck(
   } catch (error) {
     signal?.throwIfAborted();
     if (error instanceof Error && /Timeout/.test(error.name)) reason = "Visual capture timed out";
-    else reason = "Visual capture or baseline is invalid";
+    else reason ??= "Visual capture or baseline is invalid";
   }
   artifactPaths.push(
     await saveEvidence(pages, `${prefix}.json`, { ...evidence, passed, reason: reason ?? null })

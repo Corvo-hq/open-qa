@@ -343,6 +343,7 @@ it("hands semantic verification failures to screenshot-based pixel tools without
   const result = await call("web_scroll", { deltaY: 200 });
   expect(result).toMatchObject({ ok: false, error: { code: "pixel_fallback_required" } });
   expect(result.image).toBeDefined();
+  expect(result.imageMasked).toBe(true);
   expect(events.at(-1)).not.toMatchObject({ target: { layer: "pixel" } });
   expect(await call("screen_click", { x: 10, y: 10 })).toMatchObject({ ok: true });
 });
@@ -363,4 +364,11 @@ it("reports semantic-only verification failure without a pixel handoff or extra 
   expect(result.image).toBeUndefined();
   expect(events.at(-1)).toMatchObject({ step: "semantic-scroll", ok: false });
   expect(screenshot.mock.calls.some(([options]) => options?.scale === "css")).toBe(false);
+});
+
+it("rejects an off-screen drag endpoint while preparing the arm", async () => {
+  const drag = pages.surface.tools.find((command) => command.name === "screen_drag")!;
+  await expect(
+    drag.captureTarget!({ from: [10, 10], to: [5000, 10] }, { actor: "alice", view: "web" })
+  ).rejects.toThrow("Coordinates are outside the screenshot");
 });

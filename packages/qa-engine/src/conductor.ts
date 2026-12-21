@@ -2060,22 +2060,33 @@ class Attempt {
   }
 
   private collectEvidenceEvent(event: RunEvent): void {
-    const paths =
-      event.kind === "action" || event.kind === "heal_result"
-        ? [event.beforeShot, event.shot]
-        : event.kind === "record_started" || event.kind === "record_stopped"
-          ? [event.index]
-          : event.kind === "web_evidence"
-            ? [event.path]
-            : event.kind === "expect_result" && Array.isArray(event.result.evidence.artifactPaths)
-              ? event.result.evidence.artifactPaths.filter(
-                  (path): path is string =>
-                    typeof path === "string" && /^evidence\/[a-z0-9.-]+$/.test(path)
-                )
-              : [];
-    for (const path of paths) {
+    const entries: [string | undefined, unknown][] = [];
+    if (event.kind === "action" || event.kind === "heal_result") {
+      entries.push([event.beforeShot, event.beforeShotMasked], [event.shot, event.shotMasked]);
+      if (event.kind === "action" && event.target) {
+        entries.push([event.target.crop, event.target.cropMasked]);
+        if (event.target.layer === "pixel" && event.target.end)
+          entries.push([event.target.end.crop, event.target.end.cropMasked]);
+      }
+    } else if (event.kind === "record_started" || event.kind === "record_stopped") {
+      entries.push([event.index, undefined]);
+    } else if (event.kind === "web_evidence") {
+      entries.push([event.path, undefined]);
+    } else if (
+      event.kind === "expect_result" &&
+      Array.isArray(event.result.evidence.artifactPaths)
+    ) {
+      for (const path of event.result.evidence.artifactPaths)
+        if (typeof path === "string" && /^evidence\/[a-z0-9.-]+$/.test(path))
+          entries.push([
+            path,
+            path.endsWith("-actual.png") ? event.result.evidence.shotMasked : undefined,
+          ]);
+    }
+    for (const [path, shotMasked] of entries) {
       if (!path) continue;
       const reference = resultEvidenceSchema.safeParse({
+        ...(typeof shotMasked === "boolean" && { shotMasked }),
         path: `stage/${path}`,
         actor: event.actor ?? null,
         view: event.view ?? null,

@@ -1,4 +1,4 @@
-import { maskedScreenshot, setScreenshotPolicy } from "./screenshot-mask";
+import { maskedScreenshot, setScreenshotPolicy, validMaskSelector } from "./screenshot-mask";
 import { BrowserPool, type BrowserLease, type BrowserCloseReason } from "./browser-pool";
 import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -313,16 +313,7 @@ export class PageViews implements ViewDriver {
       const page = await context.newPage();
       for (const [index, selector] of (this.config.sensitiveSelectors ?? []).entries()) {
         // Validate against Chromium before loading the app or installing rrweb.
-        if (
-          !(await page.evaluate((s) => {
-            try {
-              document.querySelector(s);
-              return true;
-            } catch {
-              return false;
-            }
-          }, selector))
-        )
+        if (!(await validMaskSelector(page, selector)))
           throw new StageError(
             400,
             "invalid_sensitive_selector",
