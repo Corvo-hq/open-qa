@@ -295,7 +295,7 @@ async function relog(root: string, change: (clock: StageClock) => StageClock | n
   const events = (await readFile(join(directory, "events.ndjson"), "utf8")).trim().split("\n");
   const kept = events
     .map((line) => JSON.parse(line) as RunEvent)
-    .flatMap((event) => {
+    .flatMap((event): RunEvent[] => {
       if (event.kind !== "stage_clock") return [event];
       const clock = change(event.clock);
       return clock ? [{ ...event, clock }] : [];
