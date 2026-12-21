@@ -5,6 +5,7 @@ import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
+import { homedir } from "node:os";
 import { readProject } from "../src/files.mjs";
 import { createSession } from "../src/security.mjs";
 import { unpack } from "./unpack.mjs";
@@ -87,6 +88,8 @@ try {
     protocol,
     fingerprint: manifest.fingerprint,
     readyToken: randomBytes(32).toString("hex"),
+    // The server runs without HOME; it reads the same local lease locks as the CLI.
+    lockRoot: path.join(homedir(), ".open-qa", "locks"),
   };
   const env = {
     PATH: process.env.PATH,

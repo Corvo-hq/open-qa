@@ -73,6 +73,7 @@ import type {
   Verdict,
   Usage,
   RunUsage,
+  LeaseFailure,
 } from "./protocol";
 import { credentialSecrets, RESOURCE_KINDS, leaseVariables, runMarker } from "./lease-variables";
 import { StageRecorder } from "./recorded-stage";
@@ -260,6 +261,12 @@ class Interrupt extends Error {
   ) {
     super(message);
   }
+}
+
+// Why a wait for resources ended without a lease; the error text itself stays in the run's reason.
+function leaseFailure(error: unknown): LeaseFailure {
+  if (error instanceof Interrupt) return error.type === "cancel" ? "canceled" : error.type;
+  return error instanceof Error && error.message.startsWith("lease-timeout") ? "timeout" : "error";
 }
 
 class Attempt {
@@ -690,6 +697,34 @@ class Attempt {
         requests.push(...kinds.map((kind) => ({ actor: declaration.actor, kind })));
       } else resources.push(declaration.lease!);
     }
+    const wanted = new Map<string, { actor: string; kind: string; count: number }>();
+    for (const request of requests) {
+      const key = JSON.stringify([request.actor, request.kind]);
+      const entry = wanted.get(key) ?? { ...request, count: 0 };
+      entry.count++;
+      wanted.set(key, entry);
+    }
+    // The first step each actor cannot start until the lease is granted.
+    const blocked = (actor: string) => {
+      const step = this.lanes.find((lane) => lane.actor === actor)?.steps[0]?.id;
+      return step === undefined ? {} : { step };
+    };
+    this.log.conductor({
+      kind: "lease_requested",
+      by: "conductor",
+      resources: [
+        ...[...new Set(resources)].flatMap((resource) =>
+          this.namedOwners(this.lanes[0]!.actor, resource).map((actor) => ({
+            actor,
+            kind: "named",
+            count: 1,
+            resource,
+            ...blocked(actor),
+          }))
+        ),
+        ...[...wanted.values()].map((entry) => ({ ...entry, ...blocked(entry.actor) })),
+      ],
+    });
     const { leases } = this.deps;
     const lease = await this.guard(
       leases.acquire(
@@ -707,7 +742,14 @@ class Attempt {
           () => this.leases.push(late),
           () => this.releaseLease(late)
         )
-    );
+    ).catch((error: unknown) => {
+      this.log.conductor({
+        kind: "lease_failed",
+        by: "conductor",
+        reason: leaseFailure(this.signal.aborted ? this.signal.reason : error),
+      });
+      throw error;
+    });
     this.leases.push(lease);
     this.redactor.add(
       (lease.allocations ?? []).flatMap((allocation) => credentialSecrets(allocation.value))
@@ -720,7 +762,11 @@ class Attempt {
       ...(lease.expiresAt !== undefined && { expiresAt: lease.expiresAt }),
       resources: [
         ...Object.keys(lease.resources).flatMap((resource) =>
-          this.namedOwners(lease, resource).map((actor) => ({ actor, kind: "named", resource }))
+          this.namedOwners(lease.actor, resource).map((actor) => ({
+            actor,
+            kind: "named",
+            resource,
+          }))
         ),
         ...(lease.allocations ?? []).map(({ actor, kind, resource }) => ({
           actor,
@@ -2483,17 +2529,17 @@ class Attempt {
 
   // One atomic lease holds every actor's named resources; each belongs to the actors that
   // declared it, and one no lane declared (the flow's) to the lease's actor.
-  private namedOwners(lease: Lease, resource: string): string[] {
+  private namedOwners(fallback: string, resource: string): string[] {
     const owners = this.lanes
       .filter((lane) => lane.spec.lease === resource)
       .map((lane) => lane.actor);
-    return owners.length > 0 ? owners : [lease.actor];
+    return owners.length > 0 ? owners : [fallback];
   }
 
   private namedResources(lease: Lease, actor: string): JsonObject {
     return Object.fromEntries(
       Object.entries(lease.resources).filter(([resource]) =>
-        this.namedOwners(lease, resource).includes(actor)
+        this.namedOwners(lease.actor, resource).includes(actor)
       )
     );
   }

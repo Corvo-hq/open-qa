@@ -437,13 +437,18 @@ it("rejects unregistered suite hooks before starting the model", async () => {
   expect(deps.inputs).toEqual([]);
   expect(await readdir(path)).toEqual(["_suite.yaml", "qa.md"]);
 });
-it.each(["setup", "teardown", "run"])(
+it.each(["setup", "teardown", "run", "modelSettings"])(
   "rejects model-authored %s even if it names a registered hook",
   async (field) => {
     const path = await root();
     const deps = dependencies(false, {
       ...flow,
-      [field]: field === "run" ? "arbitrary" : [{ hook: "auth.sign-in" }],
+      [field]:
+        field === "modelSettings"
+          ? { provider: "openai" }
+          : field === "run"
+            ? "arbitrary"
+            : [{ hook: "auth.sign-in" }],
     });
     await expect(draftIssue({ root: path, issue: 42, model: "fixture" }, deps)).rejects.toThrow(
       /model.*hook|model.*run/i

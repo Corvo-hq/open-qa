@@ -7,6 +7,7 @@ import { SectionLayout } from "@/ui/shell/section-layout";
 import { Choice, EffectiveSettings } from "./catalog-controls";
 import type { Configuration } from "./catalog-types";
 import { settingsItems } from "./settings-nav";
+import { ModelForm } from "./model-form";
 
 export function ConfigPage({
   projectId,
@@ -25,12 +26,9 @@ export function ConfigPage({
     config.targets.find((item) => item.name === target)?.name ?? config.targets[0]?.name ?? "";
   return (
     <>
-      <PageHeader
-        title="Configuration"
-        status="Read from config.yaml. Edit settings in your repository."
-        actions={action}
-      />
+      <PageHeader title="Configuration" actions={action} />
       <SectionLayout label="Settings pages" items={settingsItems(projectId, "config")}>
+        <ModelForm projectId={projectId} />
         {config.state === "missing" ? (
           <EmptyState title="Config not found." hint="Restore config.yaml in the repository." />
         ) : (

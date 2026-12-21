@@ -190,3 +190,74 @@ it.each([
   expect(redactor.event({ ...event, data: [event] }).data[0]![key]).toBe("***");
   expect(redactor.json(event)[key]).toBe("***");
 });
+it.each(["sk-ant-api03-fixture", "sk-proj-fixture_123", "sk-" + "synthetic".repeat(6)])(
+  "redacts unregistered provider credentials across chunks",
+  (key) => {
+    const redactor = new SecretRedactor();
+    expect(redactor.json({ message: key })).toEqual({ message: "[redacted]" });
+    for (let i = 1; i < key.length; i++) {
+      const stream = redactor.stream();
+      expect(stream.push(key.slice(0, i)) + stream.push(key.slice(i)) + stream.finish()).toBe(
+        "[redacted]"
+      );
+    }
+  }
+);
+
+it("emits public word endings immediately and preserves short hyphenated field names", () => {
+  const redactor = new SecretRedactor();
+  const stream = redactor.stream();
+  expect(stream.push("public-address")).toBe("public-address");
+  expect(stream.push(" task")).toBe(" task");
+  redactor.add(["sk-test-123"]);
+  expect(redactor.json({ "sk-test-123": "sk-test-123", "sk-proj-fixture_only": "value" })).toEqual({
+    "sk-test-123": "[redacted]",
+    "[redacted]": "value",
+  });
+});
+
+it("preserves all entries when credential-shaped field names collide with literal placeholders", () => {
+  const r = new SecretRedactor();
+  expect(
+    r.json({ "sk-proj-fixture_a": 1, "sk-proj-fixture_b": 2, "[redacted]": 3, "[redacted]-1": 4 })
+  ).toEqual({ "[redacted]-2": 1, "[redacted]-3": 2, "[redacted]": 3, "[redacted]-1": 4 });
+  expect(r.contains("sk-proj-fixture_a")).toBe(true);
+  expect(r.contains(".sk-fading-circle sk-xxxxxxxxxxxxxxxx")).toBe(false);
+});
+
+it("preserves a trailing CSS class and masks a provider key after a raw JSON escape", () => {
+  const redactor = new SecretRedactor();
+  for (const [source, expected] of [
+    ["spinner sk-fading-circle", "spinner sk-fading-circle"],
+    [String.raw`line\nsk-proj-synthetic`, String.raw`line\n[redacted]`],
+  ] as const) {
+    expect(redactor.text(source)).toBe(expected);
+    for (let split = 0; split <= source.length; split++) {
+      const stream = redactor.stream();
+      expect(
+        stream.push(source.slice(0, split)) + stream.push(source.slice(split)) + stream.finish()
+      ).toBe(expected);
+    }
+  }
+});
+
+it("masks the full registered gateway token including punctuation across every split", () => {
+  const token = "sk-" + "fixture".repeat(6) + ".suffix+more/end=";
+  const redactor = new SecretRedactor();
+  redactor.add([token]);
+  expect(redactor.text("token " + token + " done")).toBe("token [redacted] done");
+  for (let i = 0; i <= token.length; i++) {
+    const stream = redactor.stream();
+    expect(
+      stream.push("token " + token.slice(0, i)) +
+        stream.push(token.slice(i) + " done") +
+        stream.finish()
+    ).toBe("token [redacted] done");
+  }
+});
+
+it("masks the full provider key even when a shorter prefix was registered", () => {
+  const r = new SecretRedactor();
+  r.add(["sk-proj-"]);
+  expect(r.text("sk-proj-synthetic")).toBe("[redacted]");
+});

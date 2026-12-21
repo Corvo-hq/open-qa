@@ -15,7 +15,14 @@ export async function assertDirectory(root, relative = "") {
   }
   return current;
 }
-export async function readSafeFile(root, relative, limit = 65536) {
+/**
+ * `check` sees the stat of the opened file, so what it approves is what gets read.
+ * @param {string} root
+ * @param {string} relative
+ * @param {number} [limit]
+ * @param {(stat: import("node:fs").Stats) => void} [check]
+ */
+export async function readSafeFile(root, relative, limit = 65536, check) {
   if (
     path.isAbsolute(relative) ||
     relative.split(/[\\/]/).some((p) => !p || p === "." || p === "..")
@@ -34,6 +41,7 @@ export async function readSafeFile(root, relative, limit = 65536) {
   try {
     const stat = await handle.stat();
     if (!stat.isFile() || stat.size > limit) throw new Error("Resource is not accessible");
+    check?.(stat);
     const buffer = Buffer.alloc(limit + 1);
     const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
     if (bytesRead > limit) throw new Error("Resource is too large");

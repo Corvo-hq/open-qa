@@ -24,6 +24,9 @@ import { importResources } from "./resources";
 import { PgQueries } from "./queries";
 import { PgCredentialStore } from "./credentials";
 import { PgServerRepository } from "../server/repository";
+// Studio's Resources page reads these tables with its own SQL; this keeps that SQL on the
+// real schema and on the same claims that DbLeasePool checks.
+import { PgResourcesReader } from "../../../qa-studio/src/resources-db";
 
 const fixture = await postgresFixture();
 const integrationSuite = fixture
@@ -61,6 +64,222 @@ describe.skipIf(!fixture)(integrationSuite, () => {
     await migrateQa(db!);
     store = new PgRunStore(db!, project, objects);
   });
+  it("shows Studio every name of a leased account as held, the way the pool refuses it", async () => {
+    await importResources(db!, project, [
+      resource("main", "account1"),
+      resource("alias", "account1"),
+      resource("spare", "account2"),
+    ]);
+    const reader = new PgResourcesReader((text, values) => db!.pool.query(text, values));
+    const claims = async () => {
+      const { resources } = await reader.inventory(project);
+      return Object.fromEntries(resources.map((item) => [item.id, item.claim]));
+    };
+    expect(await claims()).toEqual({ main: null, alias: null, spare: null });
+    const lease = await pool().acquire({ ...spec, resources: ["main"], requests: [] });
+    const held = {
+      runId: "r1",
+      state: "active",
+      expired: false,
+      actor: "alice",
+      heldAs: "main",
+      expiresAt: lease.expiresAt,
+    };
+    expect(await claims()).toEqual({ main: held, alias: held, spare: null });
+    await expect(pool().acquire({ ...spec, resources: ["alias"], requests: [] })).rejects.toThrow(
+      "leased"
+    );
+    // An expired lease keeps its claims until it is recovered, also after quarantine.
+    await db!.pool.query("UPDATE qa.leases SET expires_at=now()-interval '1 minute' WHERE id=$1", [
+      lease.id,
+    ]);
+    expect((await claims()).alias).toMatchObject({ state: "active", expired: true });
+    expect(await pool().quarantineExpired()).toBe(1);
+    expect(await claims()).toMatchObject({
+      main: { state: "quarantined", expired: true },
+      alias: { state: "quarantined", heldAs: "main", runId: "r1" },
+      spare: null,
+    });
+    await pool().recover(lease.id, async () => {});
+    expect(await claims()).toEqual({ main: null, alias: null, spare: null });
+    // Two names of one account share a number, which is not the account's ID.
+    const accounts = (await reader.inventory(project)).resources;
+    expect(accounts.map((item) => [item.id, item.account])).toEqual([
+      ["alias", 1],
+      ["main", 1],
+      ["spare", 2],
+    ]);
+    // The other project's inventory stays out.
+    expect((await reader.inventory(randomUUID())).resources).toEqual([]);
+  });
+
+  it("totals recorded spend for Studio once per run", async () => {
+    const usage = { inputTokens: 1, outputTokens: 1, actions: 10, minutes: 1.5 };
+    const finish = async (id: string, startedAt: number, extra: object) => {
+      await store.createRun({ id, flow: "f", startedAt });
+      await store.finishRun(id, { verdict: "passed", finishedAt: startedAt + 1, ...extra });
+    };
+    await finish("metered", 1000, { usage: { ...usage, costUsd: 0.25 } });
+    await finish("partial", 1001, {
+      verdict: "error",
+      usage: { ...usage, costUsd: 0.5, costUnknown: true },
+      errorReason: "budget",
+    });
+    await finish("subscription", 1002, { usage });
+    await finish("no-usage", 1003, {});
+    await finish("old", 999, { usage: { ...usage, costUsd: 100 } });
+    await store.createRun({ id: "unfinished", flow: "f", startedAt: 1004 });
+    const reader = new PgResourcesReader((text, values) => db!.pool.query(text, values));
+    expect(await reader.spend(project, 1000, [])).toEqual({
+      shared: new Map(),
+      elsewhere: {
+        runs: 5,
+        meteredUsd: 0.75,
+        meteredRuns: 2,
+        costUnknownRuns: 1,
+        unmeteredRuns: 1,
+        noUsageRuns: 2,
+        stoppedAtBudget: 1,
+        actions: 30,
+        minutes: 4.5,
+      },
+    });
+    // The local store has some of the runs too: each comes back once, by itself.
+    const { elsewhere, shared } = await reader.spend(project, 1000, ["metered", "old", "here"]);
+    expect(elsewhere).toMatchObject({ runs: 4, meteredUsd: 0.5, meteredRuns: 1 });
+    const recorded = { measured: true, costUnknown: false, stoppedAtBudget: false };
+    expect(shared).toEqual(
+      new Map([
+        ["metered", { ...recorded, costUsd: 0.25, actions: 10, minutes: 1.5 }],
+        ["old", { ...recorded, costUsd: 100, actions: 10, minutes: 1.5 }],
+      ])
+    );
+    expect(await reader.spend(randomUUID(), 1000, ["metered"])).toMatchObject({
+      elsewhere: { runs: 0, meteredUsd: 0 },
+      shared: new Map(),
+    });
+  });
+
+  it("tells Studio a recorded cost of zero from a cost nobody recorded", async () => {
+    const usage = { inputTokens: 1, outputTokens: 1, actions: 1, minutes: 1 };
+    const ids = ["free", "unpriced", "unfinished", "open"];
+    for (const id of ids) await store.createRun({ id, flow: "f", startedAt: 1000 });
+    await store.finishRun("free", {
+      verdict: "passed",
+      finishedAt: 1001,
+      usage: { ...usage, costUsd: 0 },
+    });
+    await store.finishRun("unpriced", { verdict: "passed", finishedAt: 1001, usage });
+    // An unfinished run has only the column that adds up its events.
+    await store.appendEvents("unfinished", [
+      {
+        seq: 1,
+        t: 0,
+        kind: "usage",
+        by: "agent",
+        actor: "alice",
+        inputTokens: 2,
+        outputTokens: 1,
+        costUsd: 0.5,
+      },
+    ]);
+    const reader = new PgResourcesReader((text, values) => db!.pool.query(text, values));
+    const { shared } = await reader.spend(project, 1000, ids);
+    expect(Object.fromEntries([...shared].map(([id, run]) => [id, run.costUsd]))).toEqual({
+      free: 0,
+      unpriced: null,
+      unfinished: 0.5,
+      open: null,
+    });
+    expect((await reader.spend(project, 1000, [])).elsewhere).toMatchObject({
+      runs: 4,
+      meteredUsd: 0.5,
+      meteredRuns: 2,
+      unmeteredRuns: 1,
+      noUsageRuns: 1,
+    });
+  });
+
+  it("shows Studio a run that waits for a shared account until it gets an answer", async () => {
+    const reader = new PgResourcesReader((text, values) => db!.pool.query(text, values));
+    const waiting = async (id = project) => (await reader.waiting(id, [])).runs;
+    const phase = (seq: number, name: "leasing" | "setup") =>
+      ({ seq, t: seq * 10, kind: "run_phase", phase: name, by: "conductor" }) as const;
+    const resources = [
+      { actor: "alice", kind: "app-user", count: 2, step: "sign_in" },
+      { actor: "$flow", kind: "named", count: 1, resource: "main" },
+    ];
+    const requested: RunEvent = {
+      seq: 2,
+      t: 20,
+      kind: "lease_requested",
+      by: "conductor",
+      resources,
+    };
+    const start = async (id: string) => {
+      await store.createRun({ id, flow: `flow ${id}`, startedAt: 5000 });
+      await store.appendEvents(id, [phase(1, "leasing"), requested]);
+    };
+    await store.createRun({ id: "early", flow: "flow early", startedAt: 4000 });
+    await store.appendEvents("early", [phase(1, "leasing")]);
+    await start("w1");
+    expect(await waiting()).toEqual([
+      { id: "w1", flow: "flow w1", since: 5020, requested: resources },
+      { id: "early", flow: "flow early", since: 4010, requested: null },
+    ]);
+    expect(await waiting(randomUUID())).toEqual([]);
+    // The protocol sets no length for a step ID, so a long one hides neither run.
+    const long = "s".repeat(257);
+    await store.createRun({ id: "long", flow: "flow long", startedAt: 3000 });
+    await store.appendEvents("long", [
+      phase(1, "leasing"),
+      { ...requested, resources: [{ ...resources[0]!, step: long }] },
+    ]);
+    const both = await reader.waiting(project, []);
+    expect(both.unread).toBe(0);
+    expect(both.runs.map((run) => [run.id, run.requested?.[0]?.step])).toEqual([
+      ["w1", "sign_in"],
+      ["early", undefined],
+      ["long", long],
+    ]);
+    await store.finishRun("long", { verdict: "error", finishedAt: 6000 });
+    await store.appendEvents("early", [phase(2, "setup")]);
+    await store.appendEvents("w1", [
+      {
+        seq: 3,
+        t: 30,
+        kind: "lease_acquired",
+        by: "conductor",
+        leaseId: "lease-1",
+        resources: [{ actor: "alice", kind: "app-user", resource: "main" }],
+      },
+    ]);
+    expect(await waiting()).toEqual([]);
+    for (const id of ["failed", "finished", "lost"]) await start(id);
+    expect((await waiting()).map((run) => run.id).sort()).toEqual(["failed", "finished", "lost"]);
+    await store.appendEvents("failed", [
+      { seq: 3, t: 30, kind: "lease_failed", by: "conductor", reason: "timeout" },
+    ]);
+    await store.finishRun("finished", { verdict: "error", finishedAt: 6000 });
+    // The queue ends the run of a lost worker with its verdict alone.
+    await db!.pool.query(
+      "UPDATE qa.runs SET verdict='error',phase='finished' WHERE project_id=$1 AND id='lost'",
+      [project]
+    );
+    // A local copy of any of these can be behind: w1 has its lease and no verdict yet.
+    const { runs, more, known } = await reader.waiting(project, ["w1", "failed", "lost", "here"]);
+    expect({ runs, more, known: [...known].sort() }).toEqual({
+      runs: [],
+      more: 0,
+      known: ["failed", "lost", "w1"],
+    });
+    const { rows } = await db!.pool.query<{ lease_wait: unknown }>(
+      "SELECT lease_wait FROM qa.runs WHERE project_id=$1 AND id IN ('failed','finished','w1')",
+      [project]
+    );
+    expect(rows.map((row) => row.lease_wait)).toEqual([null, null, null]);
+  });
+
   it("persists measured usage, returns the latest five and sums batch costs without double counting", async () => {
     await db!.pool.query(
       "INSERT INTO qa.batches(project_id,id,trigger) VALUES($1,'cost-batch','developer')",
@@ -1003,7 +1222,7 @@ describe.skipIf(!fixture)(integrationSuite, () => {
       await db!.pool.query(`DROP DATABASE ${database}`);
     }
   });
-  it.each([0, 6, 13, 14, 15, 16, 17, 18])(
+  it.each([0, 6, 13, 14, 15, 16, 17, 18, 19])(
     "upgrades schema index %d additively and keeps its explicit-column writes working",
     async (lastMigration) => {
       const database = `upgrade_${randomUUID().replaceAll("-", "")}`;
@@ -1018,7 +1237,7 @@ describe.skipIf(!fixture)(integrationSuite, () => {
           await readFile(join(migrationsFolder, "meta/_journal.json"), "utf8")
         );
         const entries = journal.entries;
-        expect(entries.at(-1)).toMatchObject({ idx: 19, tag: "0019_trial_audit" });
+        expect(entries.at(-1)).toMatchObject({ idx: 20, tag: "0020_run_lease_wait" });
         expect(entries.at(-1).when).toBeGreaterThan(
           Math.max(...entries.slice(0, -1).map((entry: { when: number }) => entry.when))
         );
@@ -1036,6 +1255,13 @@ describe.skipIf(!fixture)(integrationSuite, () => {
             [id]
           );
         await oldWrite("before");
+        if (lastMigration === 19) {
+          // Studio can be newer than the database: only the waits are missing then.
+          const reader = new PgResourcesReader((text, values) => previous.pool.query(text, values));
+          await expect(reader.waiting("compat", [])).rejects.toThrow("lease_wait");
+          expect((await reader.inventory("compat")).resources).toEqual([]);
+          expect((await reader.spend("compat", 0, [])).elsewhere.runs).toBe(1);
+        }
         const oldRepeat = {
           startedAt: 1,
           finishedAt: 3,

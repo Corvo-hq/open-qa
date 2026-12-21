@@ -109,7 +109,10 @@ async function gate(request: NextRequest, config: ReturnType<typeof localConfig>
     request.method !== "HEAD" &&
     !(
       config.controlSocket &&
-      pathname === `/api/projects/${config.projectId}/execution` &&
+      [
+        `/api/projects/${config.projectId}/execution`,
+        `/api/projects/${config.projectId}/model-settings`,
+      ].includes(pathname) &&
       allowsExecution(request, config.port)
     )
   )
@@ -139,7 +142,8 @@ async function gate(request: NextRequest, config: ReturnType<typeof localConfig>
           rest.length === 1 &&
           (((section === "flows" || section === "runs") &&
             /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(rest[0])) ||
-            (section === "settings" && ["config", "environment", "runtime"].includes(rest[0])))
+            (section === "settings" &&
+              ["config", "environment", "runtime", "resources"].includes(rest[0])))
         )) ||
       !["runs", "flows", "settings", "design"].includes(section)
     )
