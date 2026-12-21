@@ -22,6 +22,7 @@ export interface E2bExecutorOptions {
   projectId: string;
   batchId: string;
   imageTag: string;
+  size?: "s" | "m" | "l";
   budgetMs: number;
   stage?: LocalHostExecutorOptions;
   startupTimeoutMs?: number;
@@ -91,7 +92,7 @@ export class E2bExecutor implements Executor {
     const lifetimeMs = this.options.budgetMs + E2B_FINALIZATION_MS;
     const timeoutMs = E2B_LEASE_MS;
     const size = (spec.views?.length ?? 1) <= 1 ? "s" : (spec.views?.length ?? 1) <= 3 ? "m" : "l";
-    const template = `open-qa-stage-${size}:${this.options.imageTag}`;
+    const template = `open-qa-stage-${this.options.size ?? size}:${this.options.imageTag}`;
     const startup = AbortSignal.any([
       ...(signal ? [signal] : []),
       AbortSignal.timeout(this.options.startupTimeoutMs ?? 60_000),

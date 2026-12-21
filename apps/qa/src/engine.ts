@@ -117,7 +117,13 @@ export interface EngineOptions extends EngineAdapters {
   modelAccess?: "login" | "env";
   modelCredentials?: ModelAccess;
   healCredentials?: ModelAccess;
-  e2b?: { projectId: string; batchId: string; budgetMs: number; imageTag: string };
+  e2b?: {
+    projectId: string;
+    batchId: string;
+    budgetMs: number;
+    imageTag: string;
+    size?: "s" | "m" | "l";
+  };
   redactor?: SecretRedactor;
   classifierConfig?: QaConfig["classifier"];
   judgeConfig?: JudgeConfig;

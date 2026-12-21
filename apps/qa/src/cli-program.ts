@@ -90,6 +90,11 @@ export function createCli(
     .option("--project <id>", "QA project ID")
     .option("--idempotency-key <key>", "Reuse this key when retrying a remote submission")
     .option("--executor <placement>", "Stage placement (local-host|e2b)", "local-host")
+    .option("--e2b-size <size>", "Override the per-flow E2B template size (s|m|l)")
+    .option(
+      "--max-views <count>",
+      "Reject a suite if any flow requires more than this number of views (1-6)"
+    )
     .option("--headed", "Show the browser")
     .option(
       "--replay <mode>",
@@ -105,6 +110,8 @@ export function createCli(
       if (options.remote) {
         if (options.repeat !== undefined)
           throw new Error("--repeat requires local execution; --remote only queues a batch");
+        if (options.e2bSize || options.maxViews)
+          throw new Error("Capacity options require local execution");
         if (options.executor !== "local-host")
           throw new Error("--executor cannot be combined with --remote");
         const remoteRun = overrides.remoteRun ?? (await commands()).remoteRunCommand;
