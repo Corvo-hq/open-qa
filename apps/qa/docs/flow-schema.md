@@ -12,10 +12,9 @@ Run from the repository root:
 
 ```bash
 pnpm --silent qa validate apps/qa/fixtures/flows/changelog.flow.yaml --root apps/qa/fixtures/flows
-pnpm --silent qa validate apps/qa/fixtures/flows/single-alert.flow.yaml --root apps/qa/fixtures/flows
 ```
 
-Each command prints `validated 1 flows`. Directory input recursively discovers
+It prints `validated 1 flows`. Directory input recursively discovers
 `*.flow.yaml` and `*.flow.ts`, sorted by path. It validates every `_suite.yaml`
 and checks duplicate flow keys across the entire root, even for a selected
 subdirectory; only selected flows are returned. An empty selection fails.
@@ -181,7 +180,7 @@ provisioning and enables the stage's production read-only network policy.
 | `views`                | Required name map: required `surface`, optional `start`, `chat`, `owner` (actor name)                                                                                                               |
 | `lease`                | Optional flow-owned resource kind, or kinds joined with `+`, e.g. `telegram-group`                                                                                                                  |
 | `setup`, `teardown`    | Array of `{ hook, params? }`; params contain JSON values                                                                                                                                            |
-| `steps`                | Nonempty array when `run` is absent; each step needs `do`, `run`, `expect` or `wait_for`                                                                                                            |
+| `steps`                | Nonempty array when `run` is absent; each step needs `do`, `expect` or `wait_for` (or `run`, see below)                                                                                             |
 | `expect_always`        | Expect array applied throughout the run                                                                                                                                                             |
 
 Actor `lease: app-user+telegram-user` requests one resource of each kind; root
@@ -200,10 +199,10 @@ checks named actor/view references, unique step IDs, `after` references to exist
 step IDs, and actor names in `do` maps. The engine's `compile` function adds
 execution restrictions, cycle and prod safety checks; see its
 [compilation guide](../../../packages/qa-engine/README.md#flow-compilation).
-Both `validate` and `lint` perform schema validation and compilation, without starting a browser, running hooks, resolving secrets or calling a model. The group-binding reference fixture still fails compilation because its plain multi-actor `answers` step is unsupported. `together` steps compile into per-actor arm steps and a barrier. They require user actors with `count: 1` (or omitted `count`) and either a shared `do` string or a `do` map naming exactly those actors; `actor` and `run` cannot be combined with `together`. A participant naming a `count > 1` group or one of its generated instances (for example, `member` or `member-1`) fails compilation with `together does not support counted actors yet: <name>`; define individually named user actors for the participants. Counted actors that do not participate in the `together` remain supported. The next step in each participating lane and explicit `after: <together-id>` wait for every participant to finish its fired action and checks. See the [manual](manual.md#together-怎麼做到真的同時) for arm/fire, deadlines and skew events.
+Both `validate` and `lint` perform schema validation and compilation, without starting a browser, running hooks, resolving secrets or calling a model. The group-binding and single-alert reference fixtures still fail compilation: group-binding because its plain multi-actor `answers` step is unsupported, single-alert because its `fire` step uses `run` on the system actor `ops`. The conductor does not run step `run` or steps on `kind: system` actors yet, so compilation rejects them with `step <id> uses run; the conductor does not support run yet` and `step <id> runs on system actor <name>; the conductor does not support steps on system actors yet`. System actors may still own views. `together` steps compile into per-actor arm steps and a barrier. They require user actors with `count: 1` (or omitted `count`) and either a shared `do` string or a `do` map naming exactly those actors; `actor` and `run` cannot be combined with `together`. A participant naming a `count > 1` group or one of its generated instances (for example, `member` or `member-1`) fails compilation with `together does not support counted actors yet: <name>`; define individually named user actors for the participants. Counted actors that do not participate in the `together` remain supported. The next step in each participating lane and explicit `after: <together-id>` wait for every participant to finish its fired action and checks. See the [manual](manual.md#together-怎麼做到真的同時) for arm/fire, deadlines and skew events.
 
 Steps accept optional `id`, `actor` (name or name array), `do` (text or actor-to-text
-map), `run` (text), `expect`, `judge` (text), `save` (name-to-text map), `level`
+map), `run` (text; rejected by compilation for now), `expect`, `judge` (text), `save` (name-to-text map), `level`
 (`semantic`, `pixel`, `hybrid`), `after` (step ID or step ID array, any actor's), `wait_for` (a
 signal as `<actor>.<signal>` or one expect), `together` (actor name array), and `within`. Durations use a positive
 number followed by `ms`, `s`, `m` or `h`.

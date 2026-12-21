@@ -272,7 +272,16 @@ export function compile(
       );
       return;
     }
-    for (const actor of step.together ?? [selected[0] ?? doActors[0] ?? users[0]]) {
+    // The conductor runs user lanes only; reject what it would refuse before provisioning.
+    const single = selected[0] ?? doActors[0];
+    if (!step.together && single && flow.actors[single]?.kind === "system")
+      fail(
+        ["steps", i, selected.length ? "actor" : "do"],
+        `step ${ids[i]} runs on system actor ${single}; the conductor does not support steps on system actors yet`
+      );
+    if (step.run !== undefined)
+      fail(["steps", i, "run"], `step ${ids[i]} uses run; the conductor does not support run yet`);
+    for (const actor of step.together ?? [single ?? users[0]]) {
       const lane = lanes.find((lane) => lane.actor === actor);
       if (!lane) continue;
       if (lane.views.some((view) => flow.views[view].surface === "discord")) {
@@ -302,11 +311,6 @@ export function compile(
         else if (!users.includes(signal[1]))
           fail(["steps", i, "wait_for"], `unknown user actor ${signal[1]}`);
       }
-      if (flow.prod === "safe" && step.run !== undefined)
-        fail(
-          ["steps", i, "run"],
-          "prod: safe cannot execute run without a read-only declaration; read-only run metadata is not supported in P1"
-        );
       const compiled: CompiledStep = {
         id: step.together ? `${ids[i]}/${actor}` : ids[i],
         ...(step.together ? { barrier: ids[i] } : {}),

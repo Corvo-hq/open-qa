@@ -908,12 +908,12 @@ describe("runFlow", () => {
       flow: {
         actors: { visitor: { views: ["web"] }, ops: { kind: "system" } },
         expect_always: [{ "web.no_console_errors": {} }],
-        steps: [
-          { id: "break", actor: "ops", run: "testapp.break()" },
-          { id: "look", do: "看首頁", save: { title: "{{vars.title}}" } },
-        ],
+        steps: [{ id: "look", do: "看首頁", save: { title: "{{vars.title}}" } }],
       },
     });
+    // compile rejects these plans too; the conductor keeps its own guard for hand-built plans.
+    const [visitor, ops] = fixture.plan.lanes;
+    ops.steps.push({ ...visitor.steps[0], id: "break", actor: "ops", run: "testapp.break()" });
     await expect(runFlow(fixture.plan, fixture.deps)).rejects.toThrow(
       "Unsupported plan for the conductor: system actor ops has steps; step break uses run"
     );

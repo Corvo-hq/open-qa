@@ -21,7 +21,7 @@ steps:
 name: 關掉 Telegram 通知後只會在 Discord 收到告警
 steps:
   - do: 把告警通知改成只發到 Discord
-  - run: testapp.break(...)
+  - do: 在 Sample app 觸發一次服務錯誤，錯誤訊息帶上 {{run.marker}}
   - do: 在 Discord 等這次的告警卡片
     expect:
       - telegram.no_message: { contains: "{{run.marker}}", for: 10m }

@@ -7,13 +7,13 @@ import { parseYamlSource } from "./flow-source";
 
 const root = fileURLToPath(new URL("../fixtures/flows/", import.meta.url));
 
-it.each(["changelog", "single-alert"])("compiles the %s handbook example", async (name) => {
-  const spec = await loadFlow(`${root}/${name}.flow.yaml`, root);
+it("compiles the changelog handbook example", async () => {
+  const spec = await loadFlow(`${root}/changelog.flow.yaml`, root);
   expect(compile(spec)).toMatchSnapshot();
 });
 
-it("reports the group-binding example's unsupported steps with their YAML locations", async () => {
-  const file = `${root}/group-binding.flow.yaml`;
+async function compileError(name: string) {
+  const file = `${root}/${name}.flow.yaml`;
   const source = parseYamlSource(file, await readFile(file, "utf8"));
   const spec = await loadFlow(file, root);
   let error: unknown;
@@ -23,8 +23,22 @@ it("reports the group-binding example's unsupported steps with their YAML locati
     error = caught;
   }
   expect(error).toBeInstanceOf(Error);
-  expect((error as Error).message).toContain(
-    "steps[4].actor: a step must select exactly one actor"
+  return (error as Error).message.replaceAll(file, `${name}.flow.yaml`);
+}
+
+it("reports the group-binding example's unsupported steps with their YAML locations", async () => {
+  const message = await compileError("group-binding");
+  expect(message).toContain("steps[4].actor: a step must select exactly one actor");
+  expect(message).toMatchSnapshot();
+});
+
+it("reports the single-alert example's system run step with its YAML location", async () => {
+  const message = await compileError("single-alert");
+  expect(message).toContain(
+    "steps[0].actor: step fire runs on system actor ops; the conductor does not support steps on system actors yet"
   );
-  expect((error as Error).message.replaceAll(file, "group-binding.flow.yaml")).toMatchSnapshot();
+  expect(message).toContain(
+    "steps[0].run: step fire uses run; the conductor does not support run yet"
+  );
+  expect(message).toMatchSnapshot();
 });

@@ -131,7 +131,6 @@ it("rebinds counted variables throughout cloned steps without changing the input
       {
         id: "read",
         do: { member: "Read {{ vars.member.token }} and {{vars.shared}}" },
-        run: "echo {{vars.member.token}}",
         judge: "Verify {{vars.member.token}}",
         save: { copy: "Read {{vars.member.token}}" },
         expect: [
@@ -151,7 +150,6 @@ it("rebinds counted variables throughout cloned steps without changing the input
   for (const lane of plan.lanes) {
     const step = lane.steps[0];
     expect(step.do).toBe(`Read {{ vars.${lane.actor}.token }} and {{vars.shared}}`);
-    expect(step.run).toBe(`echo {{vars.${lane.actor}.token}}`);
     expect(step.judge).toBe(`Verify {{vars.${lane.actor}.token}}`);
     expect(step.save.copy).toBe(`Read {{vars.${lane.actor}.token}}`);
     expect(step.expect[0]).toMatchObject({
@@ -161,6 +159,19 @@ it("rebinds counted variables throughout cloned steps without changing the input
     expect(step.waitFor).toMatchObject({ text: `{{vars.${lane.actor}.token}}` });
   }
   expect(flow).toEqual(original);
+});
+
+it("rebinds counted variables in run before compile rejects it", () => {
+  const flow = parseFlow({
+    ...base,
+    steps: [{ id: "read", run: "echo {{vars.member.token}}" }],
+  });
+  expect(expandActorCount(flow, () => {}).flow.steps.map((step) => step.run)).toEqual([
+    "echo {{vars.member-1.token}}",
+    "echo {{vars.member-2.token}}",
+    "echo {{vars.member-3.token}}",
+  ]);
+  expect(() => compile(flow)).toThrow("the conductor does not support run yet");
 });
 
 it.each(["do", "expect", "wait_for", "save", "judge", "run"])(

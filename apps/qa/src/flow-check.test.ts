@@ -35,6 +35,25 @@ it("compiles directory selections and retains every compilation diagnostic", asy
   expect(result.diagnostics[0]).toMatch(/a.flow.yaml:4:\d+ compile actors.visitor.count:/);
   expect(result.diagnostics[1]).toMatch(/b.flow.yaml:4:\d+ compile actors.visitor.count:/);
 });
+it("rejects steps the conductor cannot run", async () => {
+  const root = await project();
+  await writeFile(
+    join(root, "a.flow.yaml"),
+    valid
+      .replace("visitor: {}", "visitor: {}, ops: { kind: system }")
+      .replace("steps: [{ do: Read,", "steps: [{ id: fire, actor: ops, run: testapp.break(),")
+  );
+  const result = await checkFlows(root, { lint: false, root });
+  expect(result.failed).toBe(true);
+  expect(result.diagnostics).toEqual([
+    expect.stringMatching(
+      /a\.flow\.yaml:6:\d+ compile steps\[0\]\.actor: step fire runs on system actor ops; the conductor does not support steps on system actors yet$/
+    ),
+    expect.stringMatching(
+      /a\.flow\.yaml:6:\d+ compile steps\[0\]\.run: step fire uses run; the conductor does not support run yet$/
+    ),
+  ]);
+});
 it("collects schema, YAML and compilation errors across files in one pass", async () => {
   const root = await project();
   await writeFile(
@@ -104,7 +123,7 @@ it("retains declarative TypeScript positions without evaluating the flow or run 
     `import { defineFlow } from "@corvo/qa-engine";
 export default defineFlow({
  key: "demo", name: "Demo", story: "A visitor reads changes before deciding to sign up.",
- actors: { visitor: { kind: "system", count: 2 }, user: {} }, views: {}, steps: [{ run: "throw new Error('must not run')" }],
+ actors: { visitor: { kind: "system", count: 2 }, user: {} }, views: {}, steps: [{ do: "throw new Error('must not run')" }],
  setup: [{ hook: "fixture.unused" }], teardown: [{ hook: "fixture.unused" }]
 });`
   );
