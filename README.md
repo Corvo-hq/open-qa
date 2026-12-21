@@ -55,6 +55,10 @@ not exited after 15 seconds, Studio kills the worker and retains the lock.
 Check the run’s agent CLI, browser processes and any external resource leases.
 Wait for them to exit or release them before removing the lock.
 
+## Exploratory web QA
+
+Run `pnpm qa explore .qa/charters/workshop.yaml` to explore a target within a time and tool-call budget. Open the run in Studio to inspect findings and replay the observed behavior. See the [charter format, API and scheduling example](apps/qa/docs/explore.md).
+
 ## Build, check and pack
 
 ```sh

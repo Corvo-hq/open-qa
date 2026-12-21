@@ -81,7 +81,9 @@ export class RunAdapter {
           ? executionSnapshot.snapshot.timeZone.value
           : config.timeZone;
       formatZoned(0, { timeZone });
-      const flow = await runFlow(this.root, run.flow, executionSnapshot).catch(() => null);
+      const flow = stored.exploration
+        ? null
+        : await runFlow(this.root, run.flow, executionSnapshot).catch(() => null);
       let recordings: RunDetail["recordings"] = [];
       let recording: RunDetail["recording"];
       try {
@@ -137,6 +139,23 @@ export class RunAdapter {
           startedAt: run.startedAt,
           timeZone,
           status: p.status,
+          ...(stored.exploration && {
+            exploration: {
+              stop: stored.exploration.stop,
+              findings: stored.exploration.findings.map((f) => ({
+                seq: f.seq,
+                title: text(f.title),
+                category: f.category,
+                severity: f.severity,
+                steps: f.steps.map(text),
+                expected: text(f.expected),
+                actual: text(f.actual),
+                t: f.t,
+                replay: f.replay,
+                view: f.view,
+              })),
+            },
+          }),
           reason: p.reason ? text(p.reason) : null,
           ...(classification && {
             classification: {
@@ -147,8 +166,11 @@ export class RunAdapter {
             },
           }),
           target,
-          runDuration:
-            result && result.finishedAt >= run.startedAt ? result.finishedAt - run.startedAt : null,
+          runDuration: stored.exploration
+            ? stored.exploration.finishedAt - run.startedAt
+            : result && result.finishedAt >= run.startedAt
+              ? result.finishedAt - run.startedAt
+              : null,
           duration: p.duration,
           initialTime: p.initialTime,
           inactivity: inactivityRanges(p.events),
@@ -198,7 +220,7 @@ export class RunAdapter {
   async streamPage(context: ReadContext, id: string, cursor: string | null) {
     await this.authorize(context, id);
     const reader = new FileRunReader(this.root);
-    const { eventIndex, result } = await reader.readMetadata(id);
+    const { eventIndex, result, exploration } = await reader.readMetadata(id);
     let after = cursor === null ? 0 : Number(cursor);
     const frames: string[] = [];
     const frame = (type: string, value: object, seq: number) =>
@@ -220,7 +242,7 @@ export class RunAdapter {
     frame(
       "state",
       {
-        finished: Boolean(result) && after >= eventIndex.lastSeq,
+        finished: Boolean(result || exploration) && after >= eventIndex.lastSeq,
         more: after < eventIndex.lastSeq,
       },
       after

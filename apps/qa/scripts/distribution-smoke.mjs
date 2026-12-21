@@ -160,6 +160,7 @@ for (const name of [
   "qa/gcs",
   "qa/worker",
   "qa/draft",
+  "qa/explore",
   "qa/leases",
   "qa/operations",
   "qa/publication-check",

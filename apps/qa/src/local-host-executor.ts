@@ -21,6 +21,7 @@ export interface LocalHostExecutorOptions {
   page?: {
     target: "dev" | "staging" | "prod";
     allowedOrigins: string[];
+    exploreSteps?: number;
     allowedHosts?: string[];
     targetOrigin?: string;
     access?: { origin: string; clientId: string; clientSecret: string };

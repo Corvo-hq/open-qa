@@ -852,3 +852,24 @@ describe("gateway resource limits and review regressions", () => {
     }
   );
 });
+
+it("charges concurrent and invalid calls before dispatch in exploration mode", async () => {
+  const { session, clock, adapter, events } = fixture();
+  const gateway = new ToolGateway({
+    clock,
+    surfaces: [adapter],
+    exploreSteps: 2,
+    permissions: { alice: ["view_text", "report_finding"] },
+  });
+  const results = await Promise.all([
+    gateway.call(session, "report_finding", { view: "a" }),
+    gateway.call(session, "view_text", { view: "a" }),
+    gateway.call(session, "view_text", { view: "a" }),
+  ]);
+  expect(results).toMatchObject([
+    { ok: false },
+    { ok: true },
+    { ok: false, error: { code: "budget" } },
+  ]);
+  expect(events).toHaveLength(2);
+});

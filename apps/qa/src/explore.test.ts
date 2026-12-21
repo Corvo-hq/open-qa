@@ -1,0 +1,295 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { mkdtemp, readFile, rm, writeFile, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { beforeEach, afterEach, expect, it, vi } from "vitest";
+import { type AgentRuntime } from "@corvo/qa-engine";
+import { toolResultSchema } from "@corvo/qa-engine/protocol";
+import { FileRunReader } from "@corvo/qa-inspect/server";
+import { explore } from "./explore";
+import { FileRunStore } from "./adapters/file-run-store";
+import { startApp } from "../examples/local-web/server";
+
+const charter = fileURLToPath(
+  new URL("../examples/local-web/.qa/charters/workshop.yaml", import.meta.url)
+);
+let root: string;
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), "exploration-"));
+});
+afterEach(async () => {
+  await rm(root, { recursive: true, force: true });
+});
+
+it.each(["steps", "time", "completed"] as const)(
+  "retains the observed UI failure and replay when exploration ends with %s",
+  async (ending) => {
+    const deadline = new AbortController();
+    const timeout = AbortSignal.timeout.bind(AbortSignal);
+    const clock = vi
+      .spyOn(AbortSignal, "timeout")
+      .mockImplementation((ms) => (ms === 300000 ? deadline.signal : timeout(ms)));
+    const site = await startApp();
+    try {
+      await writeFile(
+        join(root, "config.yaml"),
+        JSON.stringify({
+          projectId: "synthetic-workshop",
+          targets: { local: { url: site.url, allow: ["127.0.0.1"] } },
+        })
+      );
+      const runtime: AgentRuntime = {
+        id: "fake",
+        async start({ system, mcp }) {
+          expect(system).toContain("first-time user");
+          async function call(tool: string, args: Record<string, unknown>) {
+            const res = await fetch(mcp.url, {
+              method: "POST",
+              headers: {
+                authorization: "Bearer " + mcp.token,
+                "content-type": "application/json",
+                accept: "application/json, text/event-stream",
+              },
+              body: JSON.stringify({
+                jsonrpc: "2.0",
+                id: 1,
+                method: "tools/call",
+                params: { name: tool, arguments: { view: "page", ...args } },
+              }),
+            });
+            const body = await res.json();
+            return toolResultSchema.parse(JSON.parse(body.result.content[0].text));
+          }
+          return {
+            close: async () => {},
+            async *turn(mission) {
+              expect(mission).toContain("workshop starts");
+              const snapshot = await call("view_snapshot", {});
+              if (!snapshot.ok) throw new Error("Snapshot failed");
+              const before = await call("view_text", {});
+              const ref = String(snapshot.data.text).match(
+                /button "Show schedule".*?ref=(e\d+)/
+              )?.[1];
+              expect(ref).toBeTruthy();
+              const click = await call("web_click", { ref });
+              expect(click).toMatchObject({
+                ok: true,
+                data: { snapshot: expect.stringContaining("Show schedule") },
+              });
+              const after = await call("view_text", {});
+              if (!before.ok || !after.ok || before.data.text !== after.data.text)
+                throw new Error("Page content changed after the click");
+              const finding = {
+                title: "Show schedule does nothing",
+                category: "functional",
+                severity: "medium",
+                steps: ["Open workshop help", "Click Show schedule"],
+                expected: "A schedule appears",
+                actual: "The help page remains unchanged",
+              };
+              expect(await call("report_finding", finding)).toMatchObject({ ok: true });
+              await call("report_finding", { ...finding, title: "SHOW  SCHEDULE DOES NOTHING" });
+              const guide = String(snapshot.data.text).match(
+                /link "Read the guide".*?ref=(e\d+)/
+              )?.[1];
+              expect(guide).toBeTruthy();
+              const opened = await call("web_click", { ref: guide });
+              expect(opened).toMatchObject({
+                ok: true,
+                data: { snapshot: expect.stringContaining("Guide not found") },
+              });
+              await call("report_finding", {
+                ...finding,
+                title: "Help guide is missing",
+                steps: ["Open workshop help", "Follow Read the guide"],
+                expected: "The guide opens",
+                actual: "Guide not found",
+              });
+              if (ending === "time") deadline.abort();
+              yield { kind: "turn_end", reason: "done" };
+            },
+          };
+        },
+      };
+      const result = await explore(charter, { root, runtime, steps: ending === "steps" ? 8 : 12 });
+      expect(result.stop).toBe(ending);
+      expect(result.findings.map((f) => f.title)).toEqual([
+        "Show schedule does nothing",
+        "Help guide is missing",
+      ]);
+      const [finding] = result.findings;
+      expect(finding).toMatchObject({
+        title: "Show schedule does nothing",
+        view: "page",
+        shot: expect.any(String),
+      });
+      const reader = new FileRunReader(root);
+      const run = await reader.readRun(result.runId);
+      const guideFinding = result.findings[1]!;
+      expect(
+        run.projection.events.some(
+          (e) => e.kind === "network" && e.status === 404 && guideFinding.events.includes(e.seq)
+        )
+      ).toBe(true);
+      expect(run.result).toBeNull();
+      expect(run.projection.verdict).toBeNull();
+      expect(run.projection.status.status).toBe("explored");
+      expect(run.exploration?.findings).toEqual(result.findings);
+      const evidence = run.projection.events.filter((e) => finding!.events.includes(e.seq));
+      expect(evidence.some((e) => e.kind === "action" && e.tool === "web_click")).toBe(true);
+      expect(evidence.some((e) => e.kind === "network")).toBe(true);
+      expect(
+        evidence.some((e) => e.kind === "console" && e.text.includes("Schedule unavailable"))
+      ).toBe(true);
+      expect(evidence.at(-1)?.t).toBe(finding!.t);
+      expect(finding!.replay.from).toBeLessThan(finding!.t);
+      expect(finding!.replay.to).toBe(finding!.t);
+      const dir = join(root, "runs", result.runId, "stage");
+      expect((await stat(join(dir, finding!.shot!))).size).toBeGreaterThan(0);
+      expect(
+        JSON.parse(await readFile(join(dir, "manifest.json"), "utf8")).views[0].segments.length
+      ).toBeGreaterThan(0);
+      await expect(new FileRunStore(root).appendEvents(result.runId, [])).rejects.toThrow(
+        "finished"
+      );
+    } finally {
+      clock.mockRestore();
+      await site.close();
+    }
+  },
+  60000
+);
+
+it("validates both budgets and target allow list before starting a stage", async () => {
+  await writeFile(
+    join(root, "config.yaml"),
+    JSON.stringify({ targets: { local: { url: "https://example.test", allow: ["other.test"] } } })
+  );
+  await expect(explore(charter, { root, steps: 0 })).rejects.toThrow();
+  await expect(explore(charter, { root, minutes: Infinity })).rejects.toThrow();
+  await expect(explore(charter, { root })).rejects.toThrow("outside the target");
+});
+
+it("finalizes an expired wall-clock budget without starting an agent", async () => {
+  await writeFile(
+    join(root, "config.yaml"),
+    JSON.stringify({ targets: { local: { url: "http://localhost", allow: ["localhost"] } } })
+  );
+  const result = await explore(charter, {
+    root,
+    minutes: 0.000001,
+    runtime: {
+      id: "fake",
+      start() {
+        throw new Error("Unexpected runtime start");
+      },
+    },
+  });
+  expect(result).toMatchObject({ stop: "time", findings: [] });
+  expect((await new FileRunStore(root).getRun(result.runId))?.exploration?.stop).toBe("time");
+});
+
+it("passes numeric CLI limits and persona to the API and prints the machine-readable report", async () => {
+  const { createCli } = await import("./cli-program");
+  const result = { runId: "fixture", stop: "steps" as const, findings: [], finishedAt: 123 };
+  const api = vi.fn(async () => result);
+  const output = vi.spyOn(console, "log").mockImplementation(() => {});
+  try {
+    await createCli({ explore: api }).parseAsync(
+      [
+        "explore",
+        charter,
+        "--root",
+        root,
+        "--target",
+        "preview",
+        "--persona",
+        "keyboard",
+        "--minutes",
+        "2.5",
+        "--steps",
+        "3",
+      ],
+      { from: "user" }
+    );
+    expect(api).toHaveBeenCalledWith(charter, {
+      root,
+      target: "preview",
+      persona: "keyboard",
+      minutes: 2.5,
+      steps: 3,
+      signal: expect.any(AbortSignal),
+    });
+    expect(output).toHaveBeenCalledWith(JSON.stringify(result));
+  } finally {
+    output.mockRestore();
+  }
+});
+
+it("rejects scope expansion and a starting URL that leaves the target", async () => {
+  await writeFile(
+    join(root, "config.yaml"),
+    JSON.stringify({
+      targets: { local: { url: "https://app.example.test", allow: ["*.example.test"] } },
+    })
+  );
+  const file = join(root, "narrow.yaml");
+  for (const scope of [
+    { hosts: ["other.test", "app.example.test"] },
+    { hosts: ["other.example.test"] },
+    { startPath: "//other.test/path" },
+  ]) {
+    await writeFile(file, JSON.stringify({ name: "Help", mission: "Find help", ...scope }));
+    await expect(explore(file, { root })).rejects.toThrow(/target|allow list/);
+  }
+});
+
+it("applies the read-only stage policy to protected exploration targets", async () => {
+  const methods: string[] = [];
+  let ready!: () => void;
+  const finished = new Promise<void>((resolve) => {
+    ready = resolve;
+  });
+  const server = createServer((req, res) => {
+    methods.push(req.method!);
+    res.setHeader("content-type", "text/html");
+    if (req.url === "/workshop-help")
+      res.end(
+        '<h1>Help</h1><script>fetch("/save",{method:"POST"}).catch(()=>{}).finally(()=>fetch("/ready"))</script>'
+      );
+    else {
+      res.end();
+      if (req.url === "/ready") ready();
+    }
+  });
+  try {
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const url = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
+    await writeFile(
+      join(root, "config.yaml"),
+      JSON.stringify({ targets: { preview: { url, allow: ["127.0.0.1"], prodSafeOnly: true } } })
+    );
+    const report = await explore(charter, {
+      root,
+      target: "preview",
+      runtime: {
+        id: "fake",
+        async start() {
+          return {
+            async close() {},
+            async *turn() {
+              await finished;
+              yield { kind: "turn_end", reason: "done" };
+            },
+          };
+        },
+      },
+    });
+    expect(report.stop).toBe("completed");
+    expect(new Set(methods)).toEqual(new Set(["GET"]));
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+}, 30000);

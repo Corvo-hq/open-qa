@@ -1,5 +1,5 @@
 import { QA_STATUS } from "./vocabulary";
-import { runPhaseSchema, verdictSchema } from "@corvo/qa-engine/protocol";
+import { type Exploration, runPhaseSchema, verdictSchema } from "@corvo/qa-engine/protocol";
 
 const phases = {
   queued: "queued",
@@ -13,6 +13,7 @@ const phases = {
 } as const;
 
 export function projectStatus(input: {
+  exploration?: Exploration["stop"];
   verdict?: string;
   eventVerdict?: string;
   eventVerdicts?: readonly string[];
@@ -34,7 +35,12 @@ export function projectStatus(input: {
   else if (verdicts.length) {
     const verdict = verdictSchema.safeParse(verdicts[0]);
     status = verdict.success ? verdict.data : "unknown";
-  } else if (input.phase === "finished") status = "result-unavailable";
+  } else if (input.exploration)
+    status =
+      input.exploration === "error" || input.exploration === "canceled"
+        ? input.exploration
+        : "explored";
+  else if (input.phase === "finished") status = "result-unavailable";
   else if (input.phase !== undefined && !runPhaseSchema.safeParse(input.phase).success)
     status = "unknown";
   else if (input.live === true && input.phase) status = phases[input.phase as keyof typeof phases];

@@ -451,3 +451,45 @@ it("projects heal evidence and authorizes only referenced, bounded PNG screensho
   await symlink(join(root, "config.yaml"), join(stage, "shots/before.png"));
   await expect(adapter.shot(context, "heal", "3", "before")).rejects.toThrow();
 });
+
+it("exposes finding replay positions and ends the run stream without a flow verdict", async () => {
+  const root = await mkdtemp(join(process.cwd(), ".next-run-test-"));
+  roots.push(root);
+  await writeFile(join(root, "config.yaml"), "projectId: fixture\n");
+  const { directory } = await runFixture(root, "explore");
+  const file = join(directory, "run.json");
+  const raw = JSON.parse(await readFile(file, "utf8"));
+  delete raw.result;
+  raw.exploration = {
+    stop: "steps",
+    finishedAt: raw.run.startedAt + 500,
+    findings: [
+      {
+        seq: 2,
+        t: 71,
+        replay: { from: 44, to: 71 },
+        view: "page",
+        title: "Missing label",
+        severity: "medium",
+        category: "accessibility",
+        steps: ["Open form"],
+        expected: "Visible label",
+        actual: "Empty label",
+        events: [2],
+      },
+    ],
+  };
+  await writeFile(file, JSON.stringify(raw));
+  const adapter = new RunAdapter(root, "fixture");
+  const context = { principal: "local-owner", projectId: "fixture" } as const;
+  expect(await adapter.detail(context, "explore")).toMatchObject({
+    kind: "success",
+    data: {
+      status: { status: "explored" },
+      exploration: { findings: [{ seq: 2, t: 71, view: "page", title: "Missing label" }] },
+    },
+  });
+  expect(await adapter.streamPage(context, "explore", String(raw.eventIndex.lastSeq))).toContain(
+    '"finished":true'
+  );
+});

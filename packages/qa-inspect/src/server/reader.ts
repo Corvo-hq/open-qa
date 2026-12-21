@@ -2,6 +2,7 @@ import { lstat, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import {
+  explorationSchema,
   readExecutionSnapshot,
   readResultTrace,
   runEventSchema,
@@ -14,6 +15,7 @@ import { hasCode, ArtifactReader, MAX_ARTIFACT_BYTES } from "./files";
 
 const number = z.number().safe().nonnegative();
 const metadataSchema = z.object({
+  exploration: explorationSchema.optional(),
   classification: z.unknown().optional(),
   classificationLabels: z.unknown().optional(),
   run: z.object({
@@ -83,6 +85,7 @@ export class FileRunReader {
             : null;
       return {
         target,
+        ...(stored.exploration && { exploration: stored.exploration }),
         run,
         eventIndex: stored.eventIndex,
         result: stored.result ?? null,
@@ -170,6 +173,7 @@ export class FileRunReader {
     return {
       ...metadata,
       projection: projectRun(events, {
+        exploration: metadata.exploration?.stop,
         verdict: metadata.result?.verdict,
         reason: metadata.result?.reason,
       }),

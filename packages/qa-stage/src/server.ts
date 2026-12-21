@@ -694,6 +694,7 @@ export async function startStageServer(
     },
     gateway: {
       permissions: config.page?.permissions,
+      exploreSteps: config.page?.exploreSteps,
       secrets: systemSecrets,
       ...extensions.gateway,
       surfaces,

@@ -1,8 +1,12 @@
-import type { summarizeAcceptance } from "@corvo/qa-engine/protocol";
+import type { Exploration, summarizeAcceptance } from "@corvo/qa-engine/protocol";
 import type { RunProjection } from "@corvo/qa-inspect";
 export type RunDetail = {
   id: string;
   title: string;
+  exploration?: {
+    stop: Exploration["stop"];
+    findings: Array<Omit<Exploration["findings"][number], "events" | "shot">>;
+  };
   acceptance?: ReturnType<typeof summarizeAcceptance>;
   testCase?: {
     name: string;

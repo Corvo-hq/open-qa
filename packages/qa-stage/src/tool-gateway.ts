@@ -4,6 +4,7 @@ import { z } from "zod";
 import sharp from "sharp";
 import { cacheContainsPrivateData, type Clock, type SecretRedactor } from "@corvo/qa-engine";
 import {
+  findingInputSchema,
   actionTargetSchema,
   blackboardToolNames,
   flowToolNames,
@@ -66,6 +67,7 @@ function boundedArgs(raw: unknown): JsonObject | undefined {
 }
 
 export interface ToolGatewayOptions {
+  exploreSteps?: number;
   surfaces?: readonly SurfaceAdapter[];
   secrets?: Readonly<Record<string, string>>;
   permissions?: Readonly<Record<string, readonly string[]>>;
@@ -216,6 +218,7 @@ export class ToolGateway {
       consumed: boolean;
     }
   >();
+  private exploreCalls = 0;
   private readonly commands = new Map<string, RegisteredCommand>();
   private readonly queues = new Map<string, { tail: Promise<void>; depth: number }>();
   private readonly masking;
@@ -293,6 +296,15 @@ export class ToolGateway {
         return { data: { status: "armed", barrier: current.barrier }, ...(target && { target }) };
       },
     });
+    if (options.exploreSteps)
+      this.register({
+        name: "report_finding",
+        description:
+          "Record an observed product issue with reproduction steps. Current replay, screenshot and nearby diagnostics are attached automatically.",
+        scope: "view",
+        inputSchema: findingInputSchema,
+        execute: async () => ({ data: { recorded: true } }),
+      });
     for (const surface of this.surfaces)
       for (const command of surface.tools) this.register(command);
   }
@@ -345,6 +357,12 @@ export class ToolGateway {
   };
 
   async call(session: ActorSession, name: string, raw: unknown): Promise<GatewayResult> {
+    if (this.options.exploreSteps !== undefined && ++this.exploreCalls > this.options.exploreSteps)
+      return {
+        ok: false,
+        ms: 0,
+        error: { code: "budget", message: "Exploration step budget exhausted" },
+      };
     const started = this.options.clock.now();
     const args = boundedArgs(raw);
     const command = this.commands.get(name);

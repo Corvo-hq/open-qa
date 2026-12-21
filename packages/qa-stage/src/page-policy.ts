@@ -11,6 +11,7 @@ const originSchema = z.url().refine((value) => {
 }, "Allowed origins must be exact HTTP(S) origins without a trailing slash");
 export const pageConfigSchema = z
   .strictObject({
+    exploreSteps: z.number().int().min(1).max(64).optional(),
     target: z.enum(["dev", "staging", "prod"]),
     allowedOrigins: z.array(originSchema).default([]),
     allowedHosts: targetSchema.shape.allow.optional(),

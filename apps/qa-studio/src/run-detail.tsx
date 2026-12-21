@@ -1,5 +1,6 @@
 "use client";
 import { modelAccessLabel } from "@corvo/qa-inspect";
+import { ExploreFindings } from "./explore-findings";
 import { RunUsage } from "./run-usage";
 import { RunHeals } from "./run-heals";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
@@ -786,6 +787,9 @@ export function RunDetailView({
           seekStep={seekStep}
         />
       </div>
+      {data.exploration && (
+        <ExploreFindings result={data.exploration} projectId={projectId} runId={data.id} />
+      )}
       <details className="border-hairline border-t pt-3">
         <summary className="text-body cursor-pointer py-2 font-medium">Run diagnostics</summary>
         <section aria-label="Run diagnostics">
