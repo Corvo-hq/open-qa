@@ -93,6 +93,19 @@ describe("cursor interpolation", () => {
     expect(track.points).toEqual([point(980, 101, 99, "native"), point(2040, 300, 40, "action")]);
     expect(track.presses).toEqual([{ t: 981, x: 101, y: 99, kind: "click" }]);
   });
+  it("reserves native target IDs for the matching action before considering clock skew", () => {
+    const point = { x: 100, y: 100 };
+    const clicks = [
+      action({ seq: 1, start: 700, end: 800, point }),
+      action({ seq: 2, start: 820, end: 930, point }),
+    ];
+    const native = [{ kind: "click" as const, t: 900, ...point, nodeId: 8 }];
+    expect([...cursorTrack([], clicks, native).actionPresses]).toEqual([[2, native[0]]]);
+    // A recorded press may land off-center during an action (e.g. scrolling).
+    expect(cursorTrack([], clicks, [{ ...native[0], y: 260 }]).actionPresses.get(2)?.nodeId).toBe(
+      8
+    );
+  });
   it("shows rings for 800 ms, a double ring kind, and a drag path", () => {
     const track = cursorTrack(
       [],
@@ -177,7 +190,7 @@ it("reads rrweb pointer positions, clicks and focus targets in run time", () => 
   };
   expect(nativePointer(view)).toEqual({
     points: [point(980, 75, 60, "native"), point(1010, 75, 60, "native")],
-    presses: [{ t: 1010, x: 75, y: 60, kind: "dblclick" }],
+    presses: [{ t: 1010, x: 75, y: 60, kind: "dblclick", nodeId: 9 }],
     focus: [{ t: 500, id: 7 }],
   });
 });

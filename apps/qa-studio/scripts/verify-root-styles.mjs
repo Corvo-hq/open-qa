@@ -3,6 +3,7 @@ import path from "node:path";
 import { readFile } from "node:fs/promises";
 import { chromium } from "playwright";
 import { frameHtml } from "../src/replay-frame.ts";
+import { verifyActionTargets } from "./verify-action-targets.mjs";
 import { buildReplay } from "./replay-runtime.mjs";
 
 const app = path.resolve(import.meta.dirname, "..");
@@ -178,10 +179,12 @@ try {
       addEventListener("message", (e) => {
         if (e.source !== iframe.contentWindow || e.data.nonce !== nonce) return;
         window.messages.push(e.data.kind);
-        if (e.data.kind === "overlay" && e.data.frame.highlight) {
-          window.highlightWidths.push(e.data.frame.highlight.width);
+        if (e.data.kind === "overlay") {
           window.lastHighlight = e.data.frame.highlight;
           window.lastCamera = e.data.frame.camera;
+        }
+        if (e.data.kind === "overlay" && e.data.frame.highlight) {
+          window.highlightWidths.push(e.data.frame.highlight.width);
         }
       });
       document.body.append(iframe);
@@ -205,6 +208,7 @@ try {
     );
     assert.equal(await page.evaluate(() => window.messages.includes("error")), false);
   }
+  await verifyActionTargets(page, send, nonce);
   await send({ kind: "load", view, resources, t: 10, playing: false, speed: 1 });
   const surface = page.frameLocator("iframe").locator("[data-rrweb-surface]");
   const presentedColor = () =>
@@ -273,12 +277,24 @@ try {
   // After the click, scrolling the Save button down must move its box. Tags
   // now occupies the old point, but the camera still follows Save.
   await page.waitForFunction(
-    () => window.lastHighlight?.width === 80 && Math.abs(window.lastHighlight.y - 500) < 1,
+    () =>
+      window.lastHighlight?.width === 80 &&
+      Math.abs(window.lastHighlight.y - 500) < 1 &&
+      window.lastCamera.scale === 2 &&
+      window.lastCamera.y === 515,
     undefined,
     { timeout: 2500 }
   );
-  assert.equal(await page.evaluate(() => window.lastCamera.scale), 2);
-  assert.equal(await page.evaluate(() => window.lastCamera.y), 515);
+  await page.evaluate(async (nonce) => {
+    document
+      .querySelector("iframe")
+      .contentWindow.postMessage(
+        { nonce, kind: "options", options: { effects: true, camera: true } },
+        "*"
+      );
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  }, nonce);
+  assert.equal(await page.evaluate(() => window.lastHighlight?.width), 80, "refresh keeps Save");
   await send({ kind: "advance", t: 2010 });
   assert.equal(await presentedColor(), "rgb(20, 20, 20)", "theme at checkpoint");
   await send({ kind: "seek", t: 10, playing: false });

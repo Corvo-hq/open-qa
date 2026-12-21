@@ -6,16 +6,9 @@ import { createReplayer } from "./replayer";
 import "@rrweb/replay/dist/style.css";
 import "./cursor.css";
 import { replayWindow, nativePointer, checkpointTimes, focusAt, type ReplayView } from "./index";
-import { actionMoment, type ReplayAction } from "./actions";
+import { actionMoment, type ReplayAction, type ReplayPoint } from "./actions";
 import { cameraAt, cameraShots, shotAt, type Box, type CameraShot } from "./camera";
-import {
-  cursorEffects,
-  cursorPosition,
-  cursorTrack,
-  EFFECT_MS,
-  type CursorTrack,
-  type TrackPoint,
-} from "./cursor";
+import { cursorEffects, cursorPosition, cursorTrack, EFFECT_MS, type TrackPoint } from "./cursor";
 import { OVERLAY_DEFAULTS, paintOverlay, type OverlayFrame, type OverlayOptions } from "./overlay";
 
 const FOCUS_KINDS = new Set(["click", "dblclick", "drag", "type", "press", "select"]);
@@ -67,11 +60,11 @@ export class ViewPlayer {
   private cursorAtWallTime = 0;
   private overlay?: HTMLElement;
   private readonly actions: ReplayAction[];
-  private readonly track: CursorTrack;
+  private readonly track: ReturnType<typeof cursorTrack>;
   private readonly focus: { t: number; id: number | null }[];
   private readonly shots: CameraShot[];
   private scrollListeners?: AbortController;
-  private readonly targets = new Map<ReplayAction, Element | null>();
+  private readonly targets = new Map<ReplayAction, { element: Element | null; box: Box | null }>();
   private options: OverlayOptions;
   private refreshTimer?: ReturnType<typeof setTimeout>;
   constructor(
@@ -171,15 +164,7 @@ export class ViewPlayer {
         this.targets.clear();
         this.scrollListeners = new AbortController();
         const listener = { capture: true, signal: this.scrollListeners.signal };
-        const invalidate = () => {
-          const t = this.continuous
-            ? this.cursorTime + (performance.now() - this.cursorAtWallTime) * this.speed
-            : this.cursorTime;
-          for (const action of this.targets.keys()) {
-            if (t < actionMoment(action)) this.targets.delete(action);
-          }
-          if (!this.continuous) this.draw(t);
-        };
+        const invalidate = () => this.refresh();
         if (surface.shadowRoot) surface.addEventListener("scroll", invalidate, listener);
         this.scope()?.addEventListener("scroll", invalidate, listener);
       };
@@ -275,7 +260,13 @@ export class ViewPlayer {
   }
   /** Draws the paused frame again, e.g. after stylesheets moved the page. */
   refresh() {
-    this.targets.clear();
+    const t = this.continuous
+      ? this.cursorTime + (performance.now() - this.cursorAtWallTime) * this.speed
+      : this.cursorTime;
+    for (const [action, target] of this.targets) {
+      const press = this.track.actionPresses.get(action.seq);
+      if (!target.box || t < (press?.t ?? actionMoment(action))) this.targets.delete(action);
+    }
     if (this.player && !this.continuous) this.draw(this.cursorTime);
   }
   private updateCursorTime(t: number) {
@@ -313,8 +304,7 @@ export class ViewPlayer {
     }
   }
   /** The smallest interactive recorded element under an action point. */
-  private targetElement(action: ReplayAction): Element | null {
-    const point = action.point!;
+  private targetElement(point: ReplayPoint): Element | null {
     const viewport = this.currentSize();
     const scope = this.scope();
     if (!scope) return null;
@@ -340,13 +330,30 @@ export class ViewPlayer {
     }
     return best;
   }
-  private boxFor(action: ReplayAction) {
+  private boxFor(action: ReplayAction, t: number) {
+    const press = this.track.actionPresses.get(action.seq);
+    const node =
+      press?.nodeId === undefined ? null : this.player?.getMirror().getNode(press.nodeId);
+    const recorded = node?.nodeType === 1 ? (node as Element) : node?.parentElement;
+    const moment = press?.t ?? actionMoment(action);
     let target = this.targets.get(action);
-    if (target === undefined) {
-      target = this.player ? this.targetElement(action) : null;
-      if (target || this.scope()?.querySelector("body *")) this.targets.set(action, target);
+    if (recorded?.isConnected) {
+      const element = recorded.closest(INTERACTIVE) ?? recorded;
+      if (element !== target?.element) target = { element, box: null };
+    } else if (!target || (target.element && !target.element.isConnected && t < moment)) {
+      const element = this.targetElement(press ?? action.point!);
+      if (!element && !target && !this.scope()?.querySelector("body *")) return null;
+      if (element || !target) target = { element, box: null };
     }
-    return target?.isConnected ? this.viewportRect(target) : null;
+    this.targets.set(action, target);
+    if (target.element?.isConnected) {
+      const box = this.viewportRect(target.element);
+      if (box) target.box = box;
+      return box;
+    }
+    // A click can synchronously remove its own target. Finish the existing
+    // highlight at the last measured box instead of selecting its replacement.
+    return t >= moment && t < Math.max(action.end, moment) + EFFECT_MS ? target.box : null;
   }
   /** The replayed element that has keyboard focus at t. */
   private focusedElement(t: number): Element | null {
@@ -399,7 +406,7 @@ export class ViewPlayer {
       }
     }
     if (active?.point && FOCUS_KINDS.has(active.kind)) {
-      const box = this.boxFor(active);
+      const box = this.boxFor(active, t);
       const caption =
         active.role && active.name
           ? `${active.role} “${active.name}”`
@@ -411,7 +418,7 @@ export class ViewPlayer {
       // Only the shot on screen needs element boxes; shots were grouped once.
       const boxes = new Map<number, Box>();
       for (const action of shotAt(this.shots, t)?.actions ?? []) {
-        const box = this.boxFor(action as ReplayAction);
+        const box = this.boxFor(action as ReplayAction, t);
         if (box) boxes.set(action.seq, box);
       }
       camera = cameraAt({ shots: this.shots }, t, viewport, boxes);
