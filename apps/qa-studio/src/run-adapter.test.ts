@@ -476,21 +476,40 @@ it("checks idle time and typed text against what the recording shows", async () 
   const typed = await adapter.detail(context, "typed");
   if (typed.kind !== "success") throw new Error("detail failed");
   // The page rewrote its own text at 18 s while the agent waited: that is not thinking time.
-  // Typing into Name at 5.1 s also keeps the short gap before it at full speed.
   expect(typed.data.inactivity).toEqual([
-    { start: 8400, end: 9700 },
     { start: 10300, end: 17700 },
     { start: 18300, end: 30600 },
     ...tail,
   ]);
-  // Shown: text the recording shows in a plain field. Masked: a password field named "Code"
-  // (rrweb recorded asterisks) and keys typed with no known target.
+  // Shown: text the recording shows in the focused field while the stage ran the action, even
+  // though the run log has it 850 ms later. Masked: a password field named "Code" (rrweb
+  // recorded asterisks), keys typed with no known target, and a password the page copied into a
+  // plain field: the copy is the same text, but keys never went to that field.
   expect(
     typed.data.actions?.filter((a) => a.kind === "type").map((a) => [a.name, a.label])
   ).toEqual([
     ["Name", 'Type "Ada"'],
     ["Code", 'Type "••••"'],
     [null, 'Type "••••"'],
+    ["Reference", 'Type "••••"'],
   ]);
-  expect(JSON.stringify(typed.data)).not.toMatch(/482913|hunter2/);
+  expect(JSON.stringify(typed.data)).not.toMatch(/482913|hunter2|s3cret-pin/);
+});
+
+it("keeps the other views' page changes when one view's recording cannot be read", async () => {
+  const root = await mkdtemp(join(process.cwd(), ".next-run-test-"));
+  roots.push(root);
+  await writeFile(join(root, "config.yaml"), "projectId: fixture\n");
+  const { stage } = await multiViewFixture(root, "damaged");
+  const adapter = new RunAdapter(root, "fixture"),
+    context = { principal: "local-owner", projectId: "fixture" } as const;
+  const healthy = await adapter.detail(context, "damaged");
+  if (healthy.kind !== "success") throw new Error("detail failed");
+  // Every view's clock text changes all the time, so no stretch is idle on screen.
+  expect(healthy.data.inactivity).toEqual([]);
+  await writeFile(join(stage, "views/alice.web/index.json"), "corrupt");
+  const damaged = await adapter.detail(context, "damaged");
+  if (damaged.kind !== "success") throw new Error("detail failed");
+  // The run log alone has a long wait, but the readable views still show the page changing.
+  expect(damaged.data.inactivity).toEqual([]);
 });

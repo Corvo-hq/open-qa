@@ -390,9 +390,11 @@ export function RunDetailView({
     ...(stepId && validId(stepId) ? { step: stepId } : {}),
     ...(activeView ? { view: activeView } : {}),
   });
-  const seek = (time: number, stepId = stepFor(time), viewId = activeView) => {
+  // Without a step, the step is the one on screen in the view it seeks to.
+  const seek = (time: number, chosen?: string, viewId = activeView) => {
     setActiveView(viewId);
     const value = Math.min(duration, Math.max(0, Math.floor(time)));
+    const stepId = chosen ?? stepFor(value, viewId);
     clock.current = {
       ...clock.current,
       d: shown.current.toDisplay(value),

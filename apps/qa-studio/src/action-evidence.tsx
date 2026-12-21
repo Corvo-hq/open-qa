@@ -218,8 +218,12 @@ export function ShotThumbnail({
       ) : (
         <span className="text-caption text-fg-2 px-2 text-center">No screenshot yet</span>
       )}
-      <span className="text-caption bg-canvas/80 text-fg-2 absolute right-1 bottom-1 rounded px-1">
-        Screenshot
+      {/* Screenshots are stored PNGs: unlike the replay, nothing in them is masked. */}
+      <span
+        data-unmasked-screenshots=""
+        className="text-caption bg-canvas/80 text-fg-2 absolute right-1 bottom-1 rounded px-1"
+      >
+        Screenshot, not masked
       </span>
     </div>
   );

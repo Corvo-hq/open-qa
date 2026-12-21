@@ -313,6 +313,38 @@ try {
         await page.mouse.up();
         await page.waitForFunction(() => new URL(location.href).searchParams.get("t") === "31125");
       }
+      if (width === 390 && theme === "light") {
+        // A tap has no hover before it: the end tick still snaps where the finger lifts.
+        const touch = await browser.newContext({
+          serviceWorkers: "block",
+          reducedMotion: "reduce",
+          viewport: { width: 390, height: 844 },
+          hasTouch: true,
+          isMobile: true,
+        });
+        try {
+          await touch.route(/^https?:/, (route) =>
+            new URL(route.request().url()).origin === origin ? route.continue() : route.abort()
+          );
+          await touch.addCookies(await context.cookies());
+          const phone = await touch.newPage();
+          await phone.goto(base + "/runs/example?t=0");
+          const rail = phone.locator("#playback-position");
+          await rail.waitFor();
+          await rail.scrollIntoViewIfNeeded();
+          const bounds = await rail.boundingBox();
+          const end = await phone.locator('[data-step-end="checkout"]').boundingBox();
+          assert.ok(end, "phone shows the end tick");
+          await phone.touchscreen.tap(end.x + 4, bounds.y + bounds.height / 2);
+          await phone.waitForFunction(
+            () => new URL(location.href).searchParams.get("t") === "31125",
+            null,
+            { timeout: 5000 }
+          );
+        } finally {
+          await touch.close();
+        }
+      }
       await page.mouse.move(markerX, railBounds.y + railBounds.height / 2);
       await player.locator("output").filter({ hasText: "inspect" }).waitFor();
       await player.scrollIntoViewIfNeeded();

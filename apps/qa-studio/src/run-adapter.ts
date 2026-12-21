@@ -46,6 +46,29 @@ export function replayClockOffset(
   stageEvents: readonly RunEvent[],
   view: string
 ): number | null {
+  const deltas: number[] = [];
+  for (const [e, t] of stagePairs(runEvents, stageEvents, view)) {
+    deltas.push(e.t - t);
+    if (deltas.length >= 32) break;
+  }
+  if (deltas.length) return Math.min(...deltas);
+  const anchor = (rows: readonly RunEvent[]) =>
+    rows.find((e) => e.kind === "record_started" && e.view === view);
+  const a = anchor(runEvents),
+    b = anchor(stageEvents);
+  return a && b ? a.t - b.t : null;
+}
+
+/**
+ * Run log events of a view paired with the stage's own copy, and the stage time of that copy. The
+ * stage logs actions and network on the recording's clock, so its times say when an action ran in
+ * the recording; the run log can be later.
+ */
+export function* stagePairs(
+  runEvents: readonly RunEvent[],
+  stageEvents: readonly RunEvent[],
+  view: string
+): Generator<[RunEvent, number]> {
   const key = (e: RunEvent) =>
     e.kind === "action"
       ? `${e.kind}:${e.view}:${e.actor}:${e.tool}:${e.ms}:${e.ok}`
@@ -55,26 +78,18 @@ export function replayClockOffset(
   // Each recording has its own browser clock, so only this view's events say anything about it.
   const own = (e: RunEvent) => e.by !== "conductor" && "view" in e && e.view === view;
   const pending = new Map<string, number[]>();
-  for (const e of stageEvents.filter(own).slice(0, 2000)) {
+  for (const e of stageEvents.filter(own).slice(0, 5000)) {
     const k = key(e);
     if (k) pending.set(k, [...(pending.get(k) ?? []), e.t]);
   }
-  const deltas: number[] = [];
   for (const e of runEvents) {
     const k = own(e) && key(e);
     const times = k ? pending.get(k) : undefined;
     if (!times?.length) continue;
+    const t = times.shift()!;
     // The run log clamps times to stay monotonic, so it can only be later than the stage.
-    const delta = e.t - times.shift()!;
-    if (delta >= 0) deltas.push(delta);
-    if (deltas.length >= 32) break;
+    if (e.t >= t) yield [e, t];
   }
-  if (deltas.length) return Math.min(...deltas);
-  const anchor = (rows: readonly RunEvent[]) =>
-    rows.find((e) => e.kind === "record_started" && e.view === view);
-  const a = anchor(runEvents),
-    b = anchor(stageEvents);
-  return a && b ? a.t - b.t : null;
 }
 
 /** Run time ranges a view's recording does not cover, from the manifest's segments. */
@@ -124,8 +139,8 @@ export function missingRanges(
 // Recording bytes one detail request may decode to find idle time and typed input. Summaries are
 // cached per block, so later requests for the same run read nothing new.
 const SCAN_BUDGET_BYTES = 64 * 1024 * 1024;
-// Input can reach the page this long before an action's logged start (screenshots, snapshots).
-const TYPED_LOOKBACK_MS = 2000;
+// Keys reach the page within an action's own stage-logged run, give or take this much.
+const TYPED_SLACK_MS = 300;
 
 export class RunAdapter {
   constructor(
@@ -168,35 +183,46 @@ export class RunAdapter {
     stageEvents: readonly RunEvent[]
   ) {
     const gaps = inactivityRanges(events);
-    const typed = new Map<string, { seq: number; value: string; start: number; end: number }[]>();
-    for (const e of events) {
-      const value = e.kind === "action" && e.view ? typedValue(e) : null;
-      if (e.kind !== "action" || !e.view || value === null) continue;
-      const list = typed.get(e.view) ?? [];
-      // The logged time includes evidence capture after the input, so look well before it.
-      list.push({ seq: e.seq, value, start: e.t - e.ms - TYPED_LOOKBACK_MS, end: e.t + 1500 });
-      typed.set(e.view, list);
-    }
     const budget = { bytes: SCAN_BUDGET_BYTES };
     const busy: { start: number; end: number }[] = [];
     const visible = new Set<number>();
     for (const v of manifest.views) {
       if (!validViewId(v.view)) continue;
-      const own = typed.get(v.view) ?? [];
-      const windows = [...gaps, ...own];
+      const offset = replayClockOffset(events, stageEvents, v.view) ?? 0;
+      // Typed text is checked against the stage's own record of the action, on the recording's
+      // clock; an action the stage did not log stays masked.
+      const typed: { seq: number; value: string; start: number; end: number }[] = [];
+      for (const [e, t] of stagePairs(events, stageEvents, v.view)) {
+        const value = e.kind === "action" ? typedValue(e) : null;
+        if (e.kind !== "action" || value === null) continue;
+        const at = t + offset;
+        typed.push({
+          seq: e.seq,
+          value,
+          start: at - e.ms - TYPED_SLACK_MS,
+          end: at + TYPED_SLACK_MS,
+        });
+      }
+      const windows = [...gaps, ...typed];
       if (!windows.length) continue;
-      const { index } = await replay.index(v.view);
-      const result = await scanView({
-        key: `${this.root}|${id}|${v.view}`,
-        index,
-        offset: replayClockOffset(events, stageEvents, v.view) ?? 0,
-        windows,
-        budget,
-        read: (block) => replay.block(v.view, block.path),
-      });
-      busy.push(...result.busy);
-      for (const action of own)
-        if (typedValueVisible(action.value, result.inputs, action)) visible.add(action.seq);
+      // A view it cannot read shows nothing, so it neither keeps time nor shows typed text; the
+      // other views still count.
+      try {
+        const { index } = await replay.index(v.view);
+        const result = await scanView({
+          key: `${this.root}|${id}|${v.view}`,
+          index,
+          offset,
+          windows,
+          budget,
+          read: (block) => replay.block(v.view, block.path),
+        });
+        busy.push(...result.busy);
+        for (const action of typed)
+          if (typedValueVisible(action.value, result.trace, action)) visible.add(action.seq);
+      } catch {
+        /* Reported when the view is opened. */
+      }
     }
     return { inactivity: quietRanges(gaps, busy), visible };
   }

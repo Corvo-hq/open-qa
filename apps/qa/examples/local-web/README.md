@@ -66,10 +66,12 @@ pnpm qa studio --root "$HOME/.cache/open-qa-replay" --no-open
 
 The player shows the cursor, an action label, a zoom toward the target and the
 agent's narration. A label shows typed text only when the recording shows that
-text in a plain field; password fields, sensitive field names, secrets and keys
-typed into an unknown target show `••••`. **Before and after** opens the action's
-stored screenshots. Those PNGs are not masked: they show the page exactly as it
-was captured, so share them only where the run itself may be shared.
+text, while the action ran, in the one plain field that had focus; password
+fields, sensitive field names, secrets, copies the page made into other fields
+and keys typed into an unknown target show `••••`. **Before and after** opens the
+action's stored screenshots, and with more than four views the other views show
+their latest screenshot. Those PNGs are not masked: they show the page exactly as
+it was captured, so share them only where the run itself may be shared.
 
 ## Recording and cleanup
 

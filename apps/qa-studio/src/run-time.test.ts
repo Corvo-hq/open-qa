@@ -129,6 +129,13 @@ it("shows narration only from the actor and step on screen", () => {
   expect(narrationAt(narration, 5200, bob)?.text).toBe("Bob opens the parcel.");
   expect(narrationAt(narration, 1000, bob)).toBeUndefined();
   expect(narrationAt(narration, 5200)?.text).toBe("Bob opens the parcel.");
+  // Words logged outside any step still belong to their actor: Bob's never caption Alice's step.
+  const unstepped = [...narration, { t: 4800, actor: "bob", text: "Bob waits for the courier." }];
+  expect(narrationAt(unstepped, 4900, alice)?.text).toBe("Alice checks the total.");
+  expect(narrationAt(unstepped, 4900, bob)?.text).toBe("Bob waits for the courier.");
+  // And words from another step of the same actor do not either.
+  const other = [...narration, { t: 4800, actor: "alice", step: "alice-pay", text: "Pay." }];
+  expect(narrationAt(other, 4900, alice)?.text).toBe("Alice checks the total.");
 });
 
 it("keeps page changes out of the shortened thinking time", () => {

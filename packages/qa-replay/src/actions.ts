@@ -238,10 +238,10 @@ function dragEnd(event: ActionEvent): ReplayPoint | null {
     : null;
 }
 
-/** Browser actions of every view, in run order, ready for the replay overlay. */
 /**
- * Browser actions on recorded views. `visibleText` lists the actions whose typed text the
- * recording showed in a plain field; every other typed value is masked.
+ * Browser actions of every view, in run order, ready for the replay overlay. `visibleText` lists
+ * the actions whose typed text the recording showed in the field they typed into; every other
+ * typed value is masked.
  */
 export function replayActions(
   events: readonly RunEvent[],

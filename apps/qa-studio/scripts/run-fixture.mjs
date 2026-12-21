@@ -6,8 +6,9 @@ import { gzipSync } from "node:zlib";
 /** Local fake data only. Shared by the reader contract and browser verification. */
 /**
  * `extras.selfUpdate` adds a DOM update the page makes on its own while the agent waits.
- * `extras.typing` adds three typed actions: plain text the recording shows, a password field with
- * a plain name that rrweb recorded as asterisks, and keys sent without a known target.
+ * `extras.typing` adds typed actions the stage also logged, on the recording's clock: plain text
+ * the recording shows, a password field with a plain name that rrweb recorded as asterisks, keys
+ * sent without a known target, and a password the page copied into a plain field.
  */
 export async function runFixture(root, id = "checkout", failureView = "web", extras = {}) {
   const directory = join(root, "runs", id),
@@ -78,6 +79,14 @@ export async function runFixture(root, id = "checkout", failureView = "web", ext
                 element(19, "a", { href: "https://escape.invalid", target: "_top" }, [
                   text(20, "Escape"),
                 ]),
+                ...(extras.typing
+                  ? [
+                      element(21, "input", { "aria-label": "Name" }),
+                      element(22, "input", { "aria-label": "Code", type: "password" }),
+                      element(23, "input", { "aria-label": "Reference", type: "password" }),
+                      element(24, "input", { "aria-label": "Summary" }),
+                    ]
+                  : []),
               ]),
             ]),
           ],
@@ -123,11 +132,30 @@ export async function runFixture(root, id = "checkout", failureView = "web", ext
     data: { source: 0, texts: [{ id: 9, value }], attributes: [], removes: [], adds: [] },
   });
   if (extras.selfUpdate) records.push(mutation(118000, "Still checking stock"));
+  const focus = (timestamp, id, type = 5) => ({
+    type: 3,
+    timestamp,
+    data: { source: 2, type, id },
+  });
+  const input = (timestamp, id, text) => ({
+    type: 3,
+    timestamp,
+    data: { source: 5, id, text, isChecked: false },
+  });
   if (extras.typing)
     records.push(
-      // Input can land well before the logged start: evidence capture adds to the logged time.
-      { type: 3, timestamp: 105100, data: { source: 5, id: 16, text: "Ada", isChecked: false } },
-      { type: 3, timestamp: 107050, data: { source: 5, id: 16, text: "******", isChecked: false } }
+      // Name: keys reach the focused field. The run log has it 850 ms later than the stage.
+      focus(105100, 21),
+      input(105100, 21, "Ada"),
+      // Code: a password field, recorded as asterisks.
+      focus(106900, 21, 6),
+      focus(106900, 22),
+      input(106900, 22, "******"),
+      // Reference: a password field with a plain name the page copies, unfocused, into a plain one.
+      focus(108400, 22, 6),
+      focus(108400, 23),
+      input(108400, 23, "**********"),
+      input(108420, 24, "s3cret-pin")
     );
   records.sort((a, b) => a.timestamp - b.timestamp);
   const rows = records.map((event, i) => ({
@@ -194,7 +222,53 @@ export async function runFixture(root, id = "checkout", failureView = "web", ext
     view: "web",
     index: "views/web/index.json",
   };
-  await writeFile(join(stage, "events.ndjson"), JSON.stringify(anchor) + "\n");
+  const reserve = {
+    kind: "action",
+    by: "agent",
+    actor: "visitor",
+    step: "checkout",
+    view: "web",
+    t: 4000,
+    tool: "web_click",
+    args: { private: "ACTION_SENTINEL" },
+    target: { layer: "semantic", name: "Reserve" },
+    ok: true,
+    ms: 250,
+  };
+  // [run log time, stage time, tool, args, target name]
+  const typing = extras.typing
+    ? [
+        [6000, 5150, "web_fill", { ref: "e1", value: "Ada" }, "Name"],
+        [7000, 6950, "web_fill", { ref: "e2", value: "482913" }, "Code"],
+        [8000, 7950, "screen_type", { text: "hunter2" }, null],
+        [8500, 8450, "web_fill", { ref: "e3", value: "s3cret-pin" }, "Reference"],
+      ].map(([t, stageT, tool, args, name]) => ({
+        stageT,
+        event: {
+          kind: "action",
+          by: "agent",
+          actor: "visitor",
+          step: "checkout",
+          view: "web",
+          t,
+          tool,
+          args,
+          ...(name && { target: { layer: "semantic", role: "textbox", name } }),
+          ok: true,
+          ms: 100,
+        },
+      }))
+    : [];
+  const stageLog = [
+    anchor,
+    ...(extras.typing
+      ? [reserve, ...typing.map(({ stageT, event }) => ({ ...event, t: stageT }))]
+      : []),
+  ].map((e, i) => ({ ...e, seq: i + 1 }));
+  await writeFile(
+    join(stage, "events.ndjson"),
+    stageLog.map((e) => JSON.stringify(e)).join("\n") + "\n"
+  );
   const events = [
     {
       kind: "run_phase",
@@ -214,36 +288,8 @@ export async function runFixture(root, id = "checkout", failureView = "web", ext
       step: "checkout",
       text: "Check the order confirmation.",
     },
-    {
-      kind: "action",
-      by: "agent",
-      actor: "visitor",
-      step: "checkout",
-      view: "web",
-      t: 4000,
-      tool: "web_click",
-      args: { private: "ACTION_SENTINEL" },
-      target: { layer: "semantic", name: "Reserve" },
-      ok: true,
-      ms: 250,
-    },
-    ...(extras.typing
-      ? [6000, 7000, 8000].map((t, i) => ({
-          kind: "action",
-          by: "agent",
-          actor: "visitor",
-          step: "checkout",
-          view: "web",
-          t,
-          tool: i === 2 ? "screen_type" : "web_fill",
-          args: i === 2 ? { text: "hunter2" } : { ref: "e1", value: i ? "482913" : "Ada" },
-          ...(i < 2 && {
-            target: { layer: "semantic", role: "textbox", name: i ? "Code" : "Name" },
-          }),
-          ok: true,
-          ms: 100,
-        }))
-      : []),
+    reserve,
+    ...typing.map(({ event }) => event),
     {
       kind: "console",
       by: "system",
