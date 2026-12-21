@@ -108,7 +108,7 @@ it("rejects duplicate opens and closes all isolated contexts on shutdown", async
   await pages.open({ ...request, actor: "bob", view: "other" }, context);
   const one = pages.entry("web");
   const two = pages.entry("other");
-  expect(one.browser === two.browser).toBe(inject("isolation") === "context");
+  expect(one.browser).not.toBe(two.browser);
   expect(one.context).not.toBe(two.context);
   await one.context.addCookies([{ name: "isolated", value: "yes", url: origin }]);
   expect(await two.context.cookies()).toEqual([]);
@@ -215,7 +215,7 @@ it("reserves both actor and stage capacity before concurrent launches and releas
     pages.open({ ...request, actor: "charlie", view: "excess-stage" }, context)
   ).rejects.toMatchObject({ code: "view_limit" });
   expect(launch).toHaveBeenCalledTimes(
-    inject("isolation") === "context" ? 1 : MAX_PAGE_VIEWS_PER_STAGE
+    inject("isolation") === "context" ? 2 : MAX_PAGE_VIEWS_PER_STAGE
   );
   expect(launch.mock.calls[0]![0]!.env).not.toHaveProperty("QA_STAGE_CONFIG");
   expect(launch.mock.calls[0]![0]!.env).not.toHaveProperty("NODE_EXTRA_CA_CERTS");

@@ -1,4 +1,4 @@
-import { animationFixture, measureScheduling } from "./background-probe.ts";
+import { animationFixture, measureScheduling } from "./background-probe.js";
 // Run each trial in a dedicated Linux cgroup (see README).
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
@@ -8,10 +8,10 @@ import { dirname, join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { performance } from "node:perf_hooks";
 import type { AddressInfo } from "node:net";
-import { PageViews } from "../src/page-views.ts";
-import { PageRecording } from "../src/page-recording.ts";
-import { pageConfigSchema } from "../src/page-policy.ts";
-import { EventLog } from "../src/event-log.ts";
+import { PageViews } from "../src/page-views.js";
+import { PageRecording } from "../src/page-recording.js";
+import { pageConfigSchema } from "../src/page-policy.js";
+import { EventLog } from "../src/event-log.js";
 import { replayIndexSchema, replayEventSchema } from "@corvo/qa-engine/protocol";
 
 const [mode, size, display] = process.argv.slice(2);
@@ -27,7 +27,7 @@ const stat = (name: string) => readFileSync(join(cgroup, name), "utf8").trim();
 const cpu = () => Number(stat("cpu.stat").match(/^usage_usec (\d+)/m)![1]);
 const percentile = (values: number[], fraction: number) => {
   if (!values.length) throw new Error("Missing samples");
-  return values.toSorted((a, b) => a - b)[Math.ceil(fraction * values.length) - 1]!;
+  return [...values].sort((a, b) => a - b)[Math.ceil(fraction * values.length) - 1]!;
 };
 const load = loadavg();
 const fixture = createServer((_, res) => {
@@ -117,6 +117,8 @@ try {
       memory: stat("memory.max"),
       openP50: percentile(opens, 0.5),
       openP95: percentile(opens, 0.95),
+      cpus: readFileSync("/proc/self/status", "utf8").match(/^Cpus_allowed_list:\s*(.+)$/m)![1],
+      peakMiB: Number(stat("memory.peak")) / 1048576,
       rssMiB: rssKiB / 1024,
       cpuPercent,
       screenshotMs: percentile(screenshots, 0.5),

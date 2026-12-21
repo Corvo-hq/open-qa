@@ -69,10 +69,19 @@ export class PageViews implements ViewDriver {
   private readonly evidenceViews: PageView[] = [];
   private readonly entries = new Map<string, PageView>();
   private readonly opening = new Map<string, string>();
-  private readonly pool = new BrowserPool((browser, reason) => {
-    for (const entry of this.entries.values())
-      if (entry.browser === browser) this.retire(entry, reason);
-  });
+  private readonly pool = new BrowserPool(
+    (browser, reason) => {
+      for (const entry of this.entries.values())
+        if (entry.browser === browser) this.retire(entry, reason);
+    },
+    async (browser, closing) => {
+      await Promise.allSettled(
+        [...this.entries.values()]
+          .filter((entry) => entry.browser === browser && entry.context !== closing)
+          .map((entry) => this.lifecycle?.closing(entry.info.view))
+      );
+    }
+  );
   private readonly launches = new Set<Promise<unknown>>();
   private readonly steps = new Map<string, string>();
   private readonly stateValues = new Set<string>();
@@ -274,7 +283,7 @@ export class PageViews implements ViewDriver {
     const close = () => (closing ??= dispose());
     const cancelOpen = () => void close().catch(() => {});
     try {
-      lease = await this.pool.acquire(isolation, this.config);
+      lease = await this.pool.acquire(request.actor, isolation, this.config);
       const { browser } = lease;
       driver.signal.throwIfAborted();
       const device = request.type === "page" ? request.device : undefined;
@@ -402,6 +411,7 @@ export class PageViews implements ViewDriver {
         viewport,
         ...(browserSettings && { browserSettings }),
       };
+      if (!browser.isConnected()) throw new Error("Browser disconnected during open");
       const eventUrl = new URL(info.url!);
       eventUrl.search = "";
       eventUrl.hash = "";
@@ -417,7 +427,6 @@ export class PageViews implements ViewDriver {
       entry.info = info;
       this.opening.delete(request.view);
       this.entries.set(request.view, entry);
-      if (!browser.isConnected()) this.retire(entry, "browser_disconnected");
       return { ...info };
     } catch (error) {
       await close();

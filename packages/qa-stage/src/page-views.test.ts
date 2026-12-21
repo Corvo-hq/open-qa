@@ -80,7 +80,7 @@ beforeEach(async () => {
     if (req.url === "/network") {
       res.setHeader("content-type", "text/html");
       res.end(`<body><img src="http://localhost:${(fixture.address() as AddressInfo).port}/image"><iframe src="/chain"></iframe><script>
-      Promise.all(['HEAD','OPTIONS','POST','PUT','PATCH','DELETE'].map(method=>fetch('/mutate',{method}).catch(()=>{}))).then(()=>{const p=document.createElement('p');p.textContent='Requests settled';document.body.append(p)});
+      Promise.all(['HEAD','OPTIONS','POST','PUT','PATCH','DELETE'].map(method=>fetch(['HEAD','OPTIONS'].includes(method)?'/safe-method':'/mutate',{method}).catch(()=>{}))).then(()=>{const p=document.createElement('p');p.textContent='Requests settled';document.body.append(p)});
       new WebSocket('ws://127.0.0.1:${(fixture.address() as AddressInfo).port}/socket');
       const worker = new Worker('/worker.js'); worker.onmessage = event => {const p=document.createElement('p');p.textContent=event.data;document.body.append(p)};
       window.open('/popup-chain');
@@ -273,6 +273,7 @@ describe("real page views and MCP tools", () => {
     await call("web_goto", { url: `${origin}/network` });
     expect((await call("web_wait_for", { text: "Requests settled" })).ok).toBe(true);
     expect((await call("web_wait_for", { text: "Worker settled" })).ok).toBe(true);
+    expect(requests).toEqual(expect.arrayContaining(["HEAD /safe-method", "OPTIONS /safe-method"]));
     expect(
       requests.some(
         (request) =>

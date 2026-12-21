@@ -47,6 +47,7 @@ interface RecordingView {
   limited?: boolean;
 }
 export class PageRecording implements PageViewLifecycle {
+  private readonly stopping = new WeakMap<RecordingView, Promise<void>>();
   private readonly signedSnapshots = new SignedArtifactSnapshots();
   private readonly views = new Map<string, RecordingView>();
   private readonly steps = new Map<string, string>();
@@ -309,7 +310,14 @@ export class PageRecording implements PageViewLifecycle {
       });
     }
   }
-  private async stop(view: RecordingView) {
+  private stop(view: RecordingView) {
+    const pending = this.stopping.get(view);
+    if (pending) return pending;
+    const work = this.finishStop(view).finally(() => this.stopping.delete(view));
+    this.stopping.set(view, work);
+    return work;
+  }
+  private async finishStop(view: RecordingView) {
     if (!view.active) return;
     try {
       await this.bounded(
@@ -326,6 +334,9 @@ export class PageRecording implements PageViewLifecycle {
     }
     view.active = false;
     await this.save();
+    this.emitStopped(view);
+  }
+  private emitStopped(view: RecordingView) {
     view.entry.emit({
       kind: "record_stopped",
       by: "conductor",
@@ -455,7 +466,13 @@ export class PageRecording implements PageViewLifecycle {
     });
     page.on("close", () =>
       this.captureFailure(() => {
-        if (view.active) this.missing(view, "unflushed-tail");
+        if (view.active) {
+          this.missing(view, "unflushed-tail");
+          if (!this.stopping.has(view)) {
+            view.active = false;
+            this.emitStopped(view);
+          }
+        }
         view.writer?.flush();
         this.persist();
       })

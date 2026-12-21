@@ -1,6 +1,6 @@
 import { replayManifestSchema } from "@corvo/qa-engine/protocol";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { chromium } from "playwright";
+import { chromium, type Page } from "playwright";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -16,7 +16,13 @@ import { animationFixture, measureScheduling } from "../scripts/background-probe
 
 let dir: string, origin: string, pages: PageViews, recording: PageRecording, log: EventLog;
 let hits = 0;
+let workerRequests = 0;
 const fixture = createServer((req, res) => {
+  if (req.url === "/sw.js") {
+    workerRequests++;
+    res.setHeader("Content-Type", "application/javascript");
+    return res.end("self.addEventListener('activate', () => {});");
+  }
   if (req.url === "/cached") {
     res.setHeader("Cache-Control", "public, max-age=3600");
     return res.end(String(++hits));
@@ -39,6 +45,7 @@ beforeEach(async () => {
     recording
   );
   hits = 0;
+  workerRequests = 0;
 });
 afterEach(async () => {
   vi.restoreAllMocks();
@@ -65,16 +72,16 @@ it.each([
   expect(launch).toHaveBeenCalledWith(expect.objectContaining({ headless: !headed }));
 });
 
-it("shares a pending launch and keeps same-origin actor data, grants, cache and downloads separate", async () => {
+it("shares a pending launch within one actor and isolates view storage and permissions", async () => {
   const launch = vi.spyOn(chromium, "launch");
-  await Promise.all([open("one"), open("two", "bob")]);
+  await Promise.all([open("one"), open("two")]);
   expect(launch).toHaveBeenCalledOnce();
   const one = pages.entry("one"),
     two = pages.entry("two");
   expect(one.browser).toBe(two.browser);
   await one.page.evaluate(() => {
     localStorage.setItem("marker", "alice");
-    sessionStorage.setItem("marker", "alice");
+
     document.cookie = "marker=alice";
   });
   await one.context.grantPermissions(["geolocation"], { origin });
@@ -87,14 +94,15 @@ it("shares a pending launch and keeps same-origin actor data, grants, cache and 
     await two.page.evaluate(async () => [
       document.cookie,
       localStorage.getItem("marker"),
-      sessionStorage.getItem("marker"),
+
       (await navigator.permissions.query({ name: "geolocation" })).state,
     ])
-  ).toEqual(["", null, null, "prompt"]);
-  for (const [index, entry] of [one, two].entries()) {
-    expect(await entry.page.evaluate(async () => (await fetch("/cached")).text())).toBe(
-      String(index + 1)
-    );
+  ).toEqual(["", null, "prompt"]);
+  // Both fetches from the same page must reach the origin despite a cacheable response.
+  const cached = () => one.page.evaluate(async () => (await fetch("/cached")).text());
+  expect(await cached()).toBe("1");
+  expect(await cached()).toBe("2");
+  for (const entry of [one, two]) {
     const download = entry.page.waitForEvent("download");
     await entry.page.evaluate(() => {
       const link = document.createElement("a");
@@ -106,6 +114,76 @@ it("shares a pending launch and keeps same-origin actor data, grants, cache and 
   }
   await pages.drivers.closeView({ view: "one" }, driver());
   expect(await two.page.title()).toBe("");
+});
+
+it("keeps actor clipboards independent in headless Chromium", async () => {
+  await Promise.all([open("one"), open("two", "bob")]);
+  const entries = [pages.entry("one"), pages.entry("two")];
+  expect(entries[0]!.browser).not.toBe(entries[1]!.browser);
+  for (const { page, info } of entries) {
+    await page.setContent("<textarea></textarea>");
+    const input = page.locator("textarea");
+    await input.fill(info.actor);
+    await input.press("ControlOrMeta+a");
+    await input.press("ControlOrMeta+c");
+  }
+  for (const { page, info } of entries) {
+    const input = page.locator("textarea");
+    await input.fill("");
+    await input.press("ControlOrMeta+v");
+    expect(await input.inputValue()).toBe(info.actor);
+  }
+});
+
+it("partitions IndexedDB by context and blocks service worker registration", async () => {
+  await Promise.all([open("one"), open("two")]);
+  const one = pages.entry("one"),
+    two = pages.entry("two");
+  const mark = (page: Page) =>
+    page.evaluate(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          const req = indexedDB.open("fixture-db");
+          req.onsuccess = () => {
+            req.result.close();
+            resolve();
+          };
+          req.onerror = () => reject(req.error);
+        })
+    );
+  const marked = (page: Page) =>
+    page.evaluate(async () => (await indexedDB.databases()).some((db) => db.name === "fixture-db"));
+  await mark(one.page);
+  expect(await marked(one.page)).toBe(true);
+  expect(await marked(two.page)).toBe(false);
+  for (const { page, context } of [one, two]) {
+    await page.evaluate(() => navigator.serviceWorker.register("/sw.js"));
+    expect(
+      await page.evaluate(() =>
+        navigator.serviceWorker.getRegistrations().then((list) => list.length)
+      )
+    ).toBe(0);
+    expect(context.serviceWorkers()).toHaveLength(0);
+  }
+  expect(workerRequests).toBe(0);
+
+  // An ordinary context on the same browser provides a positive control.
+  const control = await one.browser.newContext();
+  try {
+    const first = await control.newPage(),
+      second = await control.newPage();
+    await first.goto(origin);
+    await second.goto(origin);
+    await mark(first);
+    expect(await marked(second)).toBe(true);
+    await first.evaluate(async () => {
+      await navigator.serviceWorker.register("/sw.js");
+      await navigator.serviceWorker.ready;
+    });
+    expect(workerRequests).toBeGreaterThan(0);
+  } finally {
+    await control.close();
+  }
 });
 
 it.each(["canceled", "timeout"] as const)("interrupts only the %s view", async (reason) => {
@@ -125,7 +203,8 @@ it.each(["canceled", "timeout"] as const)("interrupts only the %s view", async (
 it.each(["browser_disconnected", "context_close_timeout"] as const)(
   "retires all affected views exactly once after %s and relaunches",
   async (reason) => {
-    await Promise.all([open("one"), open("two")]);
+    await Promise.all([open("one"), open("two"), open("other", "bob")]);
+    await recording.drivers.recordStart({ views: ["one", "two"] }, driver());
     const { browser, context } = pages.entry("one");
     if (reason === "context_close_timeout") {
       pages.config.contextCloseTimeoutMs = 50;
@@ -138,7 +217,21 @@ it.each(["browser_disconnected", "context_close_timeout"] as const)(
       if (!main || main.id <= 1) throw new Error("Missing test browser PID");
       process.kill(main.id, "SIGKILL");
     }
-    await expect.poll(() => pages.list().length).toBe(0);
+    await expect.poll(() => pages.list().map((v) => v.view)).toEqual(["other"]);
+    if (reason === "context_close_timeout") {
+      const events = log
+        .after(0)
+        .filter((e) => e.view === "two")
+        .map((e) => e.kind);
+      expect(events.filter((kind) => kind === "record_stopped")).toHaveLength(1);
+      expect(events.indexOf("record_stopped")).toBeLessThan(events.indexOf("view_closed"));
+      const manifest = replayManifestSchema.parse(
+        JSON.parse(await readFile(join(dir, "manifest.json"), "utf8"))
+      );
+      const segments = manifest.views.find((v) => v.view === "two")!.segments;
+      expect(segments.length).toBeGreaterThan(0);
+      expect(segments.flatMap((s) => s.missing)).not.toContain("unflushed-tail");
+    }
     expect(
       log
         .after(0)

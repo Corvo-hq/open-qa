@@ -34,10 +34,12 @@ export class BrowserPool {
   private readonly slots = new Map<string | symbol, Slot>();
   private readonly draining = new Set<Promise<void>>();
   constructor(
-    private readonly disconnected: (browser: Browser, reason: BrowserCloseReason) => void
+    private readonly disconnected: (browser: Browser, reason: BrowserCloseReason) => void,
+    private readonly flushPeers: (browser: Browser, closing: BrowserContext) => Promise<void>
   ) {}
 
   async acquire(
+    actor: string,
     isolation: NonNullable<PageConfig["isolation"]>,
     config: PageConfig
   ): Promise<BrowserLease> {
@@ -47,7 +49,7 @@ export class BrowserPool {
       if (value !== undefined) env[name] = value;
     }
     const options = { headless: !config.headed, timeout: config.timeoutMs, env };
-    const key = isolation === "process" ? Symbol() : JSON.stringify(["chromium", options]);
+    const key = isolation === "process" ? Symbol() : JSON.stringify([actor, "chromium", options]);
     let slot = this.slots.get(key);
     if (!slot) {
       const fresh: Slot = { launch: chromium.launch(options), leases: 0 };
@@ -96,7 +98,7 @@ export class BrowserPool {
           });
           if (timedOut && browser.isConnected() && browser.contexts().includes(context)) {
             slot.reason = "context_close_timeout";
-            await this.stop(key, slot);
+            await this.stop(key, slot, context);
           }
         } finally {
           clearTimeout(timer);
@@ -108,10 +110,25 @@ export class BrowserPool {
     clearTimeout(slot.timer);
     if (this.slots.get(key) === slot) this.slots.delete(key);
   }
-  private stop(key: string | symbol, slot: Slot) {
+  private stop(key: string | symbol, slot: Slot, closingContext?: BrowserContext) {
     this.remove(key, slot);
     if (!slot.closing) {
-      const closing = slot.launch.then((browser) => browser.close());
+      const closing = slot.launch.then(async (browser) => {
+        let deadline: NodeJS.Timeout | undefined;
+        try {
+          if (closingContext)
+            await Promise.race([
+              this.flushPeers(browser, closingContext),
+              new Promise<void>((resolve) => {
+                deadline = setTimeout(resolve, 1500);
+              }),
+            ]);
+        } finally {
+          clearTimeout(deadline);
+          // Playwright owns this local launch and force-kills it if graceful close times out.
+          await browser.close();
+        }
+      });
       this.draining.add(closing);
       slot.closing = closing.finally(() => this.draining.delete(closing));
     }

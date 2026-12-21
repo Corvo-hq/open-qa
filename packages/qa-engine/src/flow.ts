@@ -361,13 +361,19 @@ export function createFlowSchema(
     };
     const checkCapability = (kind: "surface" | "tool", id: string, path: (string | number)[]) => {
       try {
-        providers.resolve(kind, id);
+        return providers.resolve(kind, id);
       } catch (error) {
         ctx.addIssue({ code: "custom", path, message: (error as Error).message });
       }
     };
     for (const [name, view] of Object.entries(flow.views)) {
-      checkCapability("surface", view.surface, ["views", name, "surface"]);
+      const surface = checkCapability("surface", view.surface, ["views", name, "surface"]);
+      if (view.isolation && surface && surface.provider !== "open-qa")
+        ctx.addIssue({
+          code: "custom",
+          path: ["views", name, "isolation"],
+          message: "Browser isolation requires a stage-managed view",
+        });
       if (view.surface !== "web" && (view.device || view.popup))
         ctx.addIssue({
           code: "custom",

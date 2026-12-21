@@ -96,7 +96,7 @@ export async function installPagePolicy(
         throw new Error("Unmanaged popup navigation");
       assertPageUrl(request.url(), config);
       if (request.isNavigationRequest()) assertWindowOrigin(request.url(), windowOrigins);
-      if (config.target === "prod" && request.method() !== "GET") {
+      if (config.target === "prod" && !["GET", "HEAD", "OPTIONS"].includes(request.method())) {
         await route.abort("blockedbyclient");
         return;
       }
