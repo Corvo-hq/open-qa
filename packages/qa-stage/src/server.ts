@@ -453,12 +453,14 @@ export async function startStageServer(
         recording
       )
     : undefined;
-  pages?.addRedactions([
+  const configuredSecrets = [
     ...redactions,
     config.conductorToken,
     ...Object.values(config.actorTokens),
     ...Object.values(extensions.gateway?.secrets ?? {}),
-  ]);
+  ];
+  pages?.addRedactions(configuredSecrets);
+  pages?.addPixelSecrets(configuredSecrets);
   const telegram = pages
     ? new TelegramSurface(pages, pages.drivers.renderView, pages.drivers.openView, {
         ...extensions.telegram,
@@ -490,6 +492,7 @@ export async function startStageServer(
             const fresh = values.filter((value) => value && !redactions.includes(value));
             redactions.push(...fresh);
             pages.addRedactions(fresh);
+            pages.addPixelSecrets(fresh);
             recording?.addRedactions(fresh);
             stage.addRedactions(fresh);
           }
@@ -639,6 +642,7 @@ export async function startStageServer(
                   );
                 if (request.telegram) {
                   redactions.push(request.telegram.token);
+                  pages.addPixelSecrets([request.telegram.token]);
                   recording?.addRedactions([request.telegram.token]);
                 }
                 return telegram.open(request, context);

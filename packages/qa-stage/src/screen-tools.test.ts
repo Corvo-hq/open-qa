@@ -122,7 +122,7 @@ it("refreshes browser state for captures and downgrades coverage when the read f
   await page.evaluate(() => localStorage.setItem("cart", "Wireless keyboard"));
   await maskedScreenshot(page);
   await page.evaluate(() => localStorage.removeItem("cart"));
-  expect(pages.redactEvidence("Wireless keyboard")).toBe("***");
+  expect(pages.redactEvidence("Wireless keyboard")).toBe("Wireless keyboard");
   vi.spyOn(page.context(), "cookies").mockRejectedValue(new Error("synthetic read failure"));
   expect(await maskedScreenshot(page, { verifyPoint: { x: 300, y: 100 } })).toMatchObject({
     masked: false,

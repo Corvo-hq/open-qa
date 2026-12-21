@@ -1,3 +1,4 @@
+import { ordinaryVisualCases } from "./storage-rule-cases";
 import sharp from "sharp";
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
@@ -548,3 +549,51 @@ it("allows only explicitly scoped cross-origin windows and closes the child with
     )
   ).rejects.toMatchObject({ code: "unsupported_storage_state" });
 }, 15_000);
+
+it.each(ordinaryVisualCases)(
+  "detects changed $name when both storage and rendered text change",
+  async ({ name, original, changed }) => {
+    const opened = await open();
+    await step("ordinary");
+    const page = pages.entry("web").page;
+    const render = (value: string) =>
+      page.evaluate(
+        ({ name, value }) => {
+          localStorage.setItem(name, value);
+          document.body.textContent = value;
+        },
+        { name, value }
+      );
+    const condition = { type: "web.visual", baseline: "ordinary", maxDiffRatio: 0 };
+    const key = {
+      caseId: "fixture",
+      caseRevision: "a".repeat(64),
+      check: "ordinary",
+      environment: "dev",
+      device: opened.browserSettings!,
+    };
+    await render(original);
+    const first = await check(condition, { attemptId: "capture", key }, "ordinary");
+    const paths = first.evidence.artifactPaths as string[];
+    const png = await readFile(join(dir, paths.find((path) => path.endsWith("-actual.png"))!));
+    const baseline = {
+      manifest: {
+        schemaVersion: 1 as const,
+        key,
+        sha256: createHash("sha256").update(png).digest("hex"),
+        version: 1,
+        updatedBy: "fixture",
+        reason: "ordinary page content",
+        sourceAttempt: "capture",
+      },
+      png: png.toString("base64"),
+    };
+    expect(await check(condition, { attemptId: "same", key, baseline }, "ordinary")).toMatchObject({
+      passed: true,
+    });
+    await render(changed);
+    expect(
+      await check(condition, { attemptId: "changed", key, baseline }, "ordinary")
+    ).toMatchObject({ passed: false, reason: "Visual difference exceeds threshold" });
+  }
+);

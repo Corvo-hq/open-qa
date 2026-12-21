@@ -103,12 +103,12 @@ it("checks each storage rule against rendered pixels and its verification flag",
       try {
         const page = await context.newPage();
         const registered = new Set<string>();
-        const remember = (entries: { name: string; value: string }[], cookie = false) => {
+        const remember = (entries: { name: string; value: string }[]) => {
           for (const { name, value } of entries)
-            for (const secret of pixelStateSecrets(name, value, cookie)) registered.add(secret);
+            for (const secret of pixelStateSecrets(name, value)) registered.add(secret);
         };
         setScreenshotPolicy(page, registered, [], async (session) => {
-          remember(await context.cookies(), true);
+          remember(await context.cookies());
           const storageSession = ["fallback", "storageFailure"].includes(r.source)
             ? {
                 send: async () => {
@@ -119,8 +119,7 @@ it("checks each storage rule against rendered pixels and its verification flag",
           await readFrameStorage(page, storageSession, remember);
         });
         await page.goto(origin);
-        if (r.source === "configured")
-          for (const value of pixelStateSecrets("", r.value, false, true)) registered.add(value);
+        if (r.source === "configured") registered.add(r.value);
         if (r.source === "departed") await page.goto(login);
         if (
           ["storage", "departed", "shadowStorage", "shadowEntries", "fallback"].includes(r.source)

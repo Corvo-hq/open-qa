@@ -90,16 +90,16 @@ export class PageViews implements ViewDriver {
   );
   private readonly launches = new Set<Promise<unknown>>();
   private readonly steps = new Map<string, string>();
-  private readonly textStorageValues = new Set<string>();
+  private readonly pixelValues = new Set<string>();
   private readonly stateValues = new Set<string>();
   private droppedViews = 0;
   private stopped = false;
   private renderedUrl?: string;
   addRedactions(values: readonly string[]) {
-    for (const value of values) {
-      if (!value) continue;
-      for (const secret of pixelStateSecrets("", value, false, true)) this.stateValues.add(secret);
-    }
+    for (const value of values) if (value) this.stateValues.add(value);
+  }
+  addPixelSecrets(values: readonly string[]) {
+    for (const value of values) if (value) this.pixelValues.add(value);
   }
   setRenderedOrigin(origin: string) {
     this.renderedUrl = new URL(RENDERED_PATH, origin).href;
@@ -165,23 +165,24 @@ export class PageViews implements ViewDriver {
     };
   }
   rememberState(state: Awaited<ReturnType<BrowserContext["storageState"]>>) {
-    this.rememberEntries(state.cookies, true);
-    for (const origin of state.origins) this.rememberEntries(origin.localStorage, false);
+    this.rememberPixelEntries(state.cookies);
+    for (const origin of state.origins) this.rememberPixelEntries(origin.localStorage);
+    for (const cookie of state.cookies)
+      for (const value of browserStateSecrets(cookie.value)) this.stateValues.add(value);
+    for (const origin of state.origins)
+      for (const item of origin.localStorage)
+        for (const value of browserStateSecrets(item.value)) this.stateValues.add(value);
   }
-  private rememberEntries(entries: { name: string; value: string }[], cookie: boolean) {
-    for (const item of entries) {
-      for (const value of browserStateSecrets(item.value)) this.textStorageValues.add(value);
-      for (const value of pixelStateSecrets(item.name, item.value, cookie))
-        this.stateValues.add(value);
-    }
+  private rememberPixelEntries(entries: { name: string; value: string }[]) {
+    for (const item of entries) this.addPixelSecrets(pixelStateSecrets(item.name, item.value));
   }
   private async refreshPixelValues(page: Page, session: CDPSession, signal?: AbortSignal) {
     const reads = await Promise.allSettled([
       page
         .context()
         .cookies()
-        .then((cookies) => this.rememberEntries(cookies, true)),
-      readFrameStorage(page, session, (entries) => this.rememberEntries(entries, false), signal),
+        .then((cookies) => this.rememberPixelEntries(cookies)),
+      readFrameStorage(page, session, (entries) => this.rememberPixelEntries(entries), signal),
     ]);
     if (reads.some((read) => read.status === "rejected")) throw new Error("Storage unavailable");
   }
@@ -190,11 +191,7 @@ export class PageViews implements ViewDriver {
     secrets: Iterable<string> = [],
     options?: RedactionOptions
   ): JsonObject[string] {
-    return redactExpectEvidence(
-      value,
-      [...this.textStorageValues, ...this.stateValues, ...secrets],
-      options
-    );
+    return redactExpectEvidence(value, [...this.stateValues, ...secrets], options);
   }
   private retire(entry: PageView, reason?: BrowserCloseReason) {
     if (this.entries.get(entry.info.view) !== entry) return;
@@ -349,7 +346,7 @@ export class PageViews implements ViewDriver {
       }
       setScreenshotPolicy(
         page,
-        this.stateValues,
+        this.pixelValues,
         this.config.sensitiveSelectors ?? [],
         (session, signal) => this.refreshPixelValues(page, session, signal)
       );

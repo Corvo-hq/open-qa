@@ -1,24 +1,13 @@
-// Use the same vocabulary for storage keys, URL parameters and credential labels.
+// Names used only to classify screenshot regions from browser storage.
 const credentialLabel =
   /(?:[\w-]*(?:tokens?|cookies?|passwords?|secrets?|credentials?|jwt|authorization|authentication|storage[-_]?state|api[-_]?keys?|private[-_]?key|access[-_]?key|signing[-_]?key|encryption[-_]?key|seed[-_]?phrase|pass[-_]?phrase|pass[-_]?code|session[-_]?id)|session|auth|oauth|pwd|otp|sid|bearer)/i;
-export const credentialKey = new RegExp("^" + credentialLabel.source + "$", "i");
+const credentialKey = new RegExp("^" + credentialLabel.source + "$", "i");
 
-function opaque(value: string) {
-  if (value.length < 24) return false;
-  if (/^(?:(?:ya29\.|v4\.local\.)[\w-]+(?:\.[\w-]+)*|\d+:[\w-]+)$/.test(value)) return true;
-  if (!/^[A-Za-z0-9_-]{24,}$/.test(value)) return false;
-  // An 18-byte base64url token is exactly 24 characters and need not
-  // contain a digit (or even both cases). Accept every such sample.
-  if (value.length === 24 || /^[a-f0-9]+$/i.test(value)) return true;
-  if (/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(value)) return false;
-  return /[A-Z]/.test(value) && /[a-z]/.test(value) && /[0-9]/.test(value);
-}
-
-export function pixelStateSecrets(name: string, value: string, cookie = false, configured = false) {
-  const values = new Set<string>(configured ? [value] : []);
-  const pending = [{ name, item: value as unknown, inherited: configured, cookie }];
+export function pixelStateSecrets(name: string, value: string) {
+  const values = new Set<string>();
+  const pending = [{ name, item: value as unknown, inherited: false }];
   while (pending.length) {
-    const { name, item, inherited, cookie } = pending.pop()!;
+    const { name, item, inherited } = pending.pop()!;
     const named = credentialKey.test(name);
     const children = inherited || (named && name.toLowerCase() !== "session");
     if (item && typeof item === "object") {
@@ -28,15 +17,10 @@ export function pixelStateSecrets(name: string, value: string, cookie = false, c
           name: key === "value" && credentialKey.test(pairName) ? pairName : key,
           item: child,
           inherited: children,
-          cookie: false,
         });
       continue;
     }
-    if (
-      typeof item === "number" &&
-      (named || inherited) &&
-      (configured || String(item).length >= 8)
-    )
+    if (typeof item === "number" && (named || inherited) && String(item).length >= 8)
       values.add(String(item));
     if (typeof item !== "string") continue;
     const forms = new Set([item]);
@@ -48,7 +32,7 @@ export function pixelStateSecrets(name: string, value: string, cookie = false, c
         try {
           const parsed: unknown = JSON.parse(trimmed);
           if (typeof parsed === "object" && parsed !== null) {
-            pending.push({ name, item: parsed, inherited, cookie: false });
+            pending.push({ name, item: parsed, inherited });
             structured = true;
             break;
           }
@@ -73,18 +57,18 @@ export function pixelStateSecrets(name: string, value: string, cookie = false, c
       if (forms.has(scalar)) break;
       forms.add(scalar);
     }
-    if (structured || (!configured && /^(?:https?:\/\/|\/)/i.test(scalar.trimStart()))) continue;
+    if (structured || /^(?:https?:\/\/|\/)/i.test(scalar.trimStart())) continue;
     const bearer = /^Bearer\s+(\S+)$/i.exec(scalar);
     if (
-      cookie ||
       inherited ||
       named ||
       bearer ||
       /^eyJ[\w-]+\.(?:[\w-]+\.[\w-]*|[\w-]*\.[\w-]+\.[\w-]+\.[\w-]+)$/.test(scalar) ||
-      opaque(scalar)
+      (scalar.length >= 24 &&
+        /^(?:(?:ya29\.|v4\.local\.)[\w-]+(?:\.[\w-]+)*|\d+:[\w-]+)$/.test(scalar))
     ) {
-      if (bearer && (configured || !/^(?:https?:\/\/|\/)/i.test(bearer[1]!))) forms.add(bearer[1]!);
-      for (const form of forms) if (configured || form.length >= 8) values.add(form);
+      if (bearer && !/^(?:https?:\/\/|\/)/i.test(bearer[1]!)) forms.add(bearer[1]!);
+      for (const form of forms) if (form.length >= 8) values.add(form);
     }
   }
   return [...values];

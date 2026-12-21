@@ -4,7 +4,7 @@ import { pageConfigSchema } from "./page-policy";
 import { storageRuleCases } from "./storage-rule-cases";
 import { pixelStateSecrets } from "./pixel-state-secrets";
 import { expect, it } from "vitest";
-import { replayStorageSecrets, redactExpectEvidence } from "./expect-evidence";
+import { browserStateSecrets, redactExpectEvidence } from "./expect-evidence";
 
 it("redacts nested values and keys, encoded secrets, URL credentials and credential labels", () => {
   const secret = "private value/with symbols";
@@ -25,12 +25,11 @@ it("redacts nested values and keys, encoded secrets, URL credentials and credent
 });
 
 it("ignores short browser flags but extracts nested JSON session strings", () => {
-  for (const value of ["1", "true", "en", "0", "e"])
-    expect(replayStorageSecrets({ name: "flag", value })).toEqual([]);
+  for (const value of ["1", "true", "en", "0", "e"]) expect(browserStateSecrets(value)).toEqual([]);
   const state = JSON.stringify({
     session: { access_token: "nested-private-token", user: { enabled: true, language: "en" } },
   });
-  const secrets = replayStorageSecrets({ name: "cache", value: state });
+  const secrets = browserStateSecrets(state);
   expect(secrets).toContain("nested-private-token");
   expect(redactExpectEvidence({ message: "nested-private-token" }, secrets)).toEqual({
     message: "***",
@@ -84,12 +83,7 @@ it("preserves full condition arrays, text and safe URL queries while masking cre
 it.each(
   storageRuleCases.filter((r) => ["storage", "configured", "cookie", "httpOnly"].includes(r.source))
 )("applies the $label pixel registration rule", ({ name, value, shown, mask, source }) => {
-  const registered = pixelStateSecrets(
-    name,
-    value,
-    source === "cookie" || source === "httpOnly",
-    source === "configured"
-  );
+  const registered = source === "configured" ? [value] : pixelStateSecrets(name, value);
   expect(registered.includes(shown)).toBe(mask);
 });
 
@@ -98,11 +92,15 @@ it.each([
   ["32 hex", () => randomBytes(16).toString("hex")],
   ["compact UUID", () => randomUUID().replaceAll("-", "")],
   ["24 base64url", () => randomBytes(18).toString("base64url")],
-] as const)("registers 20,000 unfiltered synthetic %s samples", (_, generate) => {
+] as const)("registers 20,000 synthetic %s samples only under a credential name", (_, generate) => {
   let missed = 0;
   for (let i = 0; i < 20_000; i++) {
     const value = generate();
-    if (!pixelStateSecrets("id", value).includes(value)) missed++;
+    if (
+      pixelStateSecrets("id", value).length ||
+      !pixelStateSecrets("accessToken", value).includes(value)
+    )
+      missed++;
   }
   expect(missed).toBe(0);
 });
@@ -139,7 +137,7 @@ it.each([
   }
 });
 
-it("combines historical storage text with decoded pixel registrations", () => {
+it("keeps pixel-only decoded forms out of text evidence", () => {
   const pages = new PageViews(
     pageConfigSchema.parse({ target: "dev", allowedOrigins: ["https://example.test"] }),
     ".",
@@ -165,5 +163,14 @@ it("combines historical storage text with decoded pixel registrations", () => {
     pages.redactEvidence(
       "private readable note / Wireless keyboard / fake+cookie/credential / 1 item in en"
     )
-  ).toBe("*** / *** / *** / 1 item in en");
+  ).toBe("*** / *** / fake+cookie/credential / 1 item in en");
+});
+
+it.each([
+  ["TokenService: refresh_token: ", "TokenService: [credentials omitted]"],
+  ["session_data:\n  password: ", "session_data:\n  [credentials omitted]"],
+  ["secretsManager: api_key: ", "secretsManager: [credentials omitted]"],
+  ["auth:\n  password: ", "auth:\n  [credentials omitted]"],
+])("matches main for nested labels in %j", (prefix, expected) => {
+  expect(redactExpectEvidence(prefix + "synthetic-inner-value", [])).toBe(expected);
 });
