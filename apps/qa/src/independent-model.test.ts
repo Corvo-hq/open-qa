@@ -43,6 +43,7 @@ function fixture(team = true, purpose: "judge" | "reviewer" | "classifier" = "ju
     runtime: { id: "claude-code", start },
     redactor: new SecretRedactor(),
     model: "qa-judge",
+    localModel: "sonnet",
     fetch: fetcher,
   });
   return { caller, resolve, close, start, turn, fetcher };
@@ -54,7 +55,7 @@ describe("shared independent model caller", () => {
     async (purpose) => {
       const f = fixture(false, purpose);
       await f.caller.complete(request);
-      expect(f.start.mock.calls[0]![0].model).toBe("qa-judge");
+      expect(f.start.mock.calls[0]![0].model).toBe("sonnet");
       expect(f.start.mock.calls[0]![0].system).toContain(JSON.stringify(request.responseSchema));
       expect(f.turn.mock.calls[0]![0]).toBe(JSON.stringify(request.input));
     }

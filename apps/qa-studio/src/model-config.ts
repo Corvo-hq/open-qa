@@ -1,4 +1,6 @@
-import { randomUUID } from "node:crypto";
+import { spawn } from "node:child_process";
+import { constants } from "node:fs";
+import { once } from "node:events";
 import { open, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { isDeepStrictEqual, parseEnv } from "node:util";
@@ -20,7 +22,7 @@ async function read(root: string): Promise<string> {
 }
 export async function modelSummary(root: string) {
   const env = parseEnv(await read(root));
-  const value = settings.parse({
+  const parsed = settings.safeParse({
     provider: env.QA_MODEL_PROVIDER || "anthropic",
     auth: env.QA_MODEL_AUTH || "subscription",
     model: env.QA_MODEL_ID || undefined,
@@ -28,7 +30,9 @@ export async function modelSummary(root: string) {
   const mask = (key?: string) =>
     !key ? null : key.length < 12 ? "Configured" : "…" + key.slice(-4);
   return {
-    ...value,
+    ...(parsed.success
+      ? parsed.data
+      : { provider: "anthropic", auth: "subscription", model: undefined, invalid: true }),
     masks: { anthropic: mask(env.ANTHROPIC_API_KEY), openai: mask(env.OPENAI_API_KEY) },
   };
 }
@@ -56,39 +60,69 @@ function edit(source: string, fields: Record<string, string>) {
     }
   return result;
 }
+export class ModelSettingsError extends Error {
+  constructor(
+    message: string,
+    readonly status = 400
+  ) {
+    super(message);
+  }
+}
 export async function saveModelConfig(root: string, input: unknown) {
-  const { provider, auth, model, key } = update.parse(input);
-  validateModel(provider, model);
+  const parsed = update.safeParse(input);
+  if (!parsed.success)
+    throw new ModelSettingsError(
+      "Invalid provider, authentication, model identifier or key format."
+    );
+  const { provider, auth, model, key } = parsed.data;
+  try {
+    validateModel(provider, model);
+  } catch {
+    throw new ModelSettingsError("Model does not match the selected provider.");
+  }
   if (key && !(provider === "anthropic" ? /^sk-ant-api[\w-]+$/ : /^sk-(?!ant-)[\w-]+$/).test(key))
-    throw new Error("Key format does not match provider");
+    throw new ModelSettingsError("Key format does not match provider.");
   await assertDirectory(root);
   const path = join(root, ".env");
-  const lock = await open(path + ".lock", "wx", 0o600);
-  const temp = path + "." + randomUUID();
+  // Linux flock holds the directory inode until our descriptor closes, including on process exit.
+  const lock = await open(root, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+  const temp = path + ".open-qa.pending";
   try {
-    const source = await read(root);
-    const fields = {
-      QA_MODEL_PROVIDER: provider,
-      QA_MODEL_AUTH: auth,
-      QA_MODEL_ID: model ?? "",
-      ...(key && { [provider === "anthropic" ? "ANTHROPIC_API_KEY" : "OPENAI_API_KEY"]: key }),
-    };
-    const content = edit(source, fields);
-    if (Buffer.byteLength(content) > 65536) throw new Error("Environment file too large");
-    if (!isDeepStrictEqual({ ...parseEnv(content) }, { ...parseEnv(source), ...fields }))
-      throw new Error("Unsupported dotenv syntax");
-    const handle = await open(temp, "wx", 0o600);
-    try {
-      await handle.writeFile(content);
-      await handle.sync();
-    } finally {
-      await handle.close();
-    }
-    await rename(temp, path);
-    return await modelSummary(root);
-  } finally {
+    const child = spawn("flock", ["-n", "-E", "75", "3"], {
+      stdio: ["ignore", "ignore", "ignore", lock.fd],
+      env: { PATH: "/usr/bin:/bin", NODE_ENV: "production" },
+    });
+    const [code] = await once(child, "exit");
+    if (code === 75)
+      throw new ModelSettingsError("Another project write is in progress. Try again.", 409);
+    if (code !== 0) throw new Error("Could not lock project directory");
+    // Only the lock holder may recover the previous interrupted write.
     await rm(temp, { force: true });
+    try {
+      const source = await read(root);
+      const fields = {
+        QA_MODEL_PROVIDER: provider,
+        QA_MODEL_AUTH: auth,
+        QA_MODEL_ID: model ?? "",
+        ...(key && { [provider === "anthropic" ? "ANTHROPIC_API_KEY" : "OPENAI_API_KEY"]: key }),
+      };
+      const content = edit(source, fields);
+      if (Buffer.byteLength(content) > 65536) throw new Error("Environment file too large");
+      if (!isDeepStrictEqual({ ...parseEnv(content) }, { ...parseEnv(source), ...fields }))
+        throw new Error("Unsupported dotenv syntax");
+      const handle = await open(temp, "wx", 0o600);
+      try {
+        await handle.writeFile(content);
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+      await rename(temp, path);
+      return await modelSummary(root);
+    } finally {
+      await rm(temp, { force: true });
+    }
+  } finally {
     await lock.close();
-    await rm(path + ".lock", { force: true });
   }
 }

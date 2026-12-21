@@ -1,3 +1,4 @@
+import { modelSummary } from "./model-config";
 import { isProtectedTarget } from "@corvo/qa-engine";
 import { createHash } from "node:crypto";
 import { opendir } from "node:fs/promises";
@@ -163,9 +164,35 @@ export class CatalogAdapter {
     return this.read(context, async () => {
       const config = await this.config();
       if (!config) return { state: "missing", settings: [], targets: [] };
+      const local = await modelSummary(this.qaRoot);
+      const project = config.defaults?.modelSettings;
+      const provider = project?.provider ?? local.provider;
+      const auth = project?.auth ?? local.auth;
+      const model = project?.model ?? (provider === local.provider ? local.model : undefined);
       return {
         state: "available",
         settings: [
+          {
+            label: "Model provider",
+            value: provider === "openai" ? "OpenAI" : "Anthropic",
+            source: project?.provider
+              ? "config.yaml at defaults.modelSettings.provider"
+              : "Local model defaults",
+          },
+          {
+            label: "Model access",
+            value: auth === "api-key" ? "API key" : "Subscription login",
+            source: project?.auth
+              ? "config.yaml at defaults.modelSettings.auth"
+              : "Local model defaults",
+          },
+          {
+            label: "Model",
+            value: model ?? "Runtime default",
+            source: project?.model
+              ? "config.yaml at defaults.modelSettings.model"
+              : "Local model defaults",
+          },
           { label: "Project", value: this.projectId, source: "config.yaml at projectId" },
           {
             label: "Time zone",

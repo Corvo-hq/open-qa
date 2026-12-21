@@ -164,23 +164,24 @@ export class SecretRedactor {
     if (Array.isArray(value)) return value.map((item: unknown) => this.json(item)) as T;
     if (value === null || typeof value !== "object") return value;
     const result: Record<string, unknown> = {};
+    let suffix = 0;
     for (const [key, item] of Object.entries(value)) {
       // Preserve keys and only known enum/literal values, so short secrets cannot
       // invalidate events. Same-named tool/DOM fields with arbitrary values are masked.
       // The final scan still checks secrets colliding with this structural metadata.
-      Object.defineProperty(
-        result,
-        key.replace(providerKeys, () => this.replacement),
-        {
-          value:
-            typeof item === "string" && PROTOCOL_FIELDS.get(key)?.has(item)
-              ? item
-              : this.json(item),
-          enumerable: true,
-          configurable: true,
-          writable: true,
-        }
-      );
+      let name = key;
+      if (providerKeyPattern.test(key)) {
+        name = this.replacement;
+        while (Object.hasOwn(result, name) || Object.hasOwn(value, name))
+          name = `${this.replacement}-${++suffix}`;
+      }
+      Object.defineProperty(result, name, {
+        value:
+          typeof item === "string" && PROTOCOL_FIELDS.get(key)?.has(item) ? item : this.json(item),
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      });
     }
     return result as T;
   }

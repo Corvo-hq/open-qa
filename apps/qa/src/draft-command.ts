@@ -1,6 +1,6 @@
 import { readModelEnv, resolveRunModel } from "./run-model";
 import { loadConfig } from "./flow-loader";
-import { modelIdSchema, modelPresets } from "@corvo/qa-engine/model-settings";
+import { gatewayModelSchema, modelIdSchema, modelPresets } from "@corvo/qa-engine/model-settings";
 import { ClaudeCodeRuntime, CodexRuntime, PiRuntime } from "@corvo/qa-agents";
 import { draftTimeout } from "@corvo/qa-engine";
 import type { Usage } from "@corvo/qa-engine/protocol";
@@ -31,7 +31,7 @@ export async function draftCommand(options: DraftCommandOptions): Promise<number
   const model =
     selection?.model ?? options.model ?? (selection && modelPresets[selection.provider][0]);
   if (!model) throw new Error("Draft requires --model or a project model default");
-  modelIdSchema.parse(model);
+  (!selection && env.OPENAI_BASE_URL ? gatewayModelSchema : modelIdSchema).parse(model);
   const access = selection
     ? (selection.modelCredentials ?? { mode: "inherit-login" as const })
     : {

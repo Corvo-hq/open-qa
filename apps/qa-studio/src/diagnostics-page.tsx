@@ -87,6 +87,9 @@ export function DiagnosticsPage({
                 <>
                   <EffectiveSettings
                     settings={[
+                      ...config.settings.filter(({ label }) =>
+                        ["Model provider", "Model access", "Model"].includes(label)
+                      ),
                       { label: "Stage provider", value: "Local host", source: "CLI default" },
                       {
                         label: "Recording",

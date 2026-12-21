@@ -177,6 +177,13 @@ export function privateEnvSecrets(
     });
 }
 
+function modelSecrets(access?: ModelAccess): string[] {
+  if (access?.mode !== "env") return [];
+  return Object.entries(access.env)
+    .filter(([name]) => /_(?:KEY|TOKEN)$/.test(name))
+    .map(([, value]) => value);
+}
+
 export function createEngine(options: EngineOptions) {
   const modelAccess = options.modelAccess ?? (options.origin === "server" ? "env" : "login");
   const agentAt = selectAgentPlacement({
@@ -211,7 +218,8 @@ export function createEngine(options: EngineOptions) {
     ...Object.values(options.stage?.page?.accessHeaders?.headers ?? {}),
   ].filter(Boolean);
   redactor.add([
-    ...Object.values(options.modelCredentials?.mode === "env" ? options.modelCredentials.env : {}),
+    ...modelSecrets(options.modelCredentials),
+    ...modelSecrets(options.healCredentials),
     ...privateEnvSecrets(options.env ?? {}, publicEnv),
     options.subscriptionToken ?? "",
     ...stageSecrets,
@@ -255,7 +263,7 @@ export function createEngine(options: EngineOptions) {
                 : { mode: "inherit-login" },
       });
       if (access.mode === "env") {
-        redactor.add(Object.values(access.env));
+        redactor.add(modelSecrets(access));
       }
       const selectedRuntime =
         agentAt === "stage"
@@ -376,14 +384,18 @@ export function createEngine(options: EngineOptions) {
               runtime,
               redactor,
               purpose: "classifier",
-              model: options.classifierConfig?.model ?? options.model,
+              model: options.classifierConfig?.model,
+              localModel: options.classifierConfig?.localModel ?? options.model,
               subscriptionToken: options.subscriptionToken,
               localAccess: modelAccess === "env" ? options.modelCredentials : undefined,
               requireTeam: options.origin === "server",
             }),
             {
               ...options.classifierConfig,
-              modelVersion: options.classifierConfig?.model,
+              modelVersion:
+                options.origin === "server"
+                  ? options.classifierConfig?.model
+                  : (options.classifierConfig?.localModel ?? options.model),
               scope,
               redactor,
             }
@@ -464,7 +476,8 @@ export function createEngine(options: EngineOptions) {
           credentials,
           runtime,
           redactor,
-          model: options.judgeConfig?.model ?? options.model,
+          model: options.judgeConfig?.model,
+          localModel: options.judgeConfig?.localModel ?? options.model,
           subscriptionToken: options.subscriptionToken,
           localAccess: modelAccess === "env" ? options.modelCredentials : undefined,
           requireTeam: options.origin === "server",
@@ -481,7 +494,8 @@ export function createEngine(options: EngineOptions) {
           runtime,
           redactor,
           purpose: "reviewer",
-          model: options.reviewerConfig?.model ?? options.model,
+          model: options.reviewerConfig?.model,
+          localModel: options.reviewerConfig?.localModel ?? options.model,
           subscriptionToken: options.subscriptionToken,
           localAccess: modelAccess === "env" ? options.modelCredentials : undefined,
           requireTeam: options.origin === "server",

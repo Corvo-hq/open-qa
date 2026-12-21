@@ -190,7 +190,7 @@ it.each([
   expect(redactor.event({ ...event, data: [event] }).data[0]![key]).toBe("***");
   expect(redactor.json(event)[key]).toBe("***");
 });
-it.each(["sk-ant-api03-fixture", "sk-proj-fixture_123", "sk-fixture123"])(
+it.each(["sk-ant-api03-fixture", "sk-proj-fixture_123", "sk-" + "synthetic".repeat(6)])(
   "redacts unregistered provider credentials across chunks",
   (key) => {
     const redactor = new SecretRedactor();
@@ -214,4 +214,13 @@ it("emits public word endings immediately and preserves short hyphenated field n
     "sk-test-123": "[redacted]",
     "[redacted]": "value",
   });
+});
+
+it("preserves all entries when credential-shaped field names collide with literal placeholders", () => {
+  const r = new SecretRedactor();
+  expect(
+    r.json({ "sk-proj-fixture_a": 1, "sk-proj-fixture_b": 2, "[redacted]": 3, "[redacted]-1": 4 })
+  ).toEqual({ "[redacted]-2": 1, "[redacted]-3": 2, "[redacted]": 3, "[redacted]-1": 4 });
+  expect(r.contains("sk-proj-fixture_a")).toBe(true);
+  expect(r.contains(".sk-fading-circle sk-xxxxxxxxxxxxxxxx")).toBe(false);
 });

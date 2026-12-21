@@ -1,3 +1,4 @@
+import { modelPresets } from "@corvo/qa-engine/model-settings";
 import { execFile } from "node:child_process";
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -71,12 +72,12 @@ export async function prepareEnvironment(
         maxBuffer: 8 * 1024 * 1024,
       }
     );
-    const model = start.model ?? (apiKey ? "gpt-5.4" : DEFAULT_CODEX_MODEL);
+    const model = start.model ?? (apiKey ? modelPresets.openai[0] : DEFAULT_CODEX_MODEL);
     const models = (JSON.parse(stdout) as { models?: Record<string, unknown>[] }).models;
     const entry =
       models?.find((candidate) => candidate.slug === model) ??
-      models?.find((candidate) => candidate.slug === DEFAULT_CODEX_MODEL);
-    if (!entry) throw new Error("Pinned Codex model catalog is unavailable");
+      (apiKey && models?.find((candidate) => candidate.slug === DEFAULT_CODEX_MODEL));
+    if (!entry) throw new Error("Model is not in the pinned Codex catalog");
     const catalog = join(home, "qa-model-catalog.json");
     await writeFile(
       catalog,

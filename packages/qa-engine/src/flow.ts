@@ -1,4 +1,4 @@
-import { modelIdSchema, modelSettingsSchema } from "./model-settings";
+import { gatewayModelSchema, modelSettingsSchema } from "./model-settings";
 import { ProviderRegistry, providerIdSchema } from "./providers";
 import { judgeConfigSchema } from "./judge";
 import { z } from "zod";
@@ -271,7 +271,7 @@ export const qaConfigSchema = z.strictObject({
   heal: z
     .strictObject({
       runtime: z.enum(["claude-code", "codex", "pi"]).optional(),
-      model: modelIdSchema.optional(),
+      model: gatewayModelSchema.optional(),
     })
     .refine((heal) => heal.runtime !== "pi" || !!heal.model, {
       message: "Pi requires heal.model",

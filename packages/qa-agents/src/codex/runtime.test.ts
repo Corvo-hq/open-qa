@@ -264,6 +264,9 @@ it("fails closed on a crashed/malformed stream and rejects unsupported model acc
   await expect(
     f.open({ ...start, access: { mode: "env", env: { ANTHROPIC_API_KEY: "key" } } })
   ).rejects.toThrow("subscription login");
+  await expect(f.open({ ...start, model: "unknown" })).rejects.toThrow(
+    "not in the pinned Codex catalog"
+  );
 });
 it("close interrupts active work and kills stubborn descendants after readiness", async () => {
   const f = await fake({

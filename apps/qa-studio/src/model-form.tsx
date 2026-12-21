@@ -10,6 +10,7 @@ interface Settings {
   model?: string;
   masks: Record<ModelProvider, string | null>;
   writable: boolean;
+  invalid?: boolean;
 }
 export function ModelForm({ projectId }: { projectId: string }) {
   const url = "/api/projects/" + encodeURIComponent(projectId) + "/model-settings";
@@ -49,17 +50,25 @@ export function ModelForm({ projectId }: { projectId: string }) {
                   key: field.value || undefined,
                 }),
               });
-              if (!r.ok) throw new Error();
+              if (!r.ok) {
+                const body = await r.json();
+                message(body.error ?? "Could not save model settings.");
+                return;
+              }
+              field.value = "";
               set(await r.json());
               message("Saved local model defaults.");
             } catch {
               message("Could not save. Check the provider, model and key format.");
             } finally {
-              field.value = "";
               saving(false);
             }
           }}
         >
+          {data.invalid && <p>Invalid defaults in .env. Choose new defaults to repair them.</p>}
+          {data.auth === "api-key" && !data.masks[data.provider] && (
+            <p>Enter a key or supply it in the CLI environment before running.</p>
+          )}
           <fieldset disabled={!data.writable || busy} className="grid max-w-lg gap-3">
             <div>
               <label htmlFor="qa-model-provider">Provider</label>

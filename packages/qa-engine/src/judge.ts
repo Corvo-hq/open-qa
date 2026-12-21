@@ -1,4 +1,4 @@
-import { modelIdSchema } from "./model-settings";
+import { gatewayModelSchema, modelIdSchema } from "./model-settings";
 import type { Usage } from "./protocol";
 import { createHash } from "node:crypto";
 import { z } from "zod";
@@ -11,7 +11,8 @@ export const judgeConfigSchema = z.strictObject({
   confidenceThreshold: z.number().min(0).max(1).default(0.7),
   timeoutMs: z.number().int().min(1).max(300_000).default(60_000),
   // A proxy deployment alias, deliberately explicit for team calls.
-  model: modelIdSchema.optional(),
+  model: gatewayModelSchema.optional(),
+  localModel: modelIdSchema.optional(),
   screenshots: z.boolean().default(true),
 });
 export type JudgeConfig = z.input<typeof judgeConfigSchema>;

@@ -1,5 +1,10 @@
 import { expect, it } from "vitest";
-import { resolveRunModel } from "./run-model";
+import { mkdtemp, chmod, symlink, writeFile, rm, rename } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { SecretRedactor } from "@corvo/qa-engine";
+import { createEngine } from "./engine";
+import { readModelEnv, resolveRunModel } from "./run-model";
 import { modelSettingsSchema } from "@corvo/qa-engine/model-settings";
 import { parseYamlSource } from "./flow-source";
 import { qaConfigSchema, suiteSchema, resolveFlowDefaults } from "@corvo/qa-engine";
@@ -51,4 +56,62 @@ it("rejects mismatched models, missing keys and inline credentials without echoi
       { MY_QA_TOKEN: secret }
     ).modelCredentials?.env
   ).toEqual({ ANTHROPIC_API_KEY: secret });
+});
+
+it("rejects credentials for the wrong provider and unrelated env aliases", () => {
+  expect(() =>
+    resolveRunModel(
+      { provider: "openai", auth: "api-key" },
+      { OPENAI_API_KEY: "sk-ant-api03-synthetic" }
+    )
+  ).toThrow("OPENAI_API_KEY does not match");
+  expect(() =>
+    resolveRunModel(
+      { provider: "anthropic", auth: "api-key", keyEnv: "OTHER_TOKEN" },
+      { OTHER_TOKEN: "synthetic-unrelated-token" }
+    )
+  ).toThrow("OTHER_TOKEN (modelSettings.keyEnv)");
+});
+it("requires a private regular .env and rejects symlinks", async () => {
+  const root = await mkdtemp(join(tmpdir(), "qa-env-read-"));
+  try {
+    const file = join(root, ".env");
+    await writeFile(file, "QA_MODEL_ID=example", { mode: 0o644 });
+    await chmod(file, 0o644);
+    await expect(readModelEnv(root)).rejects.toThrow("chmod 600");
+    await chmod(file, 0o600);
+    await rename(file, join(root, "target"));
+    await symlink("target", file);
+    await expect(readModelEnv(root)).rejects.toThrow("Cannot read");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+it("registers an opaque gateway credential before any session starts but keeps its URL public", () => {
+  const redactor = new SecretRedactor();
+  const url = "https://fixture.invalid";
+  const token = "synthetic-gateway-credential";
+  createEngine({
+    root: "/unused",
+    allowConsumerHooks: false,
+    brief: { qaMd: "", personas: {} },
+    target: { url },
+    redactor,
+    modelCredentials: {
+      mode: "env",
+      env: { ANTHROPIC_BASE_URL: url, ANTHROPIC_AUTH_TOKEN: token },
+    },
+  });
+  expect(redactor.text(url + " " + token)).toBe(url + " [redacted]");
+});
+it("allows ordinary sk labels in QA source and reads historical team deployment names", () => {
+  expect(
+    parseYamlSource("flow.yaml", "selector: .sk-fading-circle\nlabel: sk-xxxxxxxxxxxxxxxx").value
+  ).toMatchObject({ selector: ".sk-fading-circle" });
+  expect(
+    qaConfigSchema.parse({
+      judge: { model: "claude-sonnet-4@20250514" },
+      heal: { runtime: "pi", model: "team model @east" },
+    }).heal?.model
+  ).toBe("team model @east");
 });

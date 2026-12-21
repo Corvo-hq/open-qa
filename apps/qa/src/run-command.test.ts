@@ -1576,6 +1576,7 @@ it("excludes drafts from directory runs but permits an explicit draft trial", as
 it("runs with a flow-selected model and only its aliased API key, and redacts persisted output", async () => {
   const root = await fixture();
   const key = "sk-proj-fake-private-for-qa";
+  vi.stubEnv("TEST_ONLY_QA_KEY", key);
   const flow = join(root, "test.flow.yaml");
   await writeFile(
     flow,
@@ -1584,7 +1585,7 @@ it("runs with a flow-selected model and only its aliased API key, and redacts pe
   );
   await writeFile(
     join(root, ".env"),
-    "TEST_ONLY_QA_KEY=" + key + "\nANTHROPIC_API_KEY=sk-ant-api03-unrelated-fake\n",
+    "TEST_ONLY_QA_KEY=sk-proj-file-fake" + "\nANTHROPIC_API_KEY=sk-ant-api03-unrelated-fake\n",
     { mode: 0o600 }
   );
   const runtime = new ScriptedRuntime([

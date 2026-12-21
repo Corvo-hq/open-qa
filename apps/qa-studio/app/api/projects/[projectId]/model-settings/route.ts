@@ -2,7 +2,7 @@ import { cookies } from "next/headers";
 import { localConfig } from "../../../../../src/local-config";
 import { cookieName, trustedRequest, verifyCookie } from "../../../../../src/security.mjs";
 import { allowsExecution, readBoundedJson } from "../../../../../src/execution-request";
-import { modelSummary, saveModelConfig } from "../../../../../src/model-config";
+import { ModelSettingsError, modelSummary, saveModelConfig } from "../../../../../src/model-config";
 
 async function handle(request: Request, { params }: { params: Promise<{ projectId: string }> }) {
   const config = localConfig();
@@ -22,7 +22,9 @@ async function handle(request: Request, { params }: { params: Promise<{ projectI
         ? await saveModelConfig(config.qaRoot, await readBoundedJson(request))
         : await modelSummary(config.qaRoot);
     return Response.json({ ...summary, writable }, { headers: { "Cache-Control": "no-store" } });
-  } catch {
+  } catch (error) {
+    if (error instanceof ModelSettingsError)
+      return Response.json({ error: error.message }, { status: error.status });
     return Response.json(
       { error: "Check the provider, model, key format and project .env file." },
       { status: 400 }

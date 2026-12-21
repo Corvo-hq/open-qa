@@ -6,6 +6,7 @@ it("gates every route, exchanges the nonce once and strips forged identity", asy
   const session = {
     ...createSession("test-project"),
     qaRoot: "/unused",
+    controlSocket: "/fixture",
     port: 4312,
     protocol: 1,
     fingerprint: "fixture",
@@ -92,6 +93,20 @@ it("gates every route, exchanges the nonce once and strips forged identity", asy
       "x-studio-principal": "attacker",
       "x-studio-project": "other",
     };
+    expect(
+      (
+        await proxy(
+          request("/api/projects/test-project/model-settings", {
+            method: "POST",
+            headers: {
+              ...headers,
+              origin: "http://127.0.0.1:4312",
+              "content-type": "application/json",
+            },
+          })
+        )
+      ).status
+    ).toBe(200);
     const allowed = await proxy(request("/projects/test-project/runs", { headers }));
     expect(allowed.status).toBe(200);
     const report = await proxy(

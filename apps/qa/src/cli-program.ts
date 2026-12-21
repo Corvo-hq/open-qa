@@ -82,6 +82,7 @@ export function createCli(
     .description("Run a flow or suite directory")
     .option("--root <directory>", ".qa configuration directory")
     .option("--target <name>", "Target from config.yaml", "local")
+    .option("--model <model>", "Local QA model identifier")
     .option("--runtime <runtime>", "Agent runtime (claude-code|codex)")
     .option("--model-access <mode>", "Local login/env (default login) or remote personal/team")
     .option("--agent-at <placement>", "Agent placement (host|stage); CLI defaults to host")
@@ -103,6 +104,7 @@ export function createCli(
     .option("--dependent-trials", "Record shared conditions that make repeat trials dependent")
     .action(async (path, options) => {
       if (options.remote) {
+        if (options.model) throw new Error("--model requires local execution");
         if (options.repeat !== undefined)
           throw new Error("--repeat requires local execution; --remote only queues a batch");
         if (options.executor !== "local-host")

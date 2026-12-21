@@ -1,3 +1,6 @@
+import { open } from "node:fs/promises";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdtemp, readFile, writeFile, rm, stat, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -40,4 +43,25 @@ it("refuses a linked .env", async () => {
     saveModelConfig(root, { provider: "openai", auth: "subscription" })
   ).rejects.toThrow();
   expect(await readFile(join(root, "original"), "utf8")).toBe("unchanged");
+});
+
+it("rejects concurrent writers and recovers the abandoned temp file after the lock owner closes", async () => {
+  const root = await mkdtemp(join(tmpdir(), "qa-model-lock-"));
+  roots.push(root);
+  const file = join(root, ".env"),
+    temp = file + ".open-qa.pending";
+  await writeFile(temp, "synthetic interrupted write", { mode: 0o600 });
+  const lock = await open(root, "r");
+  try {
+    const child = spawn("flock", ["-n", "3"], { stdio: ["ignore", "ignore", "ignore", lock.fd] });
+    expect((await once(child, "exit"))[0]).toBe(0);
+    await expect(
+      saveModelConfig(root, { provider: "openai", auth: "subscription" })
+    ).rejects.toMatchObject({ status: 409 });
+    expect(await readFile(temp, "utf8")).toBe("synthetic interrupted write");
+  } finally {
+    await lock.close();
+  }
+  await saveModelConfig(root, { provider: "openai", auth: "subscription" });
+  await expect(stat(temp)).rejects.toMatchObject({ code: "ENOENT" });
 });

@@ -59,6 +59,7 @@ export interface RunOptions {
   target?: string;
   runtime?: string;
   modelAccess?: string;
+  model?: string;
   headed?: boolean;
   level?: string;
   replay?: string;
@@ -159,62 +160,70 @@ export async function runCommand(
   if (options.repeat !== undefined && flows.length !== 1)
     throw new Error("--repeat requires exactly one selected flow");
   const modelEnv = { ...(await readModelEnv(root)), ...process.env };
-  const selections = flows.map(({ flow }) => {
-    const selection = resolveRunModel(
-      flow.modelSettings,
-      modelEnv,
-      options,
-      !!adapters.credentials
-    );
-    const agentAt = selectAgentPlacement({
-      stage: placement,
-      origin: "cli",
-      requested,
-      modelAccess: selection.modelAccess,
-    });
-    if (
-      agentAt === "stage" &&
-      (selection.runtimeId === "codex" || config.heal?.runtime === "codex")
-    )
-      throw new Error("Codex requires a host agent");
-    for (const role of [config.judge, config.reviewer, config.classifier])
-      validateModel(selection.provider, role?.model);
-    const healRuntime = config.heal?.runtime ?? selection.runtimeId;
-    if (selection.modelCredentials && healRuntime !== selection.runtimeId && healRuntime !== "pi")
-      throw new Error("Heal runtime must match the API key provider");
-    let healCredentials;
-    if (healRuntime === "pi") {
-      const configured =
-        flow.modelSettings ||
-        modelEnv.QA_MODEL_PROVIDER ||
-        modelEnv.QA_MODEL_AUTH ||
-        modelEnv.QA_MODEL_ID;
-      const provider = configured
-        ? selection.provider
-        : modelEnv.OPENAI_API_KEY
-          ? "openai"
-          : "anthropic";
-      const name = provider === "openai" ? "OPENAI_API_KEY" : "ANTHROPIC_API_KEY";
-      const key = (configured && selection.modelCredentials?.env[name]) || modelEnv[name];
-      if (!key && !adapters.credentials && !adapters.healRuntime)
-        throw new Error(`Pi healing requires ${name} in .env or the process environment`);
-      validateModel(provider, config.heal?.model);
-      healCredentials = {
-        mode: "env" as const,
-        env: {
-          ...(key && { [name]: key }),
-          ...(!configured &&
-            provider === "openai" &&
-            modelEnv.OPENAI_BASE_URL && { OPENAI_BASE_URL: modelEnv.OPENAI_BASE_URL }),
-        },
-      };
-    } else {
-      validateModel(
-        healRuntime === "codex" ? "openai" : "anthropic",
-        config.heal?.model ?? (healRuntime === selection.runtimeId ? selection.model : undefined)
+  const selections = flows.map(({ flow, diagnostic }) => {
+    try {
+      const selection = resolveRunModel(
+        flow.modelSettings,
+        modelEnv,
+        options,
+        !!adapters.credentials,
+        join(root, ".env")
+      );
+      const agentAt = selectAgentPlacement({
+        stage: placement,
+        origin: "cli",
+        requested,
+        modelAccess: selection.modelAccess,
+      });
+      if (
+        agentAt === "stage" &&
+        (selection.runtimeId === "codex" || config.heal?.runtime === "codex")
+      )
+        throw new Error("Codex requires a host agent");
+      for (const role of ["judge", "reviewer", "classifier"] as const)
+        validateModel(
+          selection.provider,
+          config[role]?.localModel,
+          `config.yaml ${role}.localModel`
+        );
+      const healRuntime = config.heal?.runtime ?? selection.runtimeId;
+      if (selection.modelCredentials && healRuntime !== selection.runtimeId && healRuntime !== "pi")
+        throw new Error("Heal runtime must match the API key provider");
+      let healCredentials;
+      if (healRuntime === "pi") {
+        const provider = modelEnv.OPENAI_API_KEY ? "openai" : "anthropic";
+        const name = provider === "openai" ? "OPENAI_API_KEY" : "ANTHROPIC_API_KEY";
+        const key = modelEnv[name];
+        if (!key && !adapters.credentials && !adapters.healRuntime)
+          throw new Error(`Pi healing requires ${name} in .env or the process environment`);
+        if (!(provider === "openai" && modelEnv.OPENAI_BASE_URL))
+          validateModel(provider, config.heal?.model, "config.yaml heal.model");
+        healCredentials = {
+          mode: "env" as const,
+          env: {
+            ...(key && { [name]: key }),
+            ...(provider === "openai" &&
+              modelEnv.OPENAI_BASE_URL && { OPENAI_BASE_URL: modelEnv.OPENAI_BASE_URL }),
+          },
+        };
+      } else {
+        validateModel(
+          healRuntime === "codex" ? "openai" : "anthropic",
+          config.heal?.model ?? (healRuntime === selection.runtimeId ? selection.model : undefined)
+        );
+      }
+      return { ...selection, agentAt, healCredentials };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Invalid model configuration";
+      const field = message.includes("keyEnv") || message.includes("API key") ? "keyEnv" : "model";
+      throw new Error(
+        diagnostic(
+          { path: ["modelSettings", field], message: `Flow ${flow.key}: ${message}` },
+          "model"
+        ),
+        { cause: error }
       );
     }
-    return { ...selection, agentAt, healCredentials };
   });
   if (adapters.studio)
     adapters.studio.verify(
@@ -398,7 +407,12 @@ export async function runCommand(
         modelAccess === "login" && runtimeId === "claude-code"
           ? process.env.CLAUDE_CODE_OAUTH_TOKEN
           : undefined;
-      if (subscriptionToken) output("Using CLAUDE_CODE_OAUTH_TOKEN for subscription login");
+      if (index === 1)
+        output(
+          `${plan.key} · ${runtimeId} (${modelAccess === "env" ? "API key" : "subscription login"}) · model ${model ?? "runtime default"} · agent ${agentAt}`
+        );
+      if (subscriptionToken && index === 1)
+        output("Using CLAUDE_CODE_OAUTH_TOKEN for subscription login");
       const context = { runtime: runtimeId, modelAccess, agentAt } as const;
       const reporter = new TerminalReporter(plan, output);
       const redactor = new SecretRedactor();
