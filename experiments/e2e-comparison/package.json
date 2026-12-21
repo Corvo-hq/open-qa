@@ -1,0 +1,12 @@
+{
+  "name": "e2e-comparison",
+  "private": true,
+  "type": "module",
+  "description": "Experiment harness: open-source e2e testing tools vs open-qa",
+  "dependencies": {
+    "@midscene/web": "1.21.0",
+    "@playwright/test": "1.66.1",
+    "playwright-ctrf-json-reporter": "0.4.0",
+    "yaml": "2.8.1"
+  }
+}

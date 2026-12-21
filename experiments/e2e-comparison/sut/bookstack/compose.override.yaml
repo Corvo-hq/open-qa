@@ -1,0 +1,16 @@
+# Runs the benchmark's BookStack stack for every tool on the host.
+# The injection proxy (sut/proxy.mjs) listens on :8080 and forwards to :18080,
+# so APP_URL points at the proxy and the benchmark's own browser service is unused.
+services:
+  webapp:
+    environment:
+      - APP_URL=http://localhost:8080
+    ports:
+      - "127.0.0.1:18080:8080"
+  db:
+    ports:
+      - "127.0.0.1:13306:3306"
+  browser:
+    profiles: ["benchmark-agent"]
+  seed-loader:
+    profiles: ["benchmark-agent"]

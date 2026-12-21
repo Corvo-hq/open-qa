@@ -1,0 +1,15 @@
+# Scenarios under test. Pilot: two BookStack requirements (plan: 12 across two apps).
+benchmark: { repo: https://github.com/code-philia/WebTestPilot-benchmark, commit: b3055bf }
+apps:
+  bookstack:
+    url: http://localhost:8080
+    upstream: http://127.0.0.1:18080
+    reset: sut/reset-bookstack.sh
+    login: { path: /login, email: admin@admin.com, password: password }
+scenarios:
+  - id: bookstack/create_book
+    bugCategory: data-inconsistency   # pending two-person labelling
+    benign: { file: variants/benign/bookstack/create_book.js, kind: reposition }
+  - id: bookstack/favourite_book
+    bugCategory: data-inconsistency
+    benign: { file: variants/benign/bookstack/favourite_book.js, kind: synonym }
