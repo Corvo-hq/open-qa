@@ -1,0 +1,32 @@
+{
+  "scenario": "bookstack/update_book",
+  "passedFirst": false,
+  "healed": {
+    "model": "Kimi-K3.1-Pro",
+    "exitCode": 0,
+    "wallMs": 128585,
+    "toolCalls": [
+      "codemode",
+      "read",
+      "codemode",
+      "codemode",
+      "mcp__playwright_test__test_run",
+      "codemode",
+      "mcp__playwright_test__test_debug",
+      "codemode",
+      "mcp__playwright_test__browser_get_config",
+      "edit",
+      "codemode",
+      "mcp__playwright_test__test_run"
+    ],
+    "usage": {
+      "input": 99680,
+      "cached": 38848,
+      "output": 1371,
+      "requests": 8
+    },
+    "reply": "Fixed `tests/pw-agents-healed/bookstack/update_book.spec.ts`.\n\n- Added `await page.goto('/')` so the test starts on the dashboard instead of `about:blank`.\n- Verified with Playwright: **1 test passed**.",
+    "toolCallCount": 12
+  },
+  "passedAfter": true
+}

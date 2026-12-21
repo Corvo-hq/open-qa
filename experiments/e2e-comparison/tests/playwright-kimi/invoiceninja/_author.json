@@ -1,0 +1,22 @@
+{
+  "app": "invoiceninja",
+  "model": "Kimi-K3.1-Pro",
+  "exitCode": 0,
+  "wallMs": 767245,
+  "usage": {
+    "input": 3738869,
+    "cached": 3320640,
+    "output": 29519,
+    "requests": 77
+  },
+  "reply": "All specs are in `tests/playwright-kimi/invoiceninja/`. Each passed two consecutive final `try-spec` runs.\n\n| Name | Passes | try-spec runs | Minutes | Notes / ambiguity interpretation |\n|---|---:|---:|---:|---|\n| `create_invoice` | y | 3 | 5 | Treated the saved `Draft` state as confirmation of saving; verified a 200 subtotal and 200 line total from the quantity-1 item. |\n| `view_quote_details` | y | 2 | 2 | Interpreted calculation consistency as **unit cost × quantity = line total** for every item and **sum of line totals = subtotal**. |\n| `stop_recurring_invoice` | y | 3 | 3 | The panel remains visible with `No records found`; interpreted “no longer contains invoices” as that empty state plus no invoice links. |\n| `disable_quotes_module` | y | 3 | 3 | Clicked the third switch and cross-checked its associated `Quotes` label; verified removal from both sidebar and dashboard panels. |\n| `view_invoice_details` | y | 6 | 2 | Used the same two-part arithmetic interpretation as quotes. Three failed attempts were harness `ENOENT` trace/artifact cleanup errors, not assertion failures. |\n| `view_products` | y | 2 | 1 | Counted exactly 10 product rows and verified visible pagination positioned below the table. |\n\nMinutes include focused exploration, authoring, and reruns; shared initial dashboard exploration is included under Create Invoice.",
+  "toolCallCount": 78,
+  "written": {
+    "create_invoice": true,
+    "view_quote_details": true,
+    "stop_recurring_invoice": true,
+    "disable_quotes_module": true,
+    "view_invoice_details": true,
+    "view_products": true
+  }
+}

@@ -1,0 +1,38 @@
+{
+  "scenario": "bookstack/create_book",
+  "passedFirst": false,
+  "healed": {
+    "model": "Kimi-K3.1-Pro",
+    "exitCode": 0,
+    "wallMs": 171830,
+    "toolCalls": [
+      "read",
+      "codemode",
+      "codemode",
+      "codemode",
+      "mcp__playwright_test__test_run",
+      "codemode",
+      "mcp__playwright_test__test_debug",
+      "codemode",
+      "codemode",
+      "mcp__playwright_test__browser_get_config",
+      "codemode",
+      "mcp__playwright_test__browser_navigate",
+      "bash",
+      "bash",
+      "bash",
+      "edit",
+      "codemode",
+      "mcp__playwright_test__test_run"
+    ],
+    "usage": {
+      "input": 189110,
+      "cached": 116288,
+      "output": 3005,
+      "requests": 14
+    },
+    "reply": "Fixed `tests/pw-agents-healed/bookstack/create_book.spec.ts`.\n\n- **Root cause:** The test began at `about:blank`, so the `Books` navigation link was unavailable.\n- **Fix:** Added `await page.goto('/')` before interacting with the dashboard.\n- **Verification:** Re-ran only this test file — **1 passed**.\n\nNo other files were edited.",
+    "toolCallCount": 18
+  },
+  "passedAfter": true
+}

@@ -1,0 +1,47 @@
+{
+  "scenario": "invoiceninja/view_products",
+  "passedFirst": false,
+  "healed": {
+    "model": "Kimi-K3.1-Pro",
+    "exitCode": 0,
+    "wallMs": 184848,
+    "toolCalls": [
+      "read",
+      "codemode",
+      "codemode",
+      "mcp__playwright_test__test_run",
+      "codemode",
+      "mcp__playwright_test__test_debug",
+      "codemode",
+      "codemode",
+      "mcp__playwright_test__browser_get_config",
+      "codemode",
+      "bash",
+      "bash",
+      "read",
+      "read",
+      "codemode",
+      "mcp__playwright_test__browser_navigate",
+      "codemode",
+      "mcp__playwright_test__browser_snapshot",
+      "codemode",
+      "mcp__playwright_test__browser_click",
+      "codemode",
+      "mcp__playwright_test__browser_snapshot",
+      "edit",
+      "codemode",
+      "mcp__playwright_test__browser_close",
+      "codemode",
+      "mcp__playwright_test__test_run"
+    ],
+    "usage": {
+      "input": 308261,
+      "cached": 201088,
+      "output": 2736,
+      "requests": 19
+    },
+    "reply": "Fixed `tests/pw-agents-healed/invoiceninja/view_products.spec.ts`.\n\n**Root cause:** The test began on `about:blank`, so the Products sidebar link was unavailable.\n\n**Fix:** Added initial navigation:\n```ts\nawait page.goto('/');\n```\n\nThe existing table, row-count, and pagination assertions were verified against the application and remain unchanged.\n\n**Verification:** `1 passed (1.6s)`.",
+    "toolCallCount": 27
+  },
+  "passedAfter": true
+}

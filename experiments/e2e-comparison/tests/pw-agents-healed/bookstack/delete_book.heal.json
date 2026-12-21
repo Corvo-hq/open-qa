@@ -1,0 +1,6 @@
+{
+  "scenario": "bookstack/delete_book",
+  "passedFirst": true,
+  "healed": null,
+  "passedAfter": null
+}

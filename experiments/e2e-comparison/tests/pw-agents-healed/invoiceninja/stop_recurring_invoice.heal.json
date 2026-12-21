@@ -1,0 +1,6 @@
+{
+  "scenario": "invoiceninja/stop_recurring_invoice",
+  "passedFirst": true,
+  "healed": null,
+  "passedAfter": null
+}

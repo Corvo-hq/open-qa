@@ -24,7 +24,10 @@ import {
 } from "./lib.mjs";
 
 export const MODEL = process.env.E2E_MODEL ?? "Kimi-K3.1-Pro";
+// playwright-kimi and pw-agents-healed are the fair-comparison reruns: L0 written by Kimi, and L1
+// accepted on the original (healed when it failed) before freezing. Not part of "all".
 const TOOLS = ["playwright", "pw-agents", "midscene", "browser-use"];
+const EXTRA_TOOLS = ["playwright-kimi", "pw-agents-healed"];
 
 function loadEnv() {
   const file = join(ROOT, "../../.env");
@@ -88,7 +91,7 @@ async function withCdpBrowser(l, fn) {
   }
 }
 
-const TIMEOUT_MS = { playwright: 5 * 60_000, "pw-agents": 5 * 60_000, midscene: 20 * 60_000, "browser-use": 20 * 60_000 };
+const TIMEOUT_MS = { playwright: 5 * 60_000, "pw-agents": 5 * 60_000, "playwright-kimi": 5 * 60_000, "pw-agents-healed": 5 * 60_000, midscene: 20 * 60_000, "browser-use": 20 * 60_000 };
 
 async function runTool(tool, s, l, out, env) {
   const log = join(out, "tool.log");
@@ -96,7 +99,9 @@ async function runTool(tool, s, l, out, env) {
   const timeout = TIMEOUT_MS[tool];
   switch (tool) {
     case "playwright":
-    case "pw-agents": {
+    case "pw-agents":
+    case "playwright-kimi":
+    case "pw-agents-healed": {
       const spec = join(ROOT, "tests", tool, s.app, `${s.name}.spec.ts`);
       if (!existsSync(spec)) throw new Error(`No frozen ${tool} spec: ${spec}`);
       return exec("npx", ["playwright", "test", "-c", "tools/playwright/playwright.config.ts", spec], common, log, timeout);

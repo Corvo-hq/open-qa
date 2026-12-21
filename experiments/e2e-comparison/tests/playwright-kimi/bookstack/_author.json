@@ -1,0 +1,22 @@
+{
+  "app": "bookstack",
+  "model": "Kimi-K3.1-Pro",
+  "exitCode": 0,
+  "wallMs": 627535,
+  "usage": {
+    "input": 2315179,
+    "cached": 2008512,
+    "output": 25771,
+    "requests": 62
+  },
+  "reply": "| Name | Passes | try-spec runs | Minutes | Ambiguity / interpretation |\n|---|:---:|---:|---:|---|\n| `create_book` | y | 3 | 5.2* | Compared complete title/description multisets, ignoring order: every original book unchanged plus exactly one “New Book.” Typed into and asserted the visible rich-text description editor, since the backing textarea is hidden. |\n| `update_book` | y | 2 | 0.5 | Interpreted consistency as transforming only the original “Book” entry to the updated title/description; all other title/description pairs remain unchanged, ignoring list reordering. |\n| `create_sort_rule` | y | 6 | 1.6 | Compared rule name/operation pairs before and after, adding exactly `New Sort Rule` / `Name - Alphabetical (Asc)`. “Create Sort Rule” is visually a button but semantically a link, so role `link` was used. |\n| `delete_book` | y | 2 | 0.5 | Compared titles as an exact multiset: titles before deletion equal titles afterward plus exactly one “Book2”; display order was ignored. |\n| `search` | y | 4 | 0.9 | Interpreted “consistent” as matching Book2’s chapter/page **type, title, and description** from search results to its book-detail content rows, without requiring result ordering. |\n| `settings` | y | 2 | 0.5 | Asserted visible page headings and requested controls. The “Create Sort Rule” button was located as its actual semantic role, a styled link. |\n\n\\* `create_book` time includes the initial shared live-app DOM exploration used by the other specs.\n\nThe extra `search` and `create_sort_rule` attempts failed only during Playwright trace/context teardown with temporary-artifact `ENOENT` errors, not assertion failures. Every spec finished with two consecutive passing runs. The exploration proxy was stopped.",
+  "toolCallCount": 61,
+  "written": {
+    "create_book": true,
+    "update_book": true,
+    "create_sort_rule": true,
+    "delete_book": true,
+    "search": true,
+    "settings": true
+  }
+}
