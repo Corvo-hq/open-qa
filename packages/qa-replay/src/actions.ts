@@ -1,0 +1,253 @@
+import type { RunEvent } from "@corvo/qa-engine/protocol";
+
+/** Shown in place of any typed value that could be a secret. */
+export const MASKED_TEXT = "••••";
+// The stage replaces secret values and {{secrets.*}} references with this token before logging.
+const STAGE_MASK = "***";
+const SECRET_REFERENCE = /\{\{\s*secrets\./i;
+// Studio's run text redaction (run-steps.ts) shares this rule.
+export const SECRET_ASSIGNMENT = /\b(password|token|authorization|cookie|secret)\s*[:=]\s*\S+/gi;
+// Accessible names of fields whose contents must never be replayed as text.
+const SENSITIVE_FIELD =
+  /pass(?:word|code|phrase)?|pwd|密碼|口令|暗碼|\bpin\b|\botp\b|one[- ]?time|verification code|驗證碼|secret|token|api[ _-]?key|credential|\bcvv\b|\bcvc\b|security code|card number|信用卡/i;
+
+export type ActionKind =
+  | "click"
+  | "dblclick"
+  | "drag"
+  | "type"
+  | "press"
+  | "select"
+  | "scroll"
+  | "goto"
+  | "wait"
+  | "other";
+export interface ReplayPoint {
+  x: number;
+  y: number;
+}
+/** One browser action on a recorded view, in run-relative milliseconds and viewport pixels. */
+export interface ReplayAction {
+  seq: number;
+  view: string;
+  step: string | null;
+  actor: string | null;
+  start: number;
+  end: number;
+  tool: string;
+  kind: ActionKind;
+  label: string;
+  point: ReplayPoint | null;
+  to: ReplayPoint | null;
+  role: string | null;
+  name: string | null;
+  ok: boolean;
+  before: boolean;
+  after: boolean;
+  changed: boolean | null;
+}
+
+type ActionEvent = Extract<RunEvent, { kind: "action" }>;
+type Target = NonNullable<ActionEvent["target"]>;
+const kinds: Record<string, ActionKind> = {
+  web_click: "click",
+  screen_click: "click",
+  screen_double_click: "dblclick",
+  screen_drag: "drag",
+  web_fill: "type",
+  screen_type: "type",
+  web_press: "press",
+  screen_key: "press",
+  web_select: "select",
+  web_scroll: "scroll",
+  screen_scroll: "scroll",
+  web_goto: "goto",
+  web_open_window: "goto",
+  web_back: "goto",
+  web_reload: "goto",
+  web_wait_for: "wait",
+};
+export const isReplayTool = (tool: string) => /^(?:web|screen)_/.test(tool);
+
+function clip(text: string, max = 32) {
+  const chars = [...text.replace(/\s+/g, " ").trim()];
+  return chars.length > max ? chars.slice(0, max - 1).join("") + "…" : chars.join("");
+}
+
+/** True when a target looks like a password, one-time code, key or card field. */
+export function sensitiveTarget(target: Target | undefined) {
+  if (!target || target.layer !== "semantic") return false;
+  return [target.name, target.label].some((text) => !!text && SENSITIVE_FIELD.test(text));
+}
+
+/** True when a typed value is, contains or references a secret under the run redaction rules. */
+export function secretValue(value: string) {
+  SECRET_ASSIGNMENT.lastIndex = 0;
+  return (
+    value.includes(STAGE_MASK) || SECRET_REFERENCE.test(value) || SECRET_ASSIGNMENT.test(value)
+  );
+}
+
+function typed(value: unknown, target: Target | undefined) {
+  const values = Array.isArray(value) ? value : [value];
+  const text = values.filter((v) => typeof v === "string").join(", ");
+  if (!text) return "";
+  return sensitiveTarget(target) || values.some((v) => typeof v === "string" && secretValue(v))
+    ? MASKED_TEXT
+    : clip(text);
+}
+
+function scrollArrow(args: ActionEvent["args"]) {
+  const x = typeof args.deltaX === "number" ? args.deltaX : 0;
+  const y = typeof args.deltaY === "number" ? args.deltaY : 0;
+  if (Math.abs(x) > Math.abs(y)) return x < 0 ? "←" : "→";
+  return y < 0 ? "↑" : "↓";
+}
+
+function pagePath(url: unknown) {
+  if (typeof url !== "string") return "";
+  try {
+    const parsed = new URL(url);
+    return clip(parsed.pathname || "/", 40);
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * The cursor label for an action: Click, Double click, Type "…", Press Enter, Select "…",
+ * Scroll ↓, Drag or Go to /path. Typed text is masked for secrets and sensitive fields.
+ * `sanitize` applies the caller's run text redaction to everything shown.
+ */
+export function actionLabel(event: ActionEvent, sanitize: (text: string) => string = (t) => t) {
+  const args = event.args;
+  let label: string;
+  switch (event.tool) {
+    case "web_click":
+    case "screen_click":
+      label = "Click";
+      break;
+    case "screen_double_click":
+      label = "Double click";
+      break;
+    case "screen_drag":
+      label = "Drag";
+      break;
+    case "web_fill":
+    case "screen_type": {
+      const text = typed(event.tool === "web_fill" ? args.value : args.text, event.target);
+      label = text === MASKED_TEXT ? `Type "${MASKED_TEXT}"` : `Type "${sanitize(text)}"`;
+      break;
+    }
+    case "web_press":
+    case "screen_key":
+      label = "Press " + (typeof args.key === "string" ? clip(sanitize(args.key), 24) : "key");
+      break;
+    case "web_select": {
+      const text = typed(args.values, event.target);
+      label = text === MASKED_TEXT ? `Select "${MASKED_TEXT}"` : `Select "${sanitize(text)}"`;
+      break;
+    }
+    case "web_scroll":
+    case "screen_scroll":
+      label = "Scroll " + scrollArrow(args);
+      break;
+    case "web_goto":
+    case "web_open_window":
+      label = "Go to " + (sanitize(pagePath(args.url)) || "page");
+      break;
+    case "web_back":
+      label = "Go back";
+      break;
+    case "web_reload":
+      label = "Reload";
+      break;
+    case "web_wait_for":
+      label =
+        typeof args.text === "string"
+          ? `Wait for "${secretValue(args.text) ? MASKED_TEXT : sanitize(clip(args.text))}"`
+          : "Wait";
+      break;
+    default:
+      label = sanitize(clip(event.tool.replace(/^(?:web|screen)_/, "").replace(/[._-]/g, " ")));
+  }
+  return event.ok ? label : label + " (failed)";
+}
+
+function targetPoint(target: Target | undefined): ReplayPoint | null {
+  if (!target) return null;
+  if (target.point) return target.point;
+  if (target.layer === "pixel")
+    return {
+      x: (target.x * target.viewport.width) / target.image.width,
+      y: (target.y * target.viewport.height) / target.image.height,
+    };
+  return null;
+}
+
+function dragEnd(event: ActionEvent): ReplayPoint | null {
+  const target = event.target;
+  if (target?.layer === "pixel" && target.end)
+    return {
+      x: (target.end.x * target.viewport.width) / target.image.width,
+      y: (target.end.y * target.viewport.height) / target.image.height,
+    };
+  const to = event.args.to;
+  return Array.isArray(to) && typeof to[0] === "number" && typeof to[1] === "number"
+    ? { x: to[0], y: to[1] }
+    : null;
+}
+
+/** Browser actions of every view, in run order, ready for the replay overlay. */
+export function replayActions(
+  events: readonly RunEvent[],
+  sanitize: (text: string) => string = (t) => t,
+  limit = 5000
+): ReplayAction[] {
+  const actions: ReplayAction[] = [];
+  for (const event of events) {
+    if (event.kind !== "action" || !event.view || !isReplayTool(event.tool)) continue;
+    if (actions.length >= limit) break;
+    const target = event.target;
+    const semantic = target?.layer === "semantic" ? target : undefined;
+    const kind = kinds[event.tool] ?? "other";
+    actions.push({
+      seq: event.seq,
+      view: event.view,
+      step: event.step ?? null,
+      actor: event.actor ?? null,
+      start: Math.max(0, event.t - event.ms),
+      end: event.t,
+      tool: event.tool,
+      kind,
+      label: actionLabel(event, sanitize),
+      // Navigation targets describe the document, not a point on it.
+      point: kind === "goto" ? null : targetPoint(target),
+      to: kind === "drag" ? dragEnd(event) : null,
+      role:
+        semantic?.role && semantic.role !== "document" ? clip(sanitize(semantic.role), 40) : null,
+      name:
+        semantic && semantic.role !== "document" && (semantic.name || semantic.label)
+          ? clip(sanitize((semantic.name || semantic.label)!), 48)
+          : null,
+      ok: event.ok,
+      before: !!event.beforeShot,
+      after: !!event.shot,
+      changed: event.changed ?? null,
+    });
+  }
+  return actions;
+}
+
+/** The cursor label plus the element it acted on, for captions and lists. */
+export function actionCaption(action: Pick<ReplayAction, "label" | "kind" | "name" | "ok">) {
+  if (!action.name) return action.label;
+  const label = action.ok ? action.label : action.label.replace(/ \(failed\)$/, "");
+  const into = action.kind === "type" || action.kind === "press" || action.kind === "select";
+  const text = `${label}${into ? " in" : ""} “${action.name}”`;
+  return action.ok ? text : text + " (failed)";
+}
+
+/** The moment the input reached the page: actions are logged when they finish. */
+export const actionMoment = (action: Pick<ReplayAction, "start" | "end">) =>
+  Math.max(action.start, action.end - 60);

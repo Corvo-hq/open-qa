@@ -1,7 +1,8 @@
 import { projectSteps, runText as text } from "./run-steps";
 import { runFlow } from "./run-flow";
 import { inactivityRanges } from "./run-time";
-import { viewTimeline } from "@corvo/qa-replay";
+import { replayActions, viewTimeline } from "@corvo/qa-replay";
+import { errorMarkers, MISSING_LABELS } from "./run-markers";
 import { createHash } from "node:crypto";
 import {
   FileRunReader,
@@ -13,7 +14,12 @@ import {
   hasCode,
 } from "@corvo/qa-inspect/server";
 import { formatZoned } from "@/ui/lib/format-time";
-import { runEventSchema } from "@corvo/qa-engine/protocol";
+import {
+  runEventSchema,
+  type ReplayIndex,
+  type ReplayManifest,
+  type RunEvent,
+} from "@corvo/qa-engine/protocol";
 import type { ReadContext, ReadResult } from "./port";
 import type { RunDetail } from "./run-types";
 import type { RunProjection } from "@corvo/qa-inspect";
@@ -28,6 +34,90 @@ const projectEvent = (e: RunProjection["events"][number]) => ({
   ...("text" in e && typeof e.text === "string" && { text: text(e.text) }),
   ...("message" in e && typeof e.message === "string" && { text: text(e.message) }),
 });
+/**
+ * Milliseconds to add to stage time to get run log time for a view's recording. The run log keeps
+ * stage-reported events (actions, network) at stage time, while the conductor logs its own copy of
+ * record_started when the control response arrives. Pairing stage-reported events gives the true
+ * offset; the record_started anchors are only a fallback (they include control latency).
+ */
+export function replayClockOffset(
+  runEvents: readonly RunEvent[],
+  stageEvents: readonly RunEvent[],
+  view: string
+): number | null {
+  const key = (e: RunEvent) =>
+    e.kind === "action"
+      ? `${e.kind}:${e.view}:${e.actor}:${e.tool}:${e.ms}:${e.ok}`
+      : e.kind === "network"
+        ? `${e.kind}:${e.view}:${e.method}:${e.status}:${e.ms}`
+        : null;
+  const pending = new Map<string, number[]>();
+  for (const e of stageEvents.slice(0, 2000)) {
+    const k = e.by !== "conductor" && key(e);
+    if (k) pending.set(k, [...(pending.get(k) ?? []), e.t]);
+  }
+  const deltas: number[] = [];
+  for (const e of runEvents) {
+    const k = e.by !== "conductor" && key(e);
+    const times = k ? pending.get(k) : undefined;
+    if (!times?.length) continue;
+    // The run log clamps times to stay monotonic, so it can only be later than the stage.
+    const delta = e.t - times.shift()!;
+    if (delta >= 0) deltas.push(delta);
+    if (deltas.length >= 32) break;
+  }
+  if (deltas.length) return Math.min(...deltas);
+  const anchor = (rows: readonly RunEvent[]) =>
+    rows.find((e) => e.kind === "record_started" && e.view === view);
+  const a = anchor(runEvents),
+    b = anchor(stageEvents);
+  return a && b ? a.t - b.t : null;
+}
+
+/** Run time ranges a view's recording does not cover, from the manifest's segments. */
+export function missingRanges(
+  view: ReplayManifest["views"][number],
+  index: Pick<ReplayIndex, "blocks">,
+  offset: number,
+  bounds: { openedAt: number; closedAt: number | null; duration: number }
+) {
+  const time = (seq: number) => {
+    const block =
+      index.blocks.find((b) => b.seq.first <= seq && seq <= b.seq.last) ??
+      index.blocks.findLast((b) => b.seq.last < seq);
+    if (!block) return bounds.openedAt;
+    const span = block.seq.last - block.seq.first;
+    const u = span > 0 ? Math.min(1, Math.max(0, (seq - block.seq.first) / span)) : 1;
+    return offset + block.t.first + (block.t.last - block.t.first) * u;
+  };
+  const clamp = (t: number) => Math.min(bounds.duration, Math.max(0, Math.round(t)));
+  const ranges: { start: number; end: number; reason: string; label: string }[] = [];
+  view.segments.forEach((segment, i) => {
+    const first = segment.lastSeq > 0 ? time(segment.firstSeq) : bounds.openedAt;
+    const last = segment.lastSeq > 0 ? time(segment.lastSeq) : first;
+    const next = view.segments[i + 1];
+    for (const reason of segment.missing) {
+      const tail =
+        reason === "unflushed-tail" || reason === "page-crash" || reason === "recording-failed";
+      const start = clamp(tail ? last : first);
+      const end = clamp(
+        tail
+          ? next && next.lastSeq > 0
+            ? time(next.firstSeq)
+            : (bounds.closedAt ?? last + 3000)
+          : last
+      );
+      ranges.push({
+        start,
+        end: Math.max(end, start + 1),
+        reason,
+        label: MISSING_LABELS[reason] ?? "Part of this recording is unavailable",
+      });
+    }
+  });
+  return ranges.slice(0, 200);
+}
+
 export class RunAdapter {
   constructor(
     private readonly root: string,
@@ -42,6 +132,19 @@ export class RunAdapter {
       throw new Error("Run is not accessible");
     if ((await readProject(this.root, false)).projectId !== context.projectId)
       throw new Error("Project changed");
+  }
+  private async stageEvents(id: string) {
+    const bytes = await new ArtifactReader(this.root)
+      .read(`runs/${id}/stage/events.ndjson`, 4 * 1024 * 1024)
+      .catch((error) => {
+        if (hasCode(error, "ENOENT")) return Buffer.alloc(0);
+        throw error;
+      });
+    return bytes
+      .toString("utf8")
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => runEventSchema.parse(JSON.parse(line)));
   }
   async detail(context: ReadContext, id: string): Promise<ReadResult<RunDetail>> {
     await this.authorize(context, id);
@@ -85,23 +188,40 @@ export class RunAdapter {
       let recordings: RunDetail["recordings"] = [];
       let recording: RunDetail["recording"];
       try {
-        const manifest = await new ReplayReader(this.root, `runs/${id}/stage/`).manifest();
-        recordings = (manifest?.views ?? [])
-          .filter((v) => validViewId(v.view))
-          .map((v) => {
-            const timeline = viewTimeline(p.events, v.view);
-            return {
-              state: "available" as const,
-              view: v.view,
-              label: text(v.view),
-              actor: timeline.actor,
-              interval: { openedAt: timeline.openedAt, closedAt: timeline.closedAt },
-              type: timeline.type ?? "Not recorded",
-              warning: v.segments.some((s) => s.missing.length)
-                ? "Parts of this recording are unavailable."
-                : null,
-            };
+        const replay = new ReplayReader(this.root, `runs/${id}/stage/`);
+        const manifest = await replay.manifest();
+        const damaged = manifest?.views.some((v) => v.segments.some((s) => s.missing.length));
+        const stageEvents = damaged ? await this.stageEvents(id).catch(() => []) : [];
+        recordings = [];
+        for (const v of manifest?.views ?? []) {
+          if (!validViewId(v.view)) continue;
+          const timeline = viewTimeline(p.events, v.view);
+          let missing: NonNullable<RunDetail["recordings"][number]["missing"]> = [];
+          if (v.segments.some((s) => s.missing.length))
+            try {
+              const { index } = await replay.index(v.view);
+              missing = missingRanges(
+                v,
+                index,
+                replayClockOffset(p.events, stageEvents, v.view) ?? 0,
+                { ...timeline, duration: p.duration ?? 0 }
+              );
+            } catch {
+              /* The recording itself reports the damaged view when it is opened. */
+            }
+          recordings.push({
+            state: "available" as const,
+            view: v.view,
+            label: text(v.view),
+            actor: timeline.actor,
+            interval: { openedAt: timeline.openedAt, closedAt: timeline.closedAt },
+            type: timeline.type ?? "Not recorded",
+            warning: v.segments.some((s) => s.missing.length)
+              ? "Parts of this recording are unavailable."
+              : null,
+            ...(missing.length && { missing }),
           });
+        }
         const view = manifest?.views[0];
         recording =
           view && validViewId(view.view)
@@ -152,6 +272,22 @@ export class RunAdapter {
           duration: p.duration,
           initialTime: p.initialTime,
           inactivity: inactivityRanges(p.events),
+          actions: replayActions(p.events, text),
+          narration: p.events
+            .flatMap((e) =>
+              e.kind === "agent_text" && e.text.trim()
+                ? [
+                    {
+                      t: e.t,
+                      text: [...text(e.text)].slice(0, 400).join(""),
+                      ...(e.actor && { actor: text(e.actor) }),
+                      ...(e.step && { step: text(e.step) }),
+                    },
+                  ]
+                : []
+            )
+            .slice(0, 2000),
+          markers: errorMarkers(p.events),
           steps: projectSteps(
             p,
             flow?.plan.lanes.flatMap((lane) => lane.steps)
@@ -186,7 +322,11 @@ export class RunAdapter {
       throw new Error("Screenshot unavailable");
     const { projection } = await new FileRunReader(this.root).readRun(id);
     const heal = projection.heals.find((h) => h.seq === Number(seq));
-    const path = side === "before" ? heal?.beforeShot : heal?.shot;
+    const action = heal
+      ? undefined
+      : projection.events.find((e) => e.seq === Number(seq) && e.kind === "action");
+    const shots = heal ?? (action?.kind === "action" ? action : undefined);
+    const path = side === "before" ? shots?.beforeShot : shots?.shot;
     if (!path) throw new Error("Screenshot unavailable");
     return readHealShot(this.root, id, path);
   }
@@ -256,27 +396,13 @@ export class RunAdapter {
     if (!selected || !viewId || !validViewId(viewId)) throw new Error("Recording unavailable");
     const { view, index } = await reader.index(viewId);
     if (kind === "index") {
-      const bytes = await new ArtifactReader(this.root)
-        .read(`runs/${id}/stage/events.ndjson`, 4 * 1024 * 1024)
-        .catch((error) => {
-          if (hasCode(error, "ENOENT")) return Buffer.alloc(0);
-          throw error;
-        });
-      const events = bytes
-        .toString("utf8")
-        .split("\n")
-        .filter(Boolean)
-        .map((line) => runEventSchema.parse(JSON.parse(line)));
-      const anchor = (rows: typeof events) =>
-        rows.find((e) => e.kind === "record_started" && e.view === viewId);
-      const a = anchor(run.projection.events),
-        b = anchor(events);
+      const offset = replayClockOffset(run.projection.events, await this.stageEvents(id), viewId);
       return {
         index,
         viewport: view.viewport,
         timeline: viewTimeline(run.projection.events, viewId),
-        offset: a && b ? a.t - b.t : 0,
-        warning: a && b ? null : "Clock anchor missing. Using stage time.",
+        offset: offset ?? 0,
+        warning: offset === null ? "Clock anchor missing. Using stage time." : null,
       };
     }
     if (kind === "block") {
