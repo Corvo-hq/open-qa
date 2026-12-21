@@ -1,7 +1,9 @@
+import { providerKeyPattern } from "./model-settings";
 import { actionTargetSchema, runPhaseSchema, verdictSchema } from "./protocol/common";
 import { browserCloseReasonSchema, browserIsolationSchema } from "./protocol/web";
 import { leaseFailureSchema, runEventSchema } from "./protocol/events";
 
+const providerKeys = new RegExp(providerKeyPattern.source, "g");
 const REDACTED = "[redacted]";
 const PROTOCOL_FIELDS = new Map<string, ReadonlySet<string>>([
   ["kind", new Set(runEventSchema.options.map((event) => event.shape.kind.value))],
@@ -42,7 +44,7 @@ const PROTOCOL_FIELDS = new Map<string, ReadonlySet<string>>([
 export class SecretRedactor {
   private secrets: string[] = [];
   private forms: string[] = [];
-  private pattern?: RegExp;
+  private pattern = providerKeys;
   constructor(private readonly replacement = REDACTED) {}
 
   add(values: Iterable<string>): void {
@@ -62,33 +64,60 @@ export class SecretRedactor {
     this.forms = [...new Set(this.secrets.flatMap(secretForms))].sort(
       (a, b) => b.length - a.length
     );
-    this.pattern = this.forms.length
-      ? new RegExp(
-          this.forms.map((form) => form.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"),
-          "g"
-        )
-      : undefined;
+    // Prefer complete registered values with punctuation, but a short registered
+    // prefix such as "sk-proj-" must not truncate a longer provider key.
+    const literals: string[] = [];
+    const keyPrefixes: string[] = [];
+    for (const form of this.forms) {
+      const group = /^s(?:k(?:-[A-Za-z0-9_-]*)?)?$/.test(form) ? keyPrefixes : literals;
+      group.push(form.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    }
+    this.pattern = new RegExp(
+      [...literals, providerKeyPattern.source, ...keyPrefixes].join("|"),
+      "g"
+    );
   }
   values(): readonly string[] {
     return this.secrets;
   }
   contains(value: string): boolean {
-    return this.forms.some((form) => value.includes(form));
+    return providerKeyPattern.test(value) || this.forms.some((form) => value.includes(form));
   }
   text(value: string): string {
-    return this.pattern ? value.replace(this.pattern, () => this.replacement) : value;
+    return value.replace(this.pattern, () => this.replacement);
   }
   stream() {
     let pending = "";
+    let suppressKeyTail = false;
     return {
       push: (chunk: string): string => {
+        if (suppressKeyTail) {
+          chunk = chunk.replace(/^[A-Za-z0-9_-]+/, "");
+          if (!chunk) return "";
+          suppressKeyTail = false;
+        }
         const result = this.replace(pending + chunk);
+        if (
+          result.pending.startsWith("sk-") &&
+          providerKeyPattern.test(result.pending) &&
+          !this.forms.some(
+            (form) => form.length > result.pending.length && form.startsWith(result.pending)
+          )
+        ) {
+          suppressKeyTail = true;
+          pending = "";
+          return result.text + this.replacement;
+        }
         pending = result.pending;
         return result.text;
       },
       finish: (): string => {
-        const result =
-          pending.length < 4 && !this.contains(pending) ? pending : pending ? this.replacement : "";
+        suppressKeyTail = false;
+        const unfinishedSecret =
+          pending.length >= 4 &&
+          (this.forms.some((form) => form.startsWith(pending)) ||
+            /^sk-(?:[A-Za-z0-9_]+$|ant-|proj-|svcacct-|admin-)/.test(pending));
+        const result = unfinishedSecret || this.contains(pending) ? this.replacement : pending;
         pending = "";
         return result;
       },
@@ -98,7 +127,9 @@ export class SecretRedactor {
     // Only a proper prefix at the tail can continue in the next chunk. The body
     // uses the same bulk regex as text(), rather than checking every form per byte.
     const tailStart = (start: number): number => {
-      let end = value.length;
+      // Hold a trailing raw escape until we know whether a key follows it.
+      const keyTail = /(?:(?:\b|(?<=\\[nrt]))s(?:k(?:-[A-Za-z0-9_-]*)?)?|\\[nrt]?)$/.exec(value);
+      let end = keyTail && keyTail.index >= start ? keyTail.index : value.length;
       for (const form of this.forms) {
         let index = value.indexOf(form[0]!, Math.max(start, value.length - form.length + 1));
         while (index >= 0 && index < end) {
@@ -159,11 +190,18 @@ export class SecretRedactor {
     if (Array.isArray(value)) return value.map((item: unknown) => this.json(item)) as T;
     if (value === null || typeof value !== "object") return value;
     const result: Record<string, unknown> = {};
+    let suffix = 0;
     for (const [key, item] of Object.entries(value)) {
       // Preserve keys and only known enum/literal values, so short secrets cannot
       // invalidate events. Same-named tool/DOM fields with arbitrary values are masked.
       // The final scan still checks secrets colliding with this structural metadata.
-      Object.defineProperty(result, key, {
+      let name = key;
+      if (providerKeyPattern.test(key)) {
+        name = this.replacement;
+        while (Object.hasOwn(result, name) || Object.hasOwn(value, name))
+          name = `${this.replacement}-${++suffix}`;
+      }
+      Object.defineProperty(result, name, {
         value:
           typeof item === "string" && PROTOCOL_FIELDS.get(key)?.has(item) ? item : this.json(item),
         enumerable: true,

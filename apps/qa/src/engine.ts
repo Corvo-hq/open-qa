@@ -113,6 +113,7 @@ export interface EngineOptions extends EngineAdapters {
   // Trusted assembly only: enable host code and public env metadata from this root.
   allowConsumerHooks?: boolean;
   consumerPublicEnv?: readonly string[];
+  model?: string;
   modelAccess?: "login" | "env";
   modelCredentials?: ModelAccess;
   healCredentials?: ModelAccess;
@@ -139,6 +140,13 @@ export interface EngineOptions extends EngineAdapters {
 // Studio masks the same private values before it shows resources.
 export { privateEnvSecrets };
 
+function modelSecrets(access?: ModelAccess): string[] {
+  if (access?.mode !== "env") return [];
+  return Object.entries(access.env)
+    .filter(([name]) => /_(?:KEY|TOKEN)$/.test(name))
+    .map(([, value]) => value);
+}
+
 export function createEngine(options: EngineOptions) {
   const modelAccess = options.modelAccess ?? (options.origin === "server" ? "env" : "login");
   const agentAt = selectAgentPlacement({
@@ -148,13 +156,13 @@ export function createEngine(options: EngineOptions) {
     modelAccess,
   });
   if (
-    modelAccess === "env" &&
+    (agentAt === "stage" || options.origin === "server") &&
     [
       options.runtime?.id ?? options.runtimeId,
       options.healRuntime?.id ?? options.heal?.runtime,
     ].includes("codex")
   )
-    throw new Error("Codex supports host subscription login only");
+    throw new Error("Codex requires a local host agent");
   let activeHandle: StageHandle | undefined;
   if (options.runId && options.retries !== 0)
     throw new Error("A supplied run ID requires queue-managed retries");
@@ -173,6 +181,8 @@ export function createEngine(options: EngineOptions) {
     ...Object.values(options.stage?.page?.accessHeaders?.headers ?? {}),
   ].filter(Boolean);
   redactor.add([
+    ...modelSecrets(options.modelCredentials),
+    ...modelSecrets(options.healCredentials),
     ...privateEnvSecrets(options.env ?? {}, publicEnv),
     options.subscriptionToken ?? "",
     ...stageSecrets,
@@ -180,6 +190,7 @@ export function createEngine(options: EngineOptions) {
   const runtime =
     options.runtime ??
     (options.runtimeId === "codex" ? new CodexRuntime() : new ClaudeCodeRuntime());
+  const provider = (options.runtimeId ?? runtime.id) === "codex" ? "openai" : "anthropic";
   const credentials = options.credentials ?? new LocalCredentialResolver();
   const observation: ExecutionObservation = {
     runtime: null,
@@ -216,7 +227,7 @@ export function createEngine(options: EngineOptions) {
                 : { mode: "inherit-login" },
       });
       if (access.mode === "env") {
-        redactor.add(Object.values(access.env));
+        redactor.add(modelSecrets(access));
       }
       const selectedRuntime =
         agentAt === "stage"
@@ -225,7 +236,18 @@ export function createEngine(options: EngineOptions) {
               e2b?.agentRuntime(activeHandle, runtime.id))
           : runtime;
       if (!selectedRuntime) throw new Error("Stage agent transport unavailable");
-      const session = await selectedRuntime.start({ ...start, access }, signal);
+      const session = await selectedRuntime.start(
+        {
+          ...start,
+          model:
+            start.model ??
+            (runtime.id === (options.runtime?.id ?? options.runtimeId ?? "claude-code")
+              ? options.model
+              : undefined),
+          access,
+        },
+        signal
+      );
       if (observe) {
         observation.runtime =
           runtime.id === "claude-code" || runtime.id === "codex" || runtime.id === "scripted"
@@ -327,13 +349,17 @@ export function createEngine(options: EngineOptions) {
               redactor,
               purpose: "classifier",
               model: options.classifierConfig?.model,
+              localModel: options.classifierConfig?.localModel?.[provider] ?? options.model,
               subscriptionToken: options.subscriptionToken,
               localAccess: modelAccess === "env" ? options.modelCredentials : undefined,
               requireTeam: options.origin === "server",
             }),
             {
               ...options.classifierConfig,
-              modelVersion: options.classifierConfig?.model,
+              modelVersion:
+                options.origin === "server"
+                  ? options.classifierConfig?.model
+                  : (options.classifierConfig?.localModel?.[provider] ?? options.model),
               scope,
               redactor,
             }
@@ -415,6 +441,7 @@ export function createEngine(options: EngineOptions) {
           runtime,
           redactor,
           model: options.judgeConfig?.model,
+          localModel: options.judgeConfig?.localModel?.[provider] ?? options.model,
           subscriptionToken: options.subscriptionToken,
           localAccess: modelAccess === "env" ? options.modelCredentials : undefined,
           requireTeam: options.origin === "server",
@@ -432,6 +459,7 @@ export function createEngine(options: EngineOptions) {
           redactor,
           purpose: "reviewer",
           model: options.reviewerConfig?.model,
+          localModel: options.reviewerConfig?.localModel?.[provider] ?? options.model,
           subscriptionToken: options.subscriptionToken,
           localAccess: modelAccess === "env" ? options.modelCredentials : undefined,
           requireTeam: options.origin === "server",

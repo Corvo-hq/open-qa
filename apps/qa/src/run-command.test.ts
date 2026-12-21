@@ -20,6 +20,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { FakeExecutor, FakeStage, FakeClock, ScriptedRuntime } from "@corvo/qa-engine/testing";
 import { CodexRuntime } from "@corvo/qa-agents";
 import { runCommand } from "./run-command";
+import { createCli } from "./cli-program";
 import { openCommand } from "./open-command";
 import { FixedLeasePool } from "./adapters/fixed-lease-pool";
 import { FileRunStore } from "./adapters/file-run-store";
@@ -1571,4 +1572,151 @@ it("excludes drafts from directory runs but permits an explicit draft trial", as
   await expect(runCommand(root, { root }, dependencies)).rejects.toThrow("No flows match");
   expect(executor.handles).toHaveLength(0);
   expect(await runCommand(file, { root, retries: 0 }, dependencies)).toBe(0);
+});
+
+it("runs with a flow-selected model and only its aliased API key, and redacts persisted output", async () => {
+  const root = await fixture();
+  const key = "sk-proj-fake-private-for-qa";
+  vi.stubEnv("TEST_ONLY_QA_KEY", key);
+  const flow = join(root, "test.flow.yaml");
+  await writeFile(
+    flow,
+    (await readFile(flow, "utf8")) +
+      "modelSettings: {provider: openai, model: custom-qa, auth: api-key, keyEnv: TEST_ONLY_QA_KEY}\n"
+  );
+  await writeFile(
+    join(root, ".env"),
+    "TEST_ONLY_QA_KEY=sk-proj-file-fake" + "\nANTHROPIC_API_KEY=sk-ant-api03-unrelated-fake\n",
+    { mode: 0o600 }
+  );
+  const runtime = new ScriptedRuntime([
+    [
+      { kind: "text", text: key },
+      { kind: "turn_end", reason: "done" },
+    ],
+  ]);
+  const lines: string[] = [];
+  const result = await runCommand(
+    flow,
+    { root, retries: 0 },
+    {
+      runtime,
+      executor: new FakeExecutor(),
+      connectStage: () => new FakeStage(undefined, [{ passed: true, evidence: {} }]),
+      output: (line) => lines.push(line),
+    }
+  );
+  expect(result).toBe(0);
+  expect(runtime.starts[0].model).toBe("custom-qa");
+  expect(runtime.starts[0].access).toEqual({ mode: "env", env: { OPENAI_API_KEY: key } });
+  const store = new FileRunStore(root);
+  const [run] = await store.listRuns();
+  expect(JSON.stringify([lines, run, await store.readEvents(run.run.id)])).not.toContain(key);
+});
+
+it("applies run --model over the flow model and rejects incompatible and remote overrides before execution", async () => {
+  const root = await fixture();
+  const flow = join(root, "test.flow.yaml");
+  await appendFile(flow, "modelSettings: {provider: anthropic, model: sonnet}\n");
+  const executor = new FakeExecutor();
+  const runtime = new ScriptedRuntime([[{ kind: "turn_end", reason: "done" }]]);
+  const cli = () =>
+    createCli({
+      run: (path, options) =>
+        runCommand(path, options, {
+          executor,
+          runtime,
+          connectStage: () => new FakeStage(undefined, [{ passed: true, evidence: {} }]),
+          output: () => {},
+        }),
+    });
+  const args = ["node", "qa", "run", flow, "--root", root, "--model"];
+  await expect(cli().parseAsync([...args, "gpt-5.4"])).rejects.toThrow(
+    /Flow local\.smoke: --model .* does not belong to the anthropic provider/
+  );
+  await expect(cli().parseAsync([...args, "opus", "--remote"])).rejects.toThrow(
+    "--model requires local execution"
+  );
+  expect(executor.handles).toHaveLength(0);
+  await cli().parseAsync([...args, "opus"]);
+  expect(runtime.starts[0].model).toBe("opus");
+});
+
+it("selects a role's model per provider and inherits the flow model when its entry is absent", async () => {
+  const root = await fixture();
+  await appendFile(
+    join(root, "config.yaml"),
+    "judge: {localModel: {anthropic: opus}, screenshots: false}\n"
+  );
+  const file = join(root, "test.flow.yaml");
+  const source = (await readFile(file, "utf8")).replace(
+    "    expect:",
+    "    judge: The page is ready\n    expect:"
+  );
+  await writeFile(file, source + "modelSettings: {provider: anthropic, model: sonnet}\n");
+  await writeFile(
+    join(root, "second.flow.yaml"),
+    source.replace("local.smoke", "other.smoke") +
+      "modelSettings: {provider: openai, model: gpt-5.4}\n"
+  );
+  const runtime = new ScriptedRuntime([[{ kind: "turn_end", reason: "done" }]]);
+  await runCommand(
+    root,
+    { root, retries: 0 },
+    {
+      runtime,
+      executor: new FakeExecutor(),
+      connectStage: () =>
+        Object.assign(new FakeStage(undefined, [{ passed: true, evidence: {} }]), {
+          captureEvidence: async () => ({
+            views: [{ view: "web", text: "Ready", truncated: false, unavailable: false }],
+          }),
+        }),
+      output: () => {},
+    }
+  );
+  expect(
+    runtime.starts
+      .filter((x) => x.actor === "judge")
+      .map((x) => x.model)
+      .sort()
+  ).toEqual(["gpt-5.4", "opus"]);
+});
+
+it("rejects a role model missing from the bundled subscription catalog before provisioning", async () => {
+  const root = await fixture();
+  await appendFile(
+    join(root, "config.yaml"),
+    "judge: {localModel: {openai: gpt-offline-test-missing}}\n"
+  );
+  await appendFile(
+    join(root, "test.flow.yaml"),
+    "modelSettings: {provider: openai, auth: subscription}\n"
+  );
+  const executor = new FakeExecutor();
+  await expect(runCommand(root, { root }, { executor })).rejects.toThrow(
+    "gpt-offline-test-missing is not in the pinned Codex subscription catalog"
+  );
+  expect(executor.handles).toHaveLength(0);
+});
+
+it("attributes a flow model error to the declaring YAML line", async () => {
+  const root = await fixture();
+  const file = join(root, "test.flow.yaml");
+  await appendFile(file, "modelSettings: {provider: openai, model: opus}\n");
+  await expect(runCommand(root, { root })).rejects.toThrow(
+    /test\.flow\.yaml:\d+.*Flow local\.smoke: modelSettings\.model/s
+  );
+});
+
+it("identifies the flow missing its provider's default key in a suite", async () => {
+  const root = await fixture();
+  vi.stubEnv("OPENAI_API_KEY", "");
+  await appendFile(
+    join(root, "test.flow.yaml"),
+    "modelSettings: {provider: openai, auth: api-key}\n"
+  );
+  await expect(runCommand(root, { root })).rejects.toThrow(
+    "Flow local.smoke: Missing openai API key. Set OPENAI_API_KEY"
+  );
 });
