@@ -8,13 +8,17 @@ const privateTags = new Set(["INPUT", "TEXTAREA", "SELECT", "IFRAME", "FRAME"]);
 function localTag(name: string) {
   return name.slice(name.lastIndexOf(":") + 1).toUpperCase();
 }
-const policies = new WeakMap<Page, { values: ReadonlySet<string>; selectors: readonly string[] }>();
+const policies = new WeakMap<
+  Page,
+  { values: ReadonlySet<string>; selectors: readonly string[]; refresh?: () => Promise<void> }
+>();
 export function setScreenshotPolicy(
   page: Page,
   values: ReadonlySet<string>,
-  selectors: readonly string[]
+  selectors: readonly string[],
+  refresh?: () => Promise<void>
 ) {
-  policies.set(page, { values, selectors });
+  policies.set(page, { values, selectors, refresh });
 }
 
 interface Options {
@@ -33,6 +37,13 @@ export async function validMaskSelector(page: Page, selector: string) {
   return page.evaluate((value) => {
     try {
       document.querySelector(value);
+      // Reparse forgiving lists as strict lists, leaving quoted CSS, comments
+      // and escaped characters intact.
+      const strict = value.replace(
+        /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\/\*[\s\S]*?\*\/|\\.|:(?:is|where)\(/gi,
+        (token) => (/^:(?:is|where)\($/i.test(token) ? ":not(" : token)
+      );
+      if (strict !== value) document.querySelector(strict);
       // CSS recovers some unclosed constructs at EOF. They must not consume
       // the next selector when the stage or recorder joins the list.
       const sheet = new CSSStyleSheet();
@@ -286,6 +297,36 @@ async function layout(session: CDPSession, values: ReadonlySet<string>, selected
 const idleSessions = new WeakMap<Page, CDPSession>();
 
 export async function maskedScreenshot(page: Page, options: Options = {}) {
+  const signal = options.signal;
+  if (!signal) return captureScreenshot(page, options);
+  signal.throwIfAborted();
+  let rejectAbort!: (reason: unknown) => void;
+  const canceled = new Promise<never>((_, reject) => {
+    rejectAbort = reject;
+  });
+  let detach: (() => Promise<void>) | undefined;
+  const abort = () => {
+    void detach?.();
+    rejectAbort(signal.reason);
+  };
+  signal.addEventListener("abort", abort, { once: true });
+  try {
+    return await Promise.race([
+      canceled,
+      captureScreenshot(page, options, (cleanup) => {
+        detach = cleanup;
+      }),
+    ]);
+  } finally {
+    signal.removeEventListener("abort", abort);
+  }
+}
+
+async function captureScreenshot(
+  page: Page,
+  options: Options,
+  onSession?: (detach: () => Promise<void>) => void
+) {
   const policy = policies.get(page);
   const viewport = page.viewportSize()!;
   const clip = options.clip;
@@ -304,6 +345,19 @@ export async function maskedScreenshot(page: Page, options: Options = {}) {
   const idle = idleSessions.get(page);
   idleSessions.delete(page);
   const session = idle ?? (await page.context().newCDPSession(page));
+  let detaching: Promise<void> | undefined;
+  const detach = () => (detaching ??= session.detach().catch(() => {}));
+  onSession?.(detach);
+  const refresh = async () => {
+    try {
+      await policy.refresh?.();
+      return true;
+    } catch {
+      return false;
+    } finally {
+      options.signal?.throwIfAborted();
+    }
+  };
   const rules = [...selectors, ...(options.mask ?? [])];
   const capture = (fallback: string[] | undefined) =>
     page.screenshot({
@@ -326,6 +380,7 @@ export async function maskedScreenshot(page: Page, options: Options = {}) {
   let stopped: JSHandle<Animation[]> | undefined;
   let reusable = false;
   try {
+    options.signal?.throwIfAborted();
     // Measure the same animation state that Playwright uses for visual baselines.
     if (options.animations === "disabled")
       stopped = await page.evaluateHandle(() => {
@@ -361,6 +416,7 @@ export async function maskedScreenshot(page: Page, options: Options = {}) {
       }
     };
     for (let attempt = 0; ; attempt++) {
+      const refreshedBefore = await refresh();
       const size = values.size;
       const before = await read();
       const start = await generation(session);
@@ -382,6 +438,8 @@ export async function maskedScreenshot(page: Page, options: Options = {}) {
         fallback = rules.filter((_, i) => supported[i]);
       }
       const png = await capture(fallback);
+      const refreshedAfter = await refresh();
+      const registryKnown = refreshedBefore && refreshedAfter;
       const after = await read();
       const stable =
         !!before &&
@@ -393,7 +451,7 @@ export async function maskedScreenshot(page: Page, options: Options = {}) {
       const width = png.readUInt32BE(16),
         height = png.readUInt32BE(20);
       const masks: { left: number; top: number; right: number; bottom: number }[] = [];
-      let verified = stable;
+      let verified = stable && registryKnown;
       let covered = false;
       // Join the positions of the same sensitive node across the two samples.
       const previous = new Map<number, number[]>(
@@ -484,6 +542,7 @@ export async function maskedScreenshot(page: Page, options: Options = {}) {
         masked: verified && values.size === size,
         pointVerified:
           !!options.verifyPoint &&
+          registryKnown &&
           !!sameViewport &&
           !before?.uncertain &&
           !covered &&
@@ -504,8 +563,8 @@ export async function maskedScreenshot(page: Page, options: Options = {}) {
       await session.send("DOM.disable").catch(() => {
         reusable = false;
       });
-    if (!reusable || page.isClosed() || idleSessions.has(page))
-      await session.detach().catch(() => {});
+    if (!reusable || options.signal?.aborted || page.isClosed() || idleSessions.has(page))
+      await detach();
     else idleSessions.set(page, session);
   }
 }

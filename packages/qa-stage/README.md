@@ -454,7 +454,7 @@ including cross-origin content. Neither format performs OCR.
 Action events carry optional `beforeShotMasked` and `shotMasked` values.
 Crops carry `cropMasked`. True means the DOM policy was applied. Missing
 metadata denotes an older capture or an adapter with unknown coverage.
-Visible raster media (including CSS images) yields unverified status. Mark
+Visible raster media (including CSS images) or inline SVG yields unverified status. Mark
 its container to cover it. If paint effects cannot be bounded, or the layout
 changes twice during capture, the stage retains the actual image and reports
 unverified coverage. Successful scans supply sensitive bounds. A failed scan or selector lookup triggers capture with the available Playwright locator masks. The image can still
@@ -472,7 +472,10 @@ Screenshot matching removes whitespace, zero-width separators and soft hyphens
 from each layout run and registered value. Values shorter than three characters after normalization are skipped.
 Three-character values are trimmed before literal comparison. A match found only
 after removing separators is masked and leaves coverage unverified. Configured
-secrets enter the registry before cookies and local storage. The scan prioritizes registry
+secrets supplied to the stage enter the registry before cookies and local storage.
+The stage refreshes browser state for each screenshot. A failed read leaves coverage
+unverified. Verified coverage excludes host-only secrets and lease credentials
+unless their values are independently registered in the stage. The scan prioritizes registry
 order and reports incomplete coverage when its text or comparison budget runs
 out. Multi-column text matches cover the container and remain unverified.
 Failed scans may leave registered text visible. A background propagated from a

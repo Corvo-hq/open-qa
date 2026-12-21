@@ -320,7 +320,14 @@ export class PageViews implements ViewDriver {
             `Invalid sensitiveSelectors entry at index ${index}`
           );
       }
-      setScreenshotPolicy(page, this.stateValues, this.config.sensitiveSelectors ?? []);
+      setScreenshotPolicy(
+        page,
+        this.stateValues,
+        this.config.sensitiveSelectors ?? [],
+        async () => {
+          this.rememberState(await page.context().storageState());
+        }
+      );
       const diagnostics = new PageDiagnostics(page, this.steps.get(request.actor));
       const callbackOrigin = owner?.popup?.callbackOrigin;
       if (callbackOrigin)

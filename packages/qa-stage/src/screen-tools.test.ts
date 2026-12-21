@@ -8,6 +8,7 @@ import { inject, afterEach, beforeEach, expect, it, vi } from "vitest";
 import { FakeClock, FakeStage } from "@corvo/qa-engine/testing";
 import type { JsonObject, RunEvent } from "@corvo/qa-engine/protocol";
 import { PageViews } from "./page-views";
+import { pixelTarget, saveTargetCrop } from "./page-pixels";
 import { pageConfigSchema } from "./page-policy";
 import { ToolGateway } from "./tool-gateway";
 
@@ -84,6 +85,40 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
+it("refreshes browser state for captures and downgrades coverage when the read fails", async () => {
+  const page = pages.entry("web").page;
+  await page.setViewportSize({ width: 400, height: 160 });
+  await page.evaluate(() => {
+    localStorage.setItem("session", "synthetic-late-storage");
+    document.cookie = "session=synthetic-late-cookie";
+    document.body.style.cssText = "margin:0;font:18px/30px monospace;color:red;background:white";
+    document.body.innerHTML = "<div>synthetic-late-storage</div><div>synthetic-late-cookie</div>";
+  });
+  const first = await pages.screenshot("web", { actor: "alice" });
+  expect(first.masked).toBe(true);
+  for (const top of [5, 35]) {
+    const pixels = await sharp(Buffer.from(first.data, "base64"))
+      .extract({ left: 0, top, width: 120, height: 12 })
+      .removeAlpha()
+      .raw()
+      .toBuffer();
+    expect(pixels.every((channel) => channel === 0)).toBe(true);
+  }
+  await page.evaluate(() => {
+    localStorage.setItem("session", "synthetic-rotated-storage");
+    document.body.textContent = "synthetic-rotated-storage";
+  });
+  const crop = await saveTargetCrop(page, pixelTarget(page, 15, 15), dir, { actor: "alice" });
+  expect(crop.cropMasked).toBe(true);
+  const sample = await sharp(await readFile(join(dir, crop.crop)))
+    .extract({ left: 0, top: 5, width: 80, height: 12 })
+    .removeAlpha()
+    .raw()
+    .toBuffer();
+  expect(sample.every((channel) => channel === 0)).toBe(true);
+  vi.spyOn(page.context(), "storageState").mockRejectedValue(new Error("synthetic read failure"));
+  expect(await pages.screenshot("web", { actor: "alice" })).toMatchObject({ masked: false });
+});
 it("uses the masked raster for persisted action evidence, the pixel tool and assessment images", async () => {
   const page = pages.entry("web").page;
   await page.setViewportSize({ width: 400, height: 300 });

@@ -65,7 +65,8 @@ pnpm qa studio --root "$HOME/.cache/open-qa-replay" --no-open
 ```
 
 The player shows the cursor, an action label, a zoom toward the target and the
-agent's narration. Typed text shows as `••••` unless Studio can prove it went into
+agent's narration. New rrweb recordings mask all form inputs, so typed text in
+replay labels appears as `••••`. In older recordings, typed text shows as `••••` unless Studio can prove it went into
 one plain field: the stage named that field, neither its name nor its recorded
 attributes look sensitive, a complete recording covers the action, and the field
 held exactly that text. Keys typed without a named field stay masked. **Before and after** opens the

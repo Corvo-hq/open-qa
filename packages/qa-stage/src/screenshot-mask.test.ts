@@ -1,3 +1,5 @@
+import { createServer, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
 import { chromium } from "playwright";
 import sharp from "sharp";
 import { it, expect, vi } from "vitest";
@@ -382,6 +384,87 @@ it("matches short registered literals without folding separators or affecting un
     expect(absent).toMatchObject({ masked: true, pointVerified: true });
     expect(await sample(absent.buffer, 25, 15)).toEqual([0, 255, 0]);
   } finally {
+    await browser.close();
+  }
+});
+
+it("validates every branch of forgiving CSS functions", async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    for (const selector of [
+      ":is(.card, #pin)",
+      ":where(input, [data-field])",
+      ":where(:is(.one, .two), :not(.three))",
+      '[data-note=":is("]',
+      String.raw`.md\:before\:block`,
+    ])
+      expect(await validMaskSelector(page, selector), selector).toBe(true);
+    for (const selector of [
+      ':is(.card:has-text("SSN"))',
+      ":where(.valid, :nonexistent)",
+      ':is(:where(.one, .card:has-text("SSN")))',
+      ":where(.ok, > .bad)",
+      ":IS(.card:madeup)",
+    ])
+      expect(await validMaskSelector(page, selector), selector).toBe(false);
+  } finally {
+    await browser.close();
+  }
+});
+
+it("cancels an in-flight layout scan and detaches its session while the renderer is busy", async () => {
+  let started!: () => void;
+  const rendererBlocked = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  let held: ServerResponse | undefined;
+  const server = createServer((request, response) => {
+    if (request.url === "/hold") {
+      held = response;
+      response.setTimeout(2000, () => response.end());
+      started();
+    } else response.end("<body>ready</body>");
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.goto(`http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+    setScreenshotPolicy(page, new Set(), []);
+    const session = await page.context().newCDPSession(page);
+    vi.spyOn(page.context(), "newCDPSession").mockResolvedValueOnce(session);
+    const detach = vi.spyOn(session, "detach");
+    const controller = new AbortController();
+    const send = session.send.bind(session);
+    vi.spyOn(session, "send").mockImplementation(async (method, params) => {
+      if (method === "DOMSnapshot.captureSnapshot") {
+        // A synchronous XHR holds the renderer without consuming a CPU core.
+        void page
+          .evaluate(() => {
+            const request = new XMLHttpRequest();
+            request.open("GET", "/hold", false);
+            request.send();
+          })
+          .catch(() => {});
+        await rendererBlocked;
+        const scan = send(method, params);
+        setImmediate(() => controller.abort(new Error("Synthetic cancellation")));
+        return scan;
+      }
+      return send(method, params);
+    });
+    await expect(maskedScreenshot(page, { signal: controller.signal })).rejects.toThrow(
+      "Synthetic cancellation"
+    );
+    expect(held?.writableEnded).toBe(false);
+    expect(detach).toHaveBeenCalledTimes(1);
+    held!.end();
+    expect((await maskedScreenshot(page)).masked).toBe(true);
+  } finally {
+    held?.end();
+    server.closeAllConnections();
+    server.close();
     await browser.close();
   }
 });
