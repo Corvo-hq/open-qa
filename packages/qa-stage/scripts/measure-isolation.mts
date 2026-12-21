@@ -14,7 +14,8 @@ import { pageConfigSchema } from "../src/page-policy.ts";
 import { EventLog } from "../src/event-log.ts";
 import { replayIndexSchema, replayEventSchema } from "@corvo/qa-engine/protocol";
 
-const [mode, size] = process.argv.slice(2);
+const [mode, size, display] = process.argv.slice(2);
+if (display !== undefined && display !== "--headed") throw new Error("Expected --headed");
 if (mode !== "process" && mode !== "context") throw new Error("Expected process or context");
 const count = Number(size);
 if (![1, 3, 6].includes(count)) throw new Error("Expected 1, 3 or 6 views");
@@ -35,7 +36,12 @@ const fixture = createServer((_, res) => {
 });
 await new Promise<void>((resolve) => fixture.listen(0, "127.0.0.1", resolve));
 const origin = `http://127.0.0.1:${(fixture.address() as AddressInfo).port}`;
-const config = pageConfigSchema.parse({ target: "dev", allowedOrigins: [origin], isolation: mode });
+const config = pageConfigSchema.parse({
+  target: "dev",
+  allowedOrigins: [origin],
+  isolation: mode,
+  headed: display === "--headed",
+});
 const dir = await mkdtemp(join(tmpdir(), "qa-isolation-"));
 const clock = { now: Date.now };
 const recording = new PageRecording(dir, clock);
@@ -104,6 +110,7 @@ try {
   console.log(
     JSON.stringify({
       mode,
+      ...(config.headed && { headed: true }),
       count,
       load,
       quota: stat("cpu.max"),
