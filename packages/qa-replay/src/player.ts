@@ -1,7 +1,8 @@
 // JIT consumers need the CSS declaration even when they do not include this package's tsconfig.
 // eslint-disable-next-line @typescript-eslint/triple-slash-reference
 /// <reference path="./style.d.ts" />
-import { Replayer } from "@rrweb/replay";
+import type { Replayer } from "@rrweb/replay";
+import { createReplayer } from "./replayer";
 import "@rrweb/replay/dist/style.css";
 import "./cursor.css";
 import { replayWindow, nativePointer, checkpointTimes, focusAt, type ReplayView } from "./index";
@@ -79,8 +80,7 @@ export class ViewPlayer {
     private readonly onOverlay?: (frame: OverlayFrame) => void,
     previousCursor?: TrackPoint,
     options?: Partial<OverlayOptions>,
-    private readonly createReplayer = (...args: ConstructorParameters<typeof Replayer>) =>
-      new Replayer(...args)
+    private readonly surface: "iframe" | "shadow" = "iframe"
   ) {
     // The offline report draws inside the scaled wrapper and has no camera.
     this.options = { ...OVERLAY_DEFAULTS, ...(onOverlay ? {} : { camera: false }), ...options };
@@ -125,7 +125,7 @@ export class ViewPlayer {
       return;
     }
     // The boundary is validated on ingestion; rrweb's union is narrower than its JSON wire type.
-    this.player = this.createReplayer(events as ConstructorParameters<typeof Replayer>[0], {
+    this.player = createReplayer(this.surface, events as ConstructorParameters<typeof Replayer>[0], {
       root: this.root,
       useVirtualDom: false,
       showWarning: false,

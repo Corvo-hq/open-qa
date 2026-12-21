@@ -1,7 +1,6 @@
 import { ViewPlayer } from "@corvo/qa-replay/player";
 import type { OverlayFrame, OverlayOptions, ReplayView } from "@corvo/qa-replay";
 import { materializeResources, type ReportAssets } from "@corvo/qa-replay/resources";
-import { createIsolatedReplayer } from "@corvo/qa-replay/isolated-surface";
 declare global {
   interface Window {
     frameNonce: string;
@@ -101,7 +100,7 @@ function present({ t, playing }: Position) {
     },
     active?.player.cursorBefore(t),
     options,
-    createIsolatedReplayer
+    "shadow"
   );
   const frame: Presentation = {
     host,
