@@ -237,6 +237,7 @@ export async function maskedScreenshot(page: Page, options: Options = {}) {
       caret: "initial",
       signal: options.signal,
     });
+  let reusable = false;
   try {
     if (!idle) await session.send("Performance.enable");
     const read = async () => {
@@ -304,10 +305,15 @@ export async function maskedScreenshot(page: Page, options: Options = {}) {
             const py = (options.verifyPoint.y - (clip?.y ?? 0)) * sy;
             covered ||= left <= px && px < right && top <= py && py < bottom;
           }
+          // DOM layout order groups most descendants directly after their
+          // container. Checking only the last accepted box keeps this linear.
+          const last = masks.at(-1);
           if (
-            !masks.some(
-              (r) => r.left <= left && r.top <= top && r.right >= right && r.bottom >= bottom
-            )
+            !last ||
+            last.left > left ||
+            last.top > top ||
+            last.right < right ||
+            last.bottom < bottom
           )
             masks.push({ left, top, right, bottom });
         }
@@ -326,6 +332,7 @@ export async function maskedScreenshot(page: Page, options: Options = {}) {
           .toBuffer();
       }
       options.signal?.throwIfAborted();
+      reusable = true;
       return {
         buffer,
         masked: verified && values.size === size,
@@ -334,7 +341,8 @@ export async function maskedScreenshot(page: Page, options: Options = {}) {
       };
     }
   } finally {
-    if (page.isClosed() || idleSessions.has(page)) await session.detach().catch(() => {});
+    if (!reusable || page.isClosed() || idleSessions.has(page))
+      await session.detach().catch(() => {});
     else idleSessions.set(page, session);
   }
 }
