@@ -11,6 +11,8 @@ export type TypingEvidence = {
   /** Every action on its view in the run log, and in the stage's own log. */
   runActions: readonly ActionEvent[];
   stageActions: readonly ActionEvent[];
+  /** What the run log measured between stage time and its own; 0 when it did not. */
+  offset?: number;
   /** When the view was being recorded, from `recordingSessions`. */
   sessions: readonly Span[];
   /** What the recording shows keys doing, and the times it cannot speak for. */
@@ -47,10 +49,10 @@ type Subject = { record: ActionEvent; window: Span; inputs: FieldTrace["inputs"]
  */
 export const TYPED_TEXT_RULES: Record<string, (e: TypingEvidence, s: Subject) => boolean> = {
   /** Both logs hold exactly one copy of this action, so what the stage saw is about it. */
-  "one record": ({ action, runActions, stageActions }, { record }) =>
+  "one record": ({ action, runActions, stageActions, offset = 0 }, { record }) =>
     [runActions, stageActions].every(
       (log) => log.filter((e) => sameAction(e, action)).length === 1
-    ) && action.t >= record.t,
+    ) && action.t >= record.t + offset,
   /** The stage named the field it typed into, and no name of it reads as sensitive. */
   "plain name": (_, { record: { target } }) =>
     target?.layer === "semantic" &&

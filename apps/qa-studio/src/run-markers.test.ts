@@ -277,6 +277,31 @@ it("aligns recordings with stage-reported events, not the conductor's record_sta
   ).toBe(50);
 });
 
+it("uses the offset the run measured for every view, whatever its events suggest", () => {
+  const event = (kind: string, t: number, view: string) =>
+    ({ seq: 1, t, kind, by: "agent", actor: view, view, tool: "web_click", ms: 5 }) as RunEvent;
+  const phase = (stageClock?: { offset: number; error: number }) =>
+    ({
+      seq: 1,
+      t: 900,
+      kind: "run_phase",
+      by: "conductor",
+      phase: "leasing",
+      stageClock,
+    }) as RunEvent;
+  // Both were delivered late, by different amounts; pairing would give 760 and 1290.
+  const logged = [event("action", 4760, "web"), event("action", 5290, "admin")];
+  const stage = [event("action", 4000, "web"), event("action", 4000, "admin")];
+  for (const view of ["web", "admin", "never-acted"])
+    expect(
+      replayClockOffset([phase(), phase({ offset: 640, error: 2 }), ...logged], stage, view)
+    ).toBe(640);
+  expect(replayClockOffset([phase({ offset: 0, error: 2 }), ...logged], stage, "web")).toBe(0);
+  // A run that did not measure keeps what its events suggest.
+  expect(replayClockOffset([phase(), ...logged], stage, "web")).toBe(760);
+  expect(replayClockOffset([phase(), ...logged], stage, "admin")).toBe(1290);
+});
+
 it("turns manifest gaps into run time ranges with reasons", () => {
   const index = {
     blocks: [

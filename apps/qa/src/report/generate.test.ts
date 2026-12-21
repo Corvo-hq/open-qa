@@ -280,6 +280,20 @@ it("shows the recording start immediately when a passed run opens", async () => 
   }
 });
 
+it("places recordings with the offset the run measured, and older runs as before", async () => {
+  const directory = await fixture();
+  const load = () => loadReport(dirname(dirname(directory)), basename(directory));
+  // Both logs' record_started suggest 300 ms: the clocks' distance plus how long the reply took.
+  expect((await load()).replay.views.map((view) => view.offset)).toEqual([300]);
+  const path = join(directory, "events.ndjson");
+  const [first, ...rest] = (await readFile(path, "utf8")).trim().split("\n");
+  const measured = { ...JSON.parse(first!), stageClock: { offset: 240, error: 2 } };
+  await writeFile(path, [JSON.stringify(measured), ...rest].join("\n") + "\n");
+  const { replay } = await load();
+  expect(replay.views.map((view) => view.offset)).toEqual([240]);
+  expect(replay.warnings.filter((warning) => warning.includes("Clock"))).toEqual([]);
+});
+
 it("isolates symlink artifacts and corrupt replay blocks without changing the result", async () => {
   const root = await fixture();
   const path = join(root, "stage/views/web/000001.ndjson.gz");

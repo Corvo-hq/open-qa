@@ -74,9 +74,11 @@ import type {
   Usage,
   RunUsage,
   LeaseFailure,
+  StageClockSync,
 } from "./protocol";
 import { credentialSecrets, RESOURCE_KINDS, leaseVariables, runMarker } from "./lease-variables";
 import { StageRecorder } from "./recorded-stage";
+import { measureStageClock } from "./stage-clock";
 import { Together, TogetherTimeoutError } from "./together";
 import { DeadlockError, LaneScheduler } from "./lane-scheduler";
 import { RunLog, SecretRedactor, StageEventPump } from "./run-log";
@@ -98,6 +100,7 @@ const DEFAULT_EVENT_GRACE_MS = 1_000;
 const DEFAULT_STOP_TIMEOUT_MS = 30_000;
 const DEFAULT_CACHE_WRITE_TIMEOUT_MS = 1_000;
 const DEFAULT_ACTION_EVENTS_TIMEOUT_MS = 10_000;
+const STAGE_CLOCK_TIMEOUT_MS = 5_000;
 const MAX_ACTION_DELIVERY_DIAGNOSTIC_CALLS = 10;
 const DEFAULT_WAIT_FOR_POLL_MS = 1_000;
 const PROGRAM_VIEW_TOOLS: readonly string[] = [
@@ -444,8 +447,7 @@ class Attempt {
           );
     try {
       this.advance({ type: "start" });
-      await this.provision();
-      this.advance({ type: "stage_ready" });
+      this.advance({ type: "stage_ready" }, await this.provision());
       await this.acquireLeases();
       await this.stage?.addRedactions?.({ values: [...this.stageRedactor.values()] }, this.signal);
       this.advance({ type: "lease_acquired" });
@@ -543,14 +545,19 @@ class Attempt {
     if (!this.handle) this.stageLifetime.abort(reason);
   }
 
-  private advance(event: RunEventInput): void {
+  private advance(event: RunEventInput, stageClock?: StageClockSync): void {
     const before = this.state.phase;
     const state = transitionRun(this.state, event, this.deps.clock.now());
     const phase = state.phase;
     this.state = state;
     // A retry returns to queued, and finishing is logged as run_finished; neither is this run's phase.
     if (phase !== before && phase !== "queued" && phase !== "finished")
-      this.log.conductor({ kind: "run_phase", by: "conductor", phase });
+      this.log.conductor({
+        kind: "run_phase",
+        by: "conductor",
+        phase,
+        ...(stageClock && { stageClock }),
+      });
     // Progress at or after the attempt deadline enters cleanup without a timeout command.
     if (before !== "cleanup" && phase === "cleanup" && PROGRESS.has(event.type)) {
       this.reason ??= `Run exceeded ${state.timeoutMs}ms`;
@@ -610,7 +617,7 @@ class Attempt {
       throw new Error(`Interrupted work did not stop within ${timeoutMs}ms`);
   }
 
-  private async provision(): Promise<void> {
+  private async provision(): Promise<StageClockSync | undefined> {
     this.signal.throwIfAborted();
     this.stageStartedAt = this.deps.clock.now();
     const handle = await this.guard(
@@ -639,6 +646,15 @@ class Attempt {
     );
     this.stage = recorder.wrap(stage, "conductor");
     this.hookStage = recorder.wrap(stage, "hook");
+    // Before any stage event is logged, so the whole log is on one clock.
+    const measuring = AbortSignal.any([this.signal, AbortSignal.timeout(STAGE_CLOCK_TIMEOUT_MS)]);
+    // Not tracked: a stage that never answers costs the measurement, not the run.
+    const stageClock = await race(
+      measureStageClock(stage, () => this.log.now(), measuring),
+      measuring
+    ).catch(() => undefined);
+    this.signal.throwIfAborted();
+    this.log.stageOffset = stageClock?.offset ?? 0;
     this.pump = new StageEventPump(stage, (event) => {
       if (event.by === "conductor") return recorder.echo(event);
       this.log.stage(event);
@@ -655,6 +671,7 @@ class Attempt {
       this.followBlackboard(event);
       this.together.follow(event);
     });
+    return stageClock;
   }
 
   // The stage holds the blackboard for vars_get; the conductor follows the same writes to

@@ -24,6 +24,7 @@ import {
 import { formatZoned } from "@/ui/lib/format-time";
 import {
   runEventSchema,
+  stageClockOffset,
   type ReplayIndex,
   type ReplayManifest,
   type RunEvent,
@@ -43,16 +44,19 @@ const projectEvent = (e: RunProjection["events"][number]) => ({
   ...("message" in e && typeof e.message === "string" && { text: text(e.message) }),
 });
 /**
- * Milliseconds to add to stage time to get run log time for a view's recording. The run log keeps
- * stage-reported events (actions, network) at stage time, while the conductor logs its own copy of
- * record_started when the control response arrives. Pairing stage-reported events gives the true
- * offset; the record_started anchors are only a fallback (they include control latency).
+ * Milliseconds to add to stage time to get run log time for a view's recording. A run measures
+ * this when its stage starts and says so in its log. Older logs do not: they keep stage-reported
+ * events (actions, network) at stage time, while the conductor logs its own copy of record_started
+ * when the control response arrives. There, pairing stage-reported events keeps the recording with
+ * its actions; the record_started anchors are only a fallback (they include control latency).
  */
 export function replayClockOffset(
   runEvents: readonly RunEvent[],
   stageEvents: readonly RunEvent[],
   view: string
 ): number | null {
+  const measured = stageClockOffset(runEvents);
+  if (measured !== null) return measured;
   const deltas: number[] = [];
   for (const [e, t] of stagePairs(runEvents, stageEvents, view)) {
     deltas.push(e.t - t);
@@ -188,6 +192,7 @@ export class RunAdapter {
     stageEvents: readonly RunEvent[]
   ) {
     const gaps = inactivityRanges(events);
+    const measured = stageClockOffset(events) ?? 0;
     const budget = { bytes: SCAN_BUDGET_BYTES };
     const busy: { start: number; end: number }[] = [];
     const visible = new Set<number>();
@@ -220,7 +225,7 @@ export class RunAdapter {
         for (const action of runActions)
           if (
             typedValue(action) !== null &&
-            typedTextProven({ action, runActions, stageActions, sessions, trace })
+            typedTextProven({ action, runActions, stageActions, offset: measured, sessions, trace })
           )
             visible.add(action.seq);
       } catch {

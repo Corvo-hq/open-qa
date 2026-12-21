@@ -4,6 +4,7 @@ import {
   readExecutionSnapshot,
   readResultTrace,
   runEventSchema,
+  stageClockOffset,
   runUsageSchema,
   type RunEvent,
 } from "@corvo/qa-engine/protocol";
@@ -183,8 +184,10 @@ export async function loadReport(root: string, runId: string, projectId?: string
         rows.find((event) => event.kind === "record_started" && event.view === view.view);
       const runAnchor = anchor(events),
         stageAnchor = anchor(stageEvents);
-      const offset = runAnchor && stageAnchor ? runAnchor.t - stageAnchor.t : 0;
-      if (!runAnchor || !stageAnchor)
+      // Older logs did not measure the stage's clock; both logs' record_started comes closest.
+      const measured = stageClockOffset(events);
+      const offset = measured ?? (runAnchor && stageAnchor ? runAnchor.t - stageAnchor.t : 0);
+      if (measured === null && (!runAnchor || !stageAnchor))
         replay.warnings.push(`Clock anchor missing for ${view.view}; using stage time.`);
       const blocks: (typeof replay.views)[number]["blocks"] = {};
       let base: string | undefined;

@@ -1,7 +1,8 @@
 import { mkdtemp, mkdir, writeFile, readFile, rm, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-import { actionCaption } from "@corvo/qa-replay";
+import type { ReplayEvent } from "@corvo/qa-engine/protocol";
+import { actionCaption, runTime, type ReplayView } from "@corvo/qa-replay";
 import { RunAdapter } from "./run-adapter";
 import { MAX_KEY_EVENTS } from "./recording-scan";
 import { runFixture } from "../scripts/run-fixture.mjs";
@@ -496,6 +497,67 @@ it("checks idle time and typed text against what the recording shows", async () 
     ["Reference", 'Type "••••"'],
   ]);
   expect(JSON.stringify(typed.data)).not.toMatch(/482913|hunter2|s3cret-pin/);
+});
+
+it("puts chapters on the page changes they belong to, and still proves typed text", async () => {
+  const root = await mkdtemp(join(process.cwd(), ".next-run-test-"));
+  roots.push(root);
+  await writeFile(join(root, "config.yaml"), "projectId: fixture\n");
+  // The page changes at 18 s on the stage's clock, which started 640 ms after the run's.
+  const offset = 640,
+    late = 180,
+    change = 18000;
+  const { directory } = await runFixture(root, "r1", "web", { selfUpdate: true, typing: true });
+  const [log, meta] = ["events.ndjson", "run.json"].map((name) => join(directory, name));
+  const stored = JSON.parse(await readFile(meta, "utf8"));
+  const rows = (await readFile(log, "utf8"))
+    .slice(0, stored.eventIndex.bytes)
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  for (const row of rows) {
+    // Every action reached the run log late, so pairing it with the stage's copy misleads.
+    row.t += offset + (row.kind === "action" ? late : 0);
+    // The second step starts as its page changes.
+    if (row.step === "inspect") row.t = change + offset;
+  }
+  Object.assign(rows[0], { t: 0, stageClock: { offset, error: 1 } });
+  rows.sort((a, b) => a.t - b.t).forEach((row, i) => (row.seq = i + 1));
+  const text = rows.map((row) => JSON.stringify(row)).join("\n") + "\n";
+  Object.assign(stored.eventIndex, { bytes: Buffer.byteLength(text), lastT: rows.at(-1).t });
+  await writeFile(log, text);
+  await writeFile(meta, JSON.stringify(stored));
+
+  const adapter = new RunAdapter(root, "fixture"),
+    context = { principal: "local-owner", projectId: "fixture" } as const;
+  const detail = await adapter.detail(context, "r1");
+  if (detail.kind !== "success") throw new Error("detail failed");
+  const query = (extra = {}) => new URLSearchParams({ view: "web", ...extra });
+  type Replay = ReplayView & { rows: ReplayEvent[]; warning: string | null };
+  const view = (await adapter.replay(context, "r1", "index", query())) as Replay;
+  expect(view.warning).toBeNull();
+  const shown = [];
+  for (const id of view.index.blocks.keys()) {
+    const { rows } = (await adapter.replay(
+      context,
+      "r1",
+      "block",
+      query({ id: String(id) })
+    )) as Replay;
+    for (const row of rows)
+      if (JSON.stringify(row.event).includes("Still checking stock"))
+        shown.push(runTime(view, row));
+  }
+  const chapter = detail.data.steps.find((step) => step.id === "inspect")!;
+  expect(shown).toEqual([chapter.seek]);
+  expect(chapter.seek).toBe(change + offset);
+  // Thinking resumes 300 ms after the pointer the recording shows moving at 10 s.
+  expect(detail.data.inactivity).toContainEqual({ start: 10940, end: 18240 });
+  // Actions pair with the stage's records as before: one plain field shown, the rest masked.
+  expect(detail.data.actions?.filter((a) => a.kind === "type").map((a) => a.label)).toEqual([
+    'Type "Ada"',
+    ...Array(3).fill('Type "••••"'),
+  ]);
 });
 
 it("keeps the other views' page changes when one view's recording cannot be read", async () => {

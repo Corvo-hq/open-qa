@@ -8,12 +8,15 @@ type Unsequenced<E> = E extends RunEvent ? Omit<E, "seq" | "t"> : never;
 export type UnsequencedRunEvent = Unsequenced<RunEvent>;
 
 // The conductor is the run's only writer: it merges its own events with the stage's
-// into one log, assigning run sequence numbers and keeping time nondecreasing.
+// into one log, assigning run sequence numbers, putting the stage's times on the run's clock and
+// keeping time nondecreasing.
 export class RunLog {
   private seq = 0;
   private t = 0;
   private writes: Promise<void> = Promise.resolve();
   private failure: { error: unknown } | undefined;
+  /** Run time minus stage time; 0 leaves the stage's times as they are. */
+  stageOffset = 0;
   constructor(
     private readonly store: RunStore,
     private readonly runId: string,
@@ -23,17 +26,34 @@ export class RunLog {
     private readonly onEvent?: (event: RunEvent) => void
   ) {}
 
+  /** Milliseconds since the run started. */
+  now(): number {
+    return this.clock.now() - this.startedAt;
+  }
   conductor(event: UnsequencedRunEvent): void {
-    this.write({ ...event, t: this.clock.now() - this.startedAt } as Omit<RunEvent, "seq">);
+    this.write({ ...this.inRunTime(event), t: this.now() } as Omit<RunEvent, "seq">);
   }
   stage(event: RunEvent): void {
-    const { seq: _stageSeq, ...rest } = event;
-    this.write(rest as Omit<RunEvent, "seq">);
+    const { seq: _stageSeq, ...rest } = this.inRunTime(event);
+    this.write({ ...rest, t: event.t + this.stageOffset } as Omit<RunEvent, "seq">);
   }
   // Rejects with the first failed write; later writes are dropped after a failure.
   async flush(): Promise<void> {
     await this.writes;
     if (this.failure) throw this.failure.error;
+  }
+
+  // The stage times a barrier's actions itself, whoever reports them.
+  private inRunTime<E extends UnsequencedRunEvent | RunEvent>(event: E): E {
+    if (event.kind !== "together_fired") return event;
+    return {
+      ...event,
+      actions: event.actions.map((action) =>
+        action.startedAt === undefined
+          ? action
+          : { ...action, startedAt: Math.max(0, action.startedAt + this.stageOffset) }
+      ),
+    };
   }
 
   private write(event: Omit<RunEvent, "seq">): void {

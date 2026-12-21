@@ -33,6 +33,15 @@ Redirect 被攔截後，Chromium 顯示本地 `chrome-error://chromewebdata/`，
 
 使用現有 engine `controlSchemas` / `toolResultSchema` / `runEventSchema`，不新增協定或直接 import stage 實作。測試從套件 export 定位 stage CLI，經既有 `stage-supervisor.mjs` 啟動；僅以 HTTP/MCP 通訊。每個整合案例自動啟停 testbed 和 stage，使用不同空埠與暫存目錄。Supervisor 以 IPC 斷線偵測測試父程序死亡（含 SIGKILL），清除 stage 整個 process group、瀏覽器及暫存檔；`lifecycle.test.ts` 有實測。啟動失敗或逾時時，錯誤訊息附最後約 4KB stderr 並遮罩 conductor / actor tokens。
 
+## 量測章節刻度
+
+`chapter-clock.ts` 跑一個合成 run：兩個 actor 各用自己的瀏覽器 context，每個步驟一開始就讓頁面變化，再列出 Studio 的章節刻度和錄影畫面相差幾毫秒。`remote` 會讓 stage 晚啟動，並在連線上加延遲。數字取決於真實時間，因此不列入測試。
+
+```bash
+cd apps/qa
+pnpm exec tsx --tsconfig ../qa-studio/tsconfig.json testbed/chapter-clock.ts <新目錄> [local|remote] [步驟間隔秒數]
+```
+
 ## 執行
 
 先準備 Chromium（一次性安裝需要網路；測試執行本身不需外網）：

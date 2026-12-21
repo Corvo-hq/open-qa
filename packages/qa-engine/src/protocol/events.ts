@@ -23,6 +23,15 @@ const context = {
   step: idSchema.optional(),
   by: z.enum(["agent", "program", "replay", "hook", "conductor", "system"]),
 };
+/**
+ * The stage's clock on the run's: run time = stage time + `offset`, give or take `error`. The run
+ * log uses run time throughout; recordings and the stage's own event log keep stage time.
+ */
+export const stageClockSyncSchema = z.strictObject({
+  offset: z.number().finite(),
+  error: millisecondsSchema,
+});
+export type StageClockSync = z.infer<typeof stageClockSyncSchema>;
 const recording = { view: idSchema, format: z.literal("rrweb"), index: idSchema };
 
 /** Why a wait for resources ended without a lease. */
@@ -101,6 +110,8 @@ export const runEventSchema = z.discriminatedUnion("kind", [
     modelAccess: z.enum(["login", "env"]).optional(),
     agentAt: z.enum(["host", "stage"]).optional(),
     marker: idSchema.optional(),
+    /** On the phase that starts once the stage is ready; older logs have none. */
+    stageClock: stageClockSyncSchema.optional(),
   }),
   // The run starts waiting for resources: names and counts only, never a resource value.
   // The wait ends with lease_acquired or lease_failed; older logs have no request.
@@ -275,6 +286,16 @@ export type EventBy = RunEvent["by"];
 
 const eventKinds = new Set<string>(runEventSchema.options.map((schema) => schema.shape.kind.value));
 const eventFields = new Set(runEventSchema.options.flatMap((schema) => Object.keys(schema.shape)));
+
+/**
+ * What a run log says to add to stage time to get its own time, or null when it does not say: the
+ * log then predates the measurement, and its stage events are still in stage time.
+ */
+export function stageClockOffset(events: readonly RunEvent[]): number | null {
+  for (const event of events)
+    if (event.kind === "run_phase" && event.stageClock) return event.stageClock.offset;
+  return null;
+}
 
 export function parseRunEvent(value: unknown, component: "Run log" | "Stage event"): RunEvent {
   const parsed = runEventSchema.safeParse(value);
