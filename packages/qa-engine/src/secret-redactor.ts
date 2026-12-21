@@ -92,7 +92,7 @@ export class SecretRedactor {
           return "[URL omitted]";
         }
       })
-      .replace(/(^|[\s("'=])((?:\.{0,2}\/)[^\s?#<>"']*)[?#][^\s<>"']*/g, "$1$2")
+      .replace(/(^|[\s("'`[=:])((?:\.{0,2}\/)[^\s?#<>"']*)[?#][^\s<>"']*/g, "$1$2")
       .replace(
         /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
         "[redacted]"

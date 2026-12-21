@@ -123,15 +123,16 @@ function evidenceRedactor(events: readonly RunEvent[], known?: SecretRedactor) {
   const redactor = new SecretRedactor();
   const sensitiveValues = new Set(known?.values());
   // Older artifacts can echo form input in a later label or failure reason.
-  // Register input once so encoded copies receive the same masking as the run log.
+  // Short inferred values are too ambiguous for full-text matching; known secrets remain masked.
   for (const event of events) {
     if (event.kind !== "action") continue;
     if (event.tool === "web_select" && sensitiveTarget(event) && Array.isArray(event.args.values))
       for (const value of event.args.values)
-        if (typeof value === "string") sensitiveValues.add(value);
+        if (typeof value === "string" && value.length >= 4) sensitiveValues.add(value);
     for (const [key, value] of Object.entries(event.args)) {
       if (
         typeof value === "string" &&
+        value.length >= 4 &&
         (SecretRedactor.sensitiveField(key) ||
           (["web_fill", "screen_type"].includes(event.tool) &&
             ["value", "text"].includes(key) &&
@@ -315,7 +316,7 @@ export function findingDraft(
       );
     groups.push({ step: id, actions: reviewed });
   }
-  if (!options.reproduce || format !== "flow") {
+  if (!instructions || format !== "flow") {
     // A failed attempt is redundant only when the same operation subsequently succeeded.
     const successes = new Set<string>();
     if (format === "flow" && !lane && referencedActors.size > 1)
@@ -326,13 +327,19 @@ export function findingDraft(
       .filter((e): e is Action => e.kind === "action")
       .reverse()
       .filter((event) => {
+        const target = event.target?.layer === "semantic" ? event.target : undefined;
+        if (!event.ok && target?.role === "document" && typeof event.args.ref === "string")
+          return false;
+        const { ref: _ref, ...args } = event.args;
         const key = JSON.stringify([
           event.actor,
           event.step,
           event.view,
           event.tool,
-          event.target,
-          event.args,
+          target?.role,
+          target?.name,
+          target?.label,
+          args,
         ]);
         if (!event.ok) return !successes.has(key);
         successes.add(key);

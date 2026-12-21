@@ -151,7 +151,9 @@ export class RunAdapter {
               ? [
                   {
                     index: i + 1,
-                    description: text(f.title ?? f.description),
+                    description: f.title
+                      ? text(f.title) + " — " + text(f.description)
+                      : text(f.description),
                   },
                 ]
               : []

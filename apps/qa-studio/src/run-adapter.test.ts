@@ -472,6 +472,20 @@ it("exports a selected failed step through the authorized Studio adapter", async
   ).rejects.toThrow("accessible");
   const path = join(root, "runs/checkout/run.json");
   const stored = JSON.parse(await readFile(path, "utf8"));
+  stored.findings = [
+    {
+      category: "functional",
+      severity: "high",
+      title: "Checkout",
+      description: "Receipt is missing",
+      eventSeqs: [],
+      shots: [],
+    },
+  ];
+  await writeFile(path, JSON.stringify(stored));
+  expect(await adapter.detail(context, "checkout")).toMatchObject({
+    data: { findings: [{ index: 1, description: "Checkout — Receipt is missing" }] },
+  });
   stored.run.metadata.artifactScan = { status: "secret-leak", files: {}, findings: [] };
   await writeFile(path, JSON.stringify(stored));
   await expect(adapter.draft(context, "checkout", query)).rejects.toMatchObject({

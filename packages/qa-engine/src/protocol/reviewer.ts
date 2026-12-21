@@ -4,6 +4,7 @@ import { evidenceBundleSchema } from "./evidence";
 
 export const REVIEW_ITEMS = ["do", "evidence", "wait", "scope", "other"] as const;
 const references = {
+  // Empty when the producer has no corresponding committed event.
   eventSeqs: z.array(z.number().int().positive()).max(128),
   shots: z.array(z.string().min(1).max(1024)).max(32),
 };
@@ -30,6 +31,7 @@ export const reviewerFindingSchema = z.strictObject({
 export const findingSchema = reviewerFindingSchema.extend({
   actor: idSchema.optional(),
   step: idSchema.optional(),
+  // Use scope for activity outside the task; classify product defects by their specific category.
   category: z.enum([
     "scope",
     "functional",
@@ -39,16 +41,20 @@ export const findingSchema = reviewerFindingSchema.extend({
     "content",
     "other",
   ]),
+  // Short display heading; description records the observed behavior in detail.
   title: z.string().trim().min(1).max(400).optional(),
+  // Clip bounds use the same millisecond clock as run event t; view selects the recording.
   replay: z
     .strictObject({
-      view: idSchema.optional(),
+      view: idSchema,
       from: z.number().int().nonnegative(),
       to: z.number().int().nonnegative(),
     })
     .refine(({ from, to }) => from <= to)
     .optional(),
-  fingerprint: z.string().min(1).optional(),
+  // Producer-defined deduplication key within a run (e.g. hash the page path and semantic target,
+  // or normalized title when no target exists). No cross-run uniqueness is implied.
+  fingerprint: z.string().min(1).max(128).optional(),
 });
 export const reviewEvidenceSchema = z.strictObject({
   target: z.string().min(1).max(2048),

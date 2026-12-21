@@ -6,13 +6,20 @@ import { assertDirectory } from "./adapters/local-files";
 import { FileRunStore } from "./adapters/file-run-store";
 import { artifactScanSchema, scanRunArtifacts } from "./artifact-scan";
 
+class RescanRequired extends Error {}
+
 export async function verifyScannedFiles(
   root: string,
   id: string,
   files: Record<string, string>,
-  redactor: SecretRedactor
+  redactor: SecretRedactor,
+  findingsSha256: string | undefined
 ) {
+  if (!findingsSha256)
+    throw new RescanRequired("Missing findings digest. Rescan the run before publishing");
   const current = await scanRunArtifacts(root, id, redactor);
+  if (current.findingsSha256 !== findingsSha256)
+    throw new RescanRequired("Findings changed. Rescan the run before publishing");
   if (current.status !== "passed" || !isDeepStrictEqual(current.files, files))
     throw new Error("Artifact scan no longer matches run files");
 }
@@ -35,9 +42,17 @@ export async function assertPublishableRuns(
       const receipt = artifactScanSchema.safeParse(run?.run.metadata?.artifactScan);
       if (!receipt.success || receipt.data.status !== "passed")
         throw new Error("Missing passing secret scan");
-      await verifyScannedFiles(root, entry.name, receipt.data.files, redactor);
+      await verifyScannedFiles(
+        root,
+        entry.name,
+        receipt.data.files,
+        redactor,
+        receipt.data.findingsSha256
+      );
     }
-  } catch {
+  } catch (error) {
+    if (error instanceof RescanRequired) throw error;
+    // eslint-disable-next-line preserve-caught-error -- Underlying file errors can expose private artifact names.
     throw new Error("Artifact publication check failed; upload blocked");
   }
 }

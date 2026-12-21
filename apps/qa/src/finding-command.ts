@@ -68,6 +68,8 @@ export async function findingCommand(
   const run = await reader.readRun(runId, !!options.github);
   if (options.github && (!run.shareable || !run.scannedFiles))
     throw new Error("GitHub publication requires a passing artifact scan");
+  if (options.github && !run.verifiedFindingsSha256)
+    throw new Error("Missing or mismatched findings digest. Rescan the run before publishing");
   const draft = findingDraft(
     run,
     options.finding
@@ -83,14 +85,23 @@ export async function findingCommand(
   if (options.github)
     process.stderr.write("Review hostnames and paths for private links before sharing.\n");
   if (options.github && (await approve(options.github))) {
-    const latest = await reader.readMetadata(runId);
+    const latest = await reader.readMetadata(runId, true);
     if (
       !latest.shareable ||
       !latest.scannedFiles ||
+      latest.verifiedFindingsSha256 !== run.verifiedFindingsSha256 ||
       !isDeepStrictEqual(latest.scannedFiles, run.scannedFiles)
     )
-      throw new Error("Artifact scan changed after preview. Review the draft again");
-    await verifyScannedFiles(options.root, runId, latest.scannedFiles, new SecretRedactor());
+      throw new Error(
+        "Artifact scan changed after preview. Rescan the run and review the draft again"
+      );
+    await verifyScannedFiles(
+      options.root,
+      runId,
+      latest.scannedFiles,
+      new SecretRedactor(),
+      run.verifiedFindingsSha256
+    );
     console.log(await provider.openIssue(options.github, { title: draft.title, body: draft.body }));
   }
 }

@@ -9,6 +9,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { parse } from "yaml";
 import { SecretRedactor, type AgentRuntime, type AgentEvent } from "@corvo/qa-engine";
 import {
+  findingSchema,
   toolResultSchema,
   type Condition,
   type JsonObject,
@@ -612,14 +613,29 @@ it("starts in the failing view and records successful keyboard, select and navig
     3,
     0,
     { ...action, view: "admin", target: { layer: "semantic", name: "Private admin" } },
-    { ...action, ok: false, target: { layer: "semantic", name: "Retry" } },
+    {
+      ...action,
+      ok: false,
+      args: { ref: "first" },
+      target: { layer: "semantic", name: "Retry", crop: "first.png", ref: "first" },
+    },
+    {
+      ...action,
+      ok: false,
+      args: { ref: "expired" },
+      target: { layer: "semantic", role: "document", name: "https://fixture.invalid/" },
+    },
     { ...action, tool: "web_press", args: { key: "Enter" } },
     { ...action, tool: "web_select", args: { values: ["Blue"] } },
     { ...action, tool: "web_goto", args: { url: "https://fixture.invalid/shop#/cart" } }
   );
   const draft = (format: "flow" | "issue") => findingDraft(run, { step: "read" }, format).body;
   expect(() => draft("flow")).toThrow("multiple views");
+  expect(parse(findingDraft(run, { finding: 1 }, "flow").body).steps[0].do).toBe(
+    "Read the order receipt"
+  );
   const markdown = draft("issue");
+  expect(markdown).not.toContain("click https");
   expect(markdown).toContain("\\[admin\\] click Private admin");
   expect(markdown).toContain("\\[web\\] click Retry \\(failed\\)");
   run.projection.events.splice(3, 1);
@@ -628,7 +644,11 @@ it("starts in the failing view and records successful keyboard, select and navig
   expect(flow.steps[0].do).toBe(
     "click Retry (failed)\npress Receipt Enter\nselect Receipt Blue\nNavigate to /shop using route #/cart\nclick Receipt"
   );
-  run.projection.events.splice(4, 0, { ...action, target: { layer: "semantic", name: "Retry" } });
+  run.projection.events.splice(4, 0, {
+    ...action,
+    args: { ref: "retry" },
+    target: { layer: "semantic", name: "Retry", crop: "second.png", ref: "second" },
+  });
   expect(parse(draft("flow")).steps[0].do).not.toContain("(failed)");
 });
 
@@ -715,7 +735,13 @@ it("masks private key blocks, credential assignments, escaped JSON and relative 
     "-----BEGIN PRIVATE KEY-----\nfake-private",
   ])
     expect(redactor.shareableText(value)).toContain("[redacted]");
-  for (const path of ["/callback?code=fake-private", "GET /orders?key=fake-private"])
+  for (const path of [
+    "/callback?code=fake-private",
+    "GET /orders?key=fake-private",
+    "`/callback?code=fake-private",
+    "[/callback?code=fake-private",
+    "link:/callback?code=fake-private",
+  ])
     expect(redactor.shareableText(path)).toBe(path.split("?")[0]);
   expect(
     redactor.shareableText("-----BEGIN PRIVATE KEY-----\nfake-private\n-----END PRIVATE KEY-----")
@@ -735,6 +761,9 @@ it("preserves individual finding indexes and imports exploration metadata indepe
     fingerprint: "synthetic",
     title: "Receipt Bearer fake-title",
   };
+  expect(findingSchema.safeParse({ ...base, replay: { from: 0, to: 10 } }).success).toBe(false);
+  expect(findingSchema.safeParse({ ...base, fingerprint: "x".repeat(129) }).success).toBe(false);
+  expect(findingSchema.safeParse({ ...base, fingerprint: "x".repeat(128) }).success).toBe(true);
   const categories = [
     "functional",
     "usability",
@@ -853,5 +882,52 @@ it("checks the event bytes before preview and all artifact hashes at publication
       return true;
     })
   ).rejects.toThrow("changed after preview");
+  expect(provider.openIssue).not.toHaveBeenCalled();
+});
+
+it("keeps short inferred inputs out of the action without replacing digits in links and checks", async () => {
+  const { run } = await fixture();
+  run.run.id = "run1";
+  const action = run.projection.events.find((e) => e.kind === "action")!;
+  const check = run.projection.events.find((e) => e.kind === "expect_result")!;
+  check.condition = { type: "web.visible", text: "1 order" };
+  for (const [tool, args] of [
+    ["web_fill", { value: "1" }],
+    ["web_select", { values: ["1"] }],
+  ] as const) {
+    const evt = { ...action, target: undefined, tool, args: { ...args } as JsonObject };
+    run.projection.events.unshift(evt);
+    expect(findingDraft(run, { step: "read" }, "issue").body).toContain("runs/run1/report.html");
+    const flow = parse(findingDraft(run, { step: "read" }, "flow").body);
+    expect(flow.steps[0].expect[0]["web.visible"].text).toBe("1 order");
+    expect(flow.steps[0].do).not.toContain("1");
+    run.projection.events.shift();
+  }
+});
+
+it("requires a current findings digest before preview and after approval", async () => {
+  const { root } = await fixture();
+  const path = join(root, "runs/receipt/run.json");
+  const original = await readFile(path, "utf8");
+  const provider = { openIssue: vi.fn() },
+    approve = vi.fn(async () => true);
+  const opts = { root, finding: "1", github: "fixture/test", format: "issue" as const };
+  const record = JSON.parse(original);
+  delete record.run.metadata.artifactScan.findingsSha256;
+  await writeFile(path, JSON.stringify(record));
+  await expect(findingCommand("receipt", opts, provider, approve)).rejects.toThrow("Rescan");
+  const changed = JSON.parse(original);
+  changed.findings[0].description = "Changed after scan";
+  await writeFile(path, JSON.stringify(changed));
+  await expect(findingCommand("receipt", opts, provider, approve)).rejects.toThrow("Rescan");
+  expect(approve).not.toHaveBeenCalled();
+  await writeFile(path, original);
+  vi.spyOn(process.stderr, "write").mockReturnValue(true);
+  await expect(
+    findingCommand("receipt", opts, provider, async () => {
+      await writeFile(path, JSON.stringify(changed));
+      return true;
+    })
+  ).rejects.toThrow("Rescan");
   expect(provider.openIssue).not.toHaveBeenCalled();
 });

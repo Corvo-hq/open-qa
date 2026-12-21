@@ -18,11 +18,12 @@ await assertPublishableRuns(qaRoot, secrets);
 `assertPublishableRuns(root: string, secrets: Iterable<string>): Promise<void>`
 checks every run under `<root>/runs`. It requires a valid passing artifact scan
 receipt, rescans current artifacts using the caller's additional secret values,
-and compares file digests with the receipt. A missing/failed receipt, changed,
+and compares both file digests and the stored findings digest with the receipt. A missing/failed receipt, changed,
 added or deleted artifact, newly recognized secret, or unreadable run rejects.
 It checks encoded/split secrets using the same scanner as run completion.
-Failures throw only `Artifact publication check failed; upload blocked`, without
-raw paths, file contents, parser details or a nested cause. The function does not
+A missing or mismatched findings digest requests a rescan. Other failures throw
+`Artifact publication check failed; upload blocked`. Errors omit
+raw paths, file contents, parser details and nested causes. The function does not
 log or write files. Do not print the supplied secrets in caller diagnostics.
 
 The caller must supply every secret that could appear in artifacts, including

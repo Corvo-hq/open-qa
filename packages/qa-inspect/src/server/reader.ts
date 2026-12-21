@@ -51,6 +51,13 @@ export class RunReadError extends Error {
 function decode(bytes: Buffer): unknown {
   return JSON.parse(bytes.toString("utf8")) as unknown;
 }
+// Hash the stored finding values before schema parsing can strip fields or substitute nulls.
+export function findingsDigest(record: unknown) {
+  const { findings } = z.object({ findings: z.unknown() }).parse(record);
+  return createHash("sha256")
+    .update(JSON.stringify(findings ?? []))
+    .digest("hex");
+}
 function pageLimit(limit: number) {
   if (!Number.isInteger(limit) || limit < 1 || limit > 1000)
     throw new Error("Page limit must be between 1 and 1000");
@@ -67,12 +74,11 @@ export class FileRunReader {
     if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(id)) throw new Error("Invalid run ID");
     return `runs/${id}`;
   }
-  async readMetadata(id: string) {
+  async readMetadata(id: string, verifyFindings = false) {
     const directory = this.directory(id);
     try {
-      const stored = metadataSchema.parse(
-        decode(await this.files.read(`${directory}/run.json`, 1024 * 1024))
-      );
+      const raw = decode(await this.files.read(`${directory}/run.json`, 1024 * 1024));
+      const stored = metadataSchema.parse(raw);
       if (stored.run.id !== id) throw new RunReadError();
       const { metadata, ...run } = stored.run;
       const executionSnapshot = readExecutionSnapshot(metadata?.executionSnapshot);
@@ -89,6 +95,13 @@ export class FileRunReader {
       const scan = artifactScanSchema.safeParse(metadata?.artifactScan);
       return {
         findings: stored.findings,
+        verifiedFindingsSha256:
+          verifyFindings &&
+          scan.success &&
+          scan.data.findingsSha256 &&
+          findingsDigest(raw) === scan.data.findingsSha256
+            ? scan.data.findingsSha256
+            : undefined,
         scannedFiles: scan.success ? scan.data.files : undefined,
         shareable: scan.success && scan.data.status === "passed" && !scan.data.findings.length,
         secretScanFailed: z
@@ -178,7 +191,7 @@ export class FileRunReader {
     }
   }
   async readRun(id: string, verifyReceipt = false) {
-    const metadata = await this.readMetadata(id);
+    const metadata = await this.readMetadata(id, verifyReceipt);
     // One metadata snapshot defines the committed prefix, even during a live append.
     const { events, sha256 } = await this.readCommitted(
       id,

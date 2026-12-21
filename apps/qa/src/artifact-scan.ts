@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { lstat, open, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
+import { findingsDigest } from "@corvo/qa-inspect/server";
 import { SecretRedactor } from "@corvo/qa-engine";
 import type { ArtifactScan } from "@corvo/qa-engine/protocol";
 import { assertDirectory, noFollowRead, runDirectory } from "./adapters/local-files";
@@ -98,7 +99,11 @@ export async function scanRunArtifacts(
     else if (/\.(json|ndjson)(\.gz)?$/i.test(file)) {
       if (/\.ndjson(\.gz)?$/i.test(file)) {
         for (const line of text.split("\n")) if (line.trim()) strings(JSON.parse(line), file);
-      } else strings(JSON.parse(text), file);
+      } else {
+        const parsed = JSON.parse(text);
+        strings(parsed, file);
+        if (file === "run.json") result.findingsSha256 = findingsDigest(parsed);
+      }
     }
   }
   async function walk(relative: string) {

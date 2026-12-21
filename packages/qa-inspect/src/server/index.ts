@@ -1,4 +1,4 @@
-export { FileRunReader, RunReadError } from "./reader";
+export { FileRunReader, RunReadError, findingsDigest } from "./reader";
 export { readClassificationHistory, type ClassificationHistory } from "./classification";
 export { readArtifact, hasCode, ArtifactReader } from "./files";
 export { ReplayReader } from "./replay";
