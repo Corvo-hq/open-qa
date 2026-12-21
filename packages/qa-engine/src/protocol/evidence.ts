@@ -60,3 +60,16 @@ export const evidenceBundleSchema = z.strictObject({
 export type EvidenceBundle = z.infer<typeof evidenceBundleSchema>;
 export type CaptureEvidenceRequest = z.infer<typeof captureEvidenceRequestSchema>;
 export type CaptureEvidenceResponse = z.infer<typeof captureEvidenceResponseSchema>;
+
+export const artifactScanSchema = z.object({
+  findingsSha256: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
+  status: z.enum(["passed", "secret-leak"]),
+  files: z.record(z.string(), z.string()),
+  findings: z.array(
+    z.object({ file: z.string(), reason: z.enum(["known-secret", "unscannable"]) })
+  ),
+});
+export type ArtifactScan = z.infer<typeof artifactScanSchema>;

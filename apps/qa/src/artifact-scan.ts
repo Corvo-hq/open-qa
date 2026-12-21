@@ -2,18 +2,12 @@ import { createHash } from "node:crypto";
 import { lstat, open, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
+import { findingsDigest } from "@corvo/qa-inspect/server";
 import { SecretRedactor } from "@corvo/qa-engine";
-import { z } from "zod";
+import type { ArtifactScan } from "@corvo/qa-engine/protocol";
 import { assertDirectory, noFollowRead, runDirectory } from "./adapters/local-files";
 
-export const artifactScanSchema = z.object({
-  status: z.enum(["passed", "secret-leak"]),
-  files: z.record(z.string(), z.string()),
-  findings: z.array(
-    z.object({ file: z.string(), reason: z.enum(["known-secret", "unscannable"]) })
-  ),
-});
-export type ArtifactScan = z.infer<typeof artifactScanSchema>;
+export { artifactScanSchema, type ArtifactScan } from "@corvo/qa-engine/protocol";
 const MAX_FILE = 64 * 1024 * 1024;
 const MAX_TOTAL = 256 * 1024 * 1024;
 
@@ -105,7 +99,11 @@ export async function scanRunArtifacts(
     else if (/\.(json|ndjson)(\.gz)?$/i.test(file)) {
       if (/\.ndjson(\.gz)?$/i.test(file)) {
         for (const line of text.split("\n")) if (line.trim()) strings(JSON.parse(line), file);
-      } else strings(JSON.parse(text), file);
+      } else {
+        const parsed = JSON.parse(text);
+        strings(parsed, file);
+        if (file === "run.json") result.findingsSha256 = findingsDigest(parsed);
+      }
     }
   }
   async function walk(relative: string) {

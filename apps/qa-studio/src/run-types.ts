@@ -13,6 +13,7 @@ export type RunDetail = {
     prerequisites: string[];
     actors: string[];
   } | null;
+  findings?: { index: number; description: string }[];
   startedAt: number;
   timeZone: string;
   status: RunProjection["status"];
@@ -45,6 +46,7 @@ export type RunDetail = {
     end: number | null;
     failure: number | null;
     failureView: string | null;
+    judgeFailed?: boolean;
     status: RunProjection["steps"][number]["status"];
     reason: string | null;
   }[];

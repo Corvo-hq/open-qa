@@ -217,3 +217,15 @@ it("only shares bytes covered by a passing scan and blocks subsequent changes", 
   await writeFile(join(directory, "report.html"), secret);
   await expect(artifacts.signedUrl("r1", "report.html", 1)).rejects.toThrow("changed");
 });
+
+it("scans an external run that omitted the empty findings list", async () => {
+  const { root, directory, redactor } = await fixture();
+  const before = await scanRunArtifacts(root, "r1", redactor);
+  const path = join(directory, "run.json");
+  const record = JSON.parse(await readFile(path, "utf8"));
+  delete record.findings;
+  await writeFile(path, JSON.stringify(record));
+  const after = await scanRunArtifacts(root, "r1", redactor);
+  expect(after.status).toBe("passed");
+  expect(after.findingsSha256).toBe(before.findingsSha256);
+});

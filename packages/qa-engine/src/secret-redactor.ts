@@ -1,6 +1,7 @@
 import { providerKeyPattern } from "./model-settings";
 import { actionTargetSchema, runPhaseSchema, verdictSchema } from "./protocol/common";
 import { browserCloseReasonSchema, browserIsolationSchema } from "./protocol/web";
+import { findingSchema } from "./protocol/reviewer";
 import { leaseFailureSchema, runEventSchema } from "./protocol/events";
 
 const providerKeys = new RegExp(providerKeyPattern.source, "g");
@@ -19,7 +20,7 @@ const PROTOCOL_FIELDS = new Map<string, ReadonlySet<string>>([
     new Set(["passed", "failed", "completed", "incomplete", "skipped", "pass", "fail", "unknown"]),
   ],
   ["item", new Set(["do", "evidence", "wait", "scope", "other"])],
-  ["category", new Set(["scope", "other"])],
+  ["category", new Set(findingSchema.shape.category.options)],
   ["severity", new Set(["low", "medium", "high"])],
   ["failureType", new Set(["agent"])],
   ["originalVerdict", new Set(verdictSchema.options)],
@@ -85,6 +86,41 @@ export class SecretRedactor {
   }
   text(value: string): string {
     return value.replace(this.pattern, () => this.replacement);
+  }
+  /** Additional masking for free text shared outside a run. */
+  shareableText(value: string): string {
+    return this.text(value)
+      .replace(/[a-z][a-z\d+.-]*:\/\/[^\s<>"'`]+/gi, (match) => {
+        try {
+          const url = new URL(match);
+          return url.protocol === "http:" || url.protocol === "https:"
+            ? url.origin + url.pathname
+            : "[URL omitted]";
+        } catch {
+          return "[URL omitted]";
+        }
+      })
+      .replace(/(^|[\s("'`[=:])((?:\.{0,2}\/)[^\s?#<>"'`]*)[?#][^\s<>"'`]*/g, "$1$2")
+      .replace(
+        /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
+        "[redacted]"
+      )
+      .replace(
+        /\b(?:sk-[a-z\d_-]{10,}|gh[pousr]_[a-z\d_]+|github_pat_[a-z\d_]+|xox[baprs]-[a-z\d-]+|(?:AKIA|ASIA)[A-Z\d]{16}|eyJ[\w-]+\.eyJ[\w-]+\.[\w-]+)/gi,
+        "[redacted]"
+      )
+      .replace(/\b(?:bearer|basic)\s+[\w.+=/-]+/gi, "[redacted]")
+      .replace(
+        /\b[\w-]*(?:authorization|cookie|password|passwd|api[_-]?key|token|secret(?:[_-]?(?:access[_-]?)?key)?|private[_-]?key|session[_-]?id)\\*["']?\s*[:=].*$/gim,
+        "[redacted]"
+      )
+      .replace(/[\p{Cc}\p{Cf}]+/gu, " ")
+      .trim();
+  }
+  static sensitiveField(name: string) {
+    return /password|passwd|passcode|(?:^|[^a-z])(?:pin|otp)(?:$|[^a-z])|verification[_ -]?code|one[_ -]?time[_ -]?(?:password|code)|密[碼码]|[驗验][證证][碼码]|口令|動態碼|动态码|secret|token|api[_ -]?key|cookie|authorization|session[_ -]?id/i.test(
+      name
+    );
   }
   stream() {
     let pending = "";
