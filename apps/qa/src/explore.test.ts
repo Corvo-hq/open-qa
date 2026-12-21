@@ -1,3 +1,5 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { mkdtemp, readFile, rm, writeFile, stat } from "node:fs/promises";
@@ -23,6 +25,29 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
+async function mcpCall(
+  mcp: { url: string; token: string },
+  tool: string,
+  args: Record<string, unknown>
+) {
+  const res = await fetch(mcp.url, {
+    method: "POST",
+    headers: {
+      authorization: "Bearer " + mcp.token,
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: tool, arguments: { view: "page", ...args } },
+    }),
+  });
+  const body = await res.json();
+  return toolResultSchema.parse(JSON.parse(body.result.content[0].text));
+}
+
 it.each(["steps", "time", "completed"] as const)(
   "retains the observed UI failure and replay when exploration ends with %s",
   async (ending) => {
@@ -44,24 +69,7 @@ it.each(["steps", "time", "completed"] as const)(
         id: "fake",
         async start({ system, mcp }) {
           expect(system).toContain("first-time user");
-          async function call(tool: string, args: Record<string, unknown>) {
-            const res = await fetch(mcp.url, {
-              method: "POST",
-              headers: {
-                authorization: "Bearer " + mcp.token,
-                "content-type": "application/json",
-                accept: "application/json, text/event-stream",
-              },
-              body: JSON.stringify({
-                jsonrpc: "2.0",
-                id: 1,
-                method: "tools/call",
-                params: { name: tool, arguments: { view: "page", ...args } },
-              }),
-            });
-            const body = await res.json();
-            return toolResultSchema.parse(JSON.parse(body.result.content[0].text));
-          }
+          const call = mcpCall.bind(null, mcp);
           return {
             close: async () => {},
             async *turn(mission) {
@@ -85,9 +93,9 @@ it.each(["steps", "time", "completed"] as const)(
                 title: "Show schedule does nothing",
                 category: "functional",
                 severity: "medium",
-                steps: ["Open workshop help", "Click Show schedule"],
+                reproductionSteps: ["Open workshop help", "Click Show schedule"],
                 expected: "A schedule appears",
-                actual: "The help page remains unchanged",
+                description: "The help page remains unchanged",
               };
               expect(await call("report_finding", finding)).toMatchObject({ ok: true });
               await call("report_finding", { ...finding, title: "SHOW  SCHEDULE DOES NOTHING" });
@@ -103,9 +111,9 @@ it.each(["steps", "time", "completed"] as const)(
               await call("report_finding", {
                 ...finding,
                 title: "Help guide is missing",
-                steps: ["Open workshop help", "Follow Read the guide"],
+                reproductionSteps: ["Open workshop help", "Follow Read the guide"],
                 expected: "The guide opens",
-                actual: "Guide not found",
+                description: "Guide not found",
               });
               if (ending === "time") deadline.abort();
               yield { kind: "turn_end", reason: "done" };
@@ -122,32 +130,32 @@ it.each(["steps", "time", "completed"] as const)(
       const [finding] = result.findings;
       expect(finding).toMatchObject({
         title: "Show schedule does nothing",
-        view: "page",
-        shot: expect.any(String),
+        replay: { view: "page" },
+        shots: [expect.any(String)],
       });
       const reader = new FileRunReader(root);
       const run = await reader.readRun(result.runId);
       const guideFinding = result.findings[1]!;
       expect(
         run.projection.events.some(
-          (e) => e.kind === "network" && e.status === 404 && guideFinding.events.includes(e.seq)
+          (e) => e.kind === "network" && e.status === 404 && guideFinding.eventSeqs.includes(e.seq)
         )
       ).toBe(true);
       expect(run.result).toBeNull();
       expect(run.projection.verdict).toBeNull();
       expect(run.projection.status.status).toBe("explored");
-      expect(run.exploration?.findings).toEqual(result.findings);
-      const evidence = run.projection.events.filter((e) => finding!.events.includes(e.seq));
+      expect(run.findings).toEqual(result.findings);
+      const evidence = run.projection.events.filter((e) => finding!.eventSeqs.includes(e.seq));
       expect(evidence.some((e) => e.kind === "action" && e.tool === "web_click")).toBe(true);
       expect(evidence.some((e) => e.kind === "network")).toBe(true);
       expect(
         evidence.some((e) => e.kind === "console" && e.text.includes("Schedule unavailable"))
       ).toBe(true);
-      expect(evidence.at(-1)?.t).toBe(finding!.t);
-      expect(finding!.replay.from).toBeLessThan(finding!.t);
-      expect(finding!.replay.to).toBe(finding!.t);
+      expect(evidence.at(-1)?.t).toBe(finding!.replay!.to);
+      expect(finding!.replay!.from).toBeLessThan(finding!.replay!.to);
+
       const dir = join(root, "runs", result.runId, "stage");
-      expect((await stat(join(dir, finding!.shot!))).size).toBeGreaterThan(0);
+      expect((await stat(join(dir, finding!.shots[0]!))).size).toBeGreaterThan(0);
       expect(
         JSON.parse(await readFile(join(dir, "manifest.json"), "utf8")).views[0].segments.length
       ).toBeGreaterThan(0);
@@ -246,50 +254,151 @@ it("rejects scope expansion and a starting URL that leaves the target", async ()
   }
 });
 
-it("applies the read-only stage policy to protected exploration targets", async () => {
-  const methods: string[] = [];
-  let ready!: () => void;
-  const finished = new Promise<void>((resolve) => {
-    ready = resolve;
-  });
-  const server = createServer((req, res) => {
-    methods.push(req.method!);
-    res.setHeader("content-type", "text/html");
-    if (req.url === "/workshop-help")
-      res.end(
-        '<h1>Help</h1><script>fetch("/save",{method:"POST"}).catch(()=>{}).finally(()=>fetch("/ready"))</script>'
+it.each([true, false])(
+  "keeps the recording usable after a denied navigation (protected target %s)",
+  async (protectedTarget) => {
+    const methods: string[] = [];
+    let ready!: () => void;
+    const finished = new Promise<void>((resolve) => {
+      ready = resolve;
+    });
+    const server = createServer((req, res) => {
+      methods.push(req.method!);
+      res.setHeader("content-type", "text/html");
+      if (req.url === "/workshop-help")
+        res.end(
+          '<h1>Help</h1><a href="http://outside.invalid/">Outside</a><a href="/redirect">Redirect</a><form action="/save" method="post"><button>Save</button></form><script>fetch("/save",{method:"POST"}).catch(()=>{}).finally(()=>fetch("/ready"))</script>'
+        );
+      else if (req.url === "/redirect") {
+        res.writeHead(302, { location: "http://outside.invalid/" }).end();
+      } else {
+        res.end();
+        if (req.url === "/ready") ready();
+      }
+    });
+    try {
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      const url = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
+      await writeFile(
+        join(root, "config.yaml"),
+        JSON.stringify({
+          targets: { preview: { url, allow: ["127.0.0.1"], prodSafeOnly: protectedTarget } },
+        })
       );
-    else {
-      res.end();
-      if (req.url === "/ready") ready();
+      const file = join(root, "locked.yaml");
+      await writeFile(
+        file,
+        JSON.stringify({
+          name: "Help",
+          mission: "Check controls",
+          readOnly: !protectedTarget,
+          startPath: "/workshop-help",
+        })
+      );
+      const report = await explore(file, {
+        root,
+        target: "preview",
+        runtime: {
+          id: "fake",
+          async start({ mcp, system }) {
+            expect(system).toContain("QA blocks writes");
+            return {
+              async close() {},
+              async *turn() {
+                await finished;
+                for (const label of ["Outside", "Save", "Redirect"]) {
+                  const snapshot = await mcpCall(mcp, "view_snapshot", {});
+                  expect(snapshot.ok).toBe(true);
+                  const ref =
+                    snapshot.ok &&
+                    String(snapshot.data.text).match(new RegExp(label + '".*?ref=(e\\d+)'))?.[1];
+                  expect(ref).toBeTruthy();
+                  expect(await mcpCall(mcp, "web_click", { ref })).toMatchObject({
+                    ok: false,
+                    error: { code: "url_forbidden" },
+                  });
+                  expect(await mcpCall(mcp, "view_text", {})).toMatchObject({
+                    ok: true,
+                    data: { text: expect.stringContaining("Help") },
+                  });
+                }
+                yield { kind: "turn_end", reason: "done" };
+              },
+            };
+          },
+        },
+      });
+      expect(report.stop).toBe("completed");
+      expect(new Set(methods)).toEqual(new Set(["GET"]));
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  },
+  30000
+);
+
+it.each(["SIGTERM", "SIGHUP", "SIGINT"] as const)(
+  "forwards %s to the running exploration",
+  async (sig) => {
+    const { createCli } = await import("./cli-program");
+    const saved = process.exitCode;
+    const out = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await createCli({
+        explore: async (_, options) => {
+          process.emit(sig, sig);
+          expect(options?.signal?.aborted).toBe(true);
+          return { runId: "fixture", finishedAt: 0, stop: "canceled", findings: [] };
+        },
+      }).parseAsync(["explore", "--charter", "Inspect help"], { from: "user" });
+      expect(process.exitCode).toBe(1);
+    } finally {
+      process.exitCode = saved;
+      out.mockRestore();
+    }
+  }
+);
+
+it("preserves findings and the replay when SIGINT reaches the terminal process group", async () => {
+  const app = await startApp();
+  await writeFile(
+    join(root, "config.yaml"),
+    JSON.stringify({ targets: { local: { url: app.url, allow: ["127.0.0.1"] } } })
+  );
+  const child = spawn(
+    process.execPath,
+    [
+      "--import",
+      import.meta.resolve("tsx"),
+      fileURLToPath(new URL("./testbed/explore-interrupt.fixture.ts", import.meta.url)),
+      "explore",
+      charter,
+      "--root",
+      root,
+    ],
+    { detached: true, stdio: ["ignore", "pipe", "pipe"] }
+  );
+  let sent = false,
+    output = "";
+  child.stdout.on("data", (chunk) => {
+    output += chunk;
+    if (!sent && output.includes("Finding recorded")) {
+      sent = true;
+      process.kill(-child.pid!, "SIGINT");
     }
   });
   try {
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const url = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
-    await writeFile(
-      join(root, "config.yaml"),
-      JSON.stringify({ targets: { preview: { url, allow: ["127.0.0.1"], prodSafeOnly: true } } })
-    );
-    const report = await explore(charter, {
-      root,
-      target: "preview",
-      runtime: {
-        id: "fake",
-        async start() {
-          return {
-            async close() {},
-            async *turn() {
-              await finished;
-              yield { kind: "turn_end", reason: "done" };
-            },
-          };
-        },
-      },
-    });
-    expect(report.stop).toBe("completed");
-    expect(new Set(methods)).toEqual(new Set(["GET"]));
+    expect(await once(child, "exit")).toEqual([1, null]);
+    expect(sent).toBe(true);
+    const [run] = await new FileRunStore(root).listRuns();
+    expect(run?.exploration?.stop).toBe("canceled");
+    expect(run!.findings[0]?.title).toBe("Missing guide");
+    expect(
+      (await stat(join(root, "runs", run!.run.id, "stage/manifest.json"))).size
+    ).toBeGreaterThan(0);
   } finally {
-    await new Promise<void>((resolve) => server.close(() => resolve()));
+    if (child.exitCode === null && child.signalCode === null && child.pid)
+      process.kill(-child.pid, "SIGKILL");
+    await app.close();
   }
 }, 30000);

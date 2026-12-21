@@ -151,11 +151,15 @@ export class FileRunStore implements RunStore {
     });
   }
 
-  async finishExploration(runId: string, exploration: Exploration) {
+  async finishExploration(runId: string, exploration: Exploration, findings: FileRun["findings"]) {
     await withRunLock(this.qaRoot, runId, async () => {
       const stored = await this.requireRun(runId);
       if (stored.result || stored.exploration) throw new Error(`Run is finished: ${runId}`);
-      await this.save(runId, { ...stored, exploration: explorationSchema.parse(exploration) });
+      await this.save(runId, {
+        ...stored,
+        exploration: explorationSchema.parse(exploration),
+        findings: z.array(findingSchema).parse(findings),
+      });
     });
   }
 

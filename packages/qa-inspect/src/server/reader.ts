@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import {
   explorationSchema,
+  findingSchema,
   readExecutionSnapshot,
   readResultTrace,
   runEventSchema,
@@ -16,6 +17,7 @@ import { hasCode, ArtifactReader, MAX_ARTIFACT_BYTES } from "./files";
 const number = z.number().safe().nonnegative();
 const metadataSchema = z.object({
   exploration: explorationSchema.optional(),
+  findings: z.array(findingSchema).default([]),
   classification: z.unknown().optional(),
   classificationLabels: z.unknown().optional(),
   run: z.object({
@@ -24,6 +26,7 @@ const metadataSchema = z.object({
     startedAt: number,
     metadata: z
       .object({
+        mode: z.unknown().optional(),
         target: z.unknown().optional(),
         executionSnapshot: z.unknown().optional(),
         resultTrace: z.unknown().optional(),
@@ -68,7 +71,7 @@ export class FileRunReader {
     const directory = this.directory(id);
     try {
       const stored = metadataSchema.parse(
-        decode(await this.files.read(`${directory}/run.json`, 1024 * 1024))
+        decode(await this.files.read(`${directory}/run.json`, 8 * 1024 * 1024))
       );
       if (stored.run.id !== id) throw new RunReadError();
       const { metadata, ...run } = stored.run;
@@ -85,6 +88,8 @@ export class FileRunReader {
             : null;
       return {
         target,
+        ...(metadata?.mode === "explore" && { mode: "explore" as const }),
+        findings: stored.findings,
         ...(stored.exploration && { exploration: stored.exploration }),
         run,
         eventIndex: stored.eventIndex,

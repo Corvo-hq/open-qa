@@ -249,6 +249,26 @@ describe.skipIf(!fixture)(integrationSuite, () => {
     ).rejects.toThrow();
     expect(await store.readFindings("invalid-review")).toEqual([]);
   });
+  it("round-trips an unscoped finding with structured replay evidence", async () => {
+    await store.createRun({ id: "unscoped", flow: "sample", startedAt: 0 });
+    const finding = {
+      title: "Guide missing",
+      category: "content" as const,
+      severity: "low" as const,
+      description: "Broken link",
+      expected: "Guide",
+      reproductionSteps: ["Follow link"],
+      fingerprint: "help-guide",
+      replay: { view: "page", from: 10, to: 20 },
+      eventSeqs: [1, 2],
+      shots: [],
+    };
+    await store.finishRun("unscoped", { verdict: "passed", finishedAt: 100, findings: [finding] });
+    expect(await store.readFindings("unscoped")).toEqual([finding]);
+    expect(
+      (await new PgQueries(db!, project).reportAttempts("unscoped", false))[0]?.findings
+    ).toEqual([finding]);
+  });
   it("stores findings across more than one reviewer batch", async () => {
     await store.createRun({ id: "batched-review", flow: "fake", startedAt: 0 });
     const findings = Array.from({ length: 33 }, (_, index) => ({
@@ -1003,7 +1023,7 @@ describe.skipIf(!fixture)(integrationSuite, () => {
       await db!.pool.query(`DROP DATABASE ${database}`);
     }
   });
-  it.each([0, 6, 13, 14, 15, 16, 17, 18])(
+  it.each([0, 6, 13, 14, 15, 16, 17, 18, 19])(
     "upgrades schema index %d additively and keeps its explicit-column writes working",
     async (lastMigration) => {
       const database = `upgrade_${randomUUID().replaceAll("-", "")}`;
@@ -1018,7 +1038,7 @@ describe.skipIf(!fixture)(integrationSuite, () => {
           await readFile(join(migrationsFolder, "meta/_journal.json"), "utf8")
         );
         const entries = journal.entries;
-        expect(entries.at(-1)).toMatchObject({ idx: 19, tag: "0019_trial_audit" });
+        expect(entries.at(-1)).toMatchObject({ idx: 20, tag: "0020_shared_finding_evidence" });
         expect(entries.at(-1).when).toBeGreaterThan(
           Math.max(...entries.slice(0, -1).map((entry: { when: number }) => entry.when))
         );

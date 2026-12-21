@@ -34,7 +34,7 @@ export async function readRuns(
     status: projectStatus({ exploration: exploration?.stop, verdict: result?.verdict }),
     target,
     duration: exploration
-      ? exploration.finishedAt - run.startedAt
+      ? Math.max(0, exploration.finishedAt - run.startedAt)
       : result && result.finishedAt >= run.startedAt
         ? result.finishedAt - run.startedAt
         : null,

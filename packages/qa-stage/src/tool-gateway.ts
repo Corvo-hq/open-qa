@@ -219,6 +219,7 @@ export class ToolGateway {
     }
   >();
   private exploreCalls = 0;
+  private reservedReports = 2;
   private readonly commands = new Map<string, RegisteredCommand>();
   private readonly queues = new Map<string, { tail: Promise<void>; depth: number }>();
   private readonly masking;
@@ -357,7 +358,11 @@ export class ToolGateway {
   };
 
   async call(session: ActorSession, name: string, raw: unknown): Promise<GatewayResult> {
-    if (this.options.exploreSteps !== undefined && ++this.exploreCalls > this.options.exploreSteps)
+    if (
+      this.options.exploreSteps !== undefined &&
+      ++this.exploreCalls > this.options.exploreSteps &&
+      (name !== "report_finding" || this.reservedReports-- <= 0)
+    )
       return {
         ok: false,
         ms: 0,
@@ -541,6 +546,8 @@ export class ToolGateway {
       ...(output?.evidence ? { data: output.evidence } : {}),
     };
     session.emit(event);
+    if (safeResult.ok && this.options.exploreSteps !== undefined)
+      safeResult.data.remainingSteps = Math.max(0, this.options.exploreSteps - this.exploreCalls);
     return { ...safeResult, ...(image ? { image } : {}) };
   }
 

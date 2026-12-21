@@ -1,79 +1,79 @@
 import { z } from "zod";
 import type { RunEvent } from "./events";
+import { findingSchema, type Finding } from "./reviewer";
 
 const line = z.string().trim().min(1).max(400);
-export const findingInputSchema = z.strictObject({
-  view: z.string().trim().min(1).max(128),
+export const findingInputSchema = findingSchema.pick({ severity: true, category: true }).extend({
+  view: z.string().min(1).max(128),
   title: line,
-  category: z.enum(["functional", "usability", "accessibility", "performance", "content", "other"]),
-  severity: z.enum(["low", "medium", "high"]),
-  steps: z.array(line).min(1).max(8),
+  reproductionSteps: z.array(line).min(1).max(8),
   expected: line,
-  actual: line,
+  description: line,
 });
 export const explorationSchema = z.strictObject({
   finishedAt: z.number().int().nonnegative(),
-  stop: z.enum(["completed", "steps", "time", "canceled", "error"]),
-  findings: z
-    .array(
-      findingInputSchema.extend({
-        seq: z.number().int().positive(),
-        t: z.number().int().nonnegative(),
-        replay: z.strictObject({
-          from: z.number().int().nonnegative(),
-          to: z.number().int().nonnegative(),
-        }),
-        shot: z.string().optional(),
-        events: z.array(z.number().int().positive()).max(32),
-      })
-    )
-    .max(64),
+  stop: z.enum(["completed", "steps", "time", "usd", "canceled", "error"]),
 });
 export type Exploration = z.infer<typeof explorationSchema>;
-
-/** References are supplied by the stage, never by the actor. */
-export function exploreFindings(events: readonly RunEvent[]): Exploration["findings"] {
-  const result: Exploration["findings"] = [];
-  const seen = new Set<string>();
+const severity = { low: 1, medium: 2, high: 3 };
+type Action = Extract<RunEvent, { kind: "action" }>;
+export function exploreFindings(events: readonly RunEvent[]): Finding[] {
+  const findings = new Map<string, Finding>();
+  const actions = new Map<string, Action>();
+  const paths = new Map<string, string>();
   for (const [index, event] of events.entries()) {
+    if (!event.view) continue;
+    if (event.kind === "view_opened") paths.set(event.view, new URL(event.url).pathname);
+    if (event.kind === "action" && event.tool.startsWith("web_")) actions.set(event.view, event);
     if (event.kind !== "action" || event.tool !== "report_finding" || !event.ok) continue;
     const parsed = findingInputSchema.safeParse(event.args);
     if (!parsed.success) continue;
-    const finding = parsed.data;
-    const key = JSON.stringify([
-      finding.view,
-      finding.category,
-      finding.title.normalize("NFKC").toLowerCase().replace(/\s+/g, " "),
+    const { view, ...input } = parsed.data;
+    const action = actions.get(view);
+    const target = action?.target;
+    const element =
+      target?.layer === "semantic" &&
+      target.role !== "document" &&
+      [target.role, target.name, target.label].filter(Boolean).join(" ");
+    const identity = element || input.title;
+    const fingerprint = JSON.stringify([
+      action?.data?.pagePath ?? paths.get(view) ?? "/",
+      identity
+        .normalize("NFKC")
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}]+/gu, " ")
+        .trim(),
     ]);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    const evidence: number[] = [];
-    let actionStart: number | undefined;
-    for (let i = index; i >= 0 && evidence.length < 32; i--) {
-      const previous = events[i]!;
-      if (event.t - previous.t > 30000) break;
-      if (
-        actionStart === undefined &&
-        previous.kind === "action" &&
-        previous.view === event.view &&
-        previous.tool.startsWith("web_")
-      ) {
-        actionStart = Math.max(0, event.t - 30000, previous.t - previous.ms);
-      }
-      if (
-        previous.view === event.view &&
-        ["action", "network", "console", "page_error", "web_evidence"].includes(previous.kind)
-      )
-        evidence.push(previous.seq);
+    const previous = findings.get(fingerprint);
+    if (previous) {
+      if (severity[input.severity] > severity[previous.severity])
+        previous.severity = input.severity;
+      continue;
     }
-    result.push({
-      ...finding,
-      seq: event.seq,
-      t: event.t,
-      replay: { from: actionStart ?? event.t, to: event.t },
-      ...(event.shot && { shot: event.shot }),
-      events: evidence.reverse(),
+    const seqs = new Set<number>([event.seq]);
+    if (action) seqs.add(action.seq);
+    for (let i = index - 1; i >= 0 && seqs.size < 32; i--) {
+      const e = events[i]!;
+      if (event.t - e.t > 30000) break;
+      if (
+        e.view === view &&
+        ["action", "console", "page_error", "web_evidence", "network"].includes(e.kind)
+      )
+        seqs.add(e.seq);
+    }
+    findings.set(fingerprint, {
+      ...input,
+      fingerprint,
+      actor: event.actor,
+      step: event.step,
+      replay: {
+        view,
+        from: Math.max(0, event.t - 30000, action ? action.t - action.ms : 0),
+        to: event.t,
+      },
+      eventSeqs: [...seqs].sort((a, b) => a - b),
+      shots: event.shot ? [event.shot] : [],
     });
   }
-  return result;
+  return [...findings.values()];
 }

@@ -15,6 +15,7 @@ import type {
 } from "@corvo/qa-engine/protocol";
 import { StageError, type DriverContext, type StageDrivers } from "./drivers";
 import {
+  deniedNavigations,
   assertPageUrl,
   assertWindowOrigin,
   installPagePolicy,
@@ -392,7 +393,10 @@ export class PageViews implements ViewDriver {
         else this.droppedViews++;
       }
       await this.lifecycle?.prepare(entry, parsed?.data);
+      const deniedBefore = deniedNavigations(page);
       await page.goto(url, { waitUntil: "domcontentloaded", signal: driver.signal });
+      if (deniedNavigations(page) > deniedBefore)
+        throw new StageError(403, "url_forbidden", "Navigation blocked by QA");
       if (request.type === "page")
         this.rememberState(
           await context.storageState().catch(() => ({ cookies: [], origins: [] }))

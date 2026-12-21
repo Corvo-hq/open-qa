@@ -398,10 +398,12 @@ export function RunDetailView({
             <Link2 />
             Copy link
           </Button>
-          <Button variant="ghost" disabled={downloading} onClick={() => void download()}>
-            <Download />
-            {downloading ? "Downloading…" : "Download report"}
-          </Button>
+          {!data.exploration && (
+            <Button variant="ghost" disabled={downloading} onClick={() => void download()}>
+              <Download />
+              {downloading ? "Downloading…" : "Download report"}
+            </Button>
+          )}
           {notice && (
             <p className="text-small" role="status">
               {notice}

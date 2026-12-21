@@ -868,8 +868,27 @@ it("charges concurrent and invalid calls before dispatch in exploration mode", a
   ]);
   expect(results).toMatchObject([
     { ok: false },
-    { ok: true },
+    { ok: true, data: { remainingSteps: 0 } },
     { ok: false, error: { code: "budget" } },
   ]);
   expect(events).toHaveLength(2);
+  const report = {
+    view: "a",
+    title: "No label",
+    category: "content",
+    severity: "low",
+    description: "Empty",
+    expected: "A label",
+    reproductionSteps: ["Open page"],
+  };
+  for (let i = 0; i < 2; i++)
+    expect(await gateway.call(session, "report_finding", report)).toMatchObject({
+      ok: true,
+      data: { remainingSteps: 0 },
+    });
+  expect(await gateway.call(session, "report_finding", report)).toMatchObject({
+    ok: false,
+    error: { code: "budget" },
+  });
+  expect(events).toHaveLength(4);
 });

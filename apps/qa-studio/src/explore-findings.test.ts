@@ -12,15 +12,15 @@ it("links each finding to its view and millisecond replay position", () => {
         findings: [
           {
             view: "page",
-            t: 4750,
+            hasShot: true,
             replay: { from: 4200, to: 4750 },
             seq: 8,
             title: "Schedule unavailable",
             category: "functional",
             severity: "medium",
-            steps: ["Click schedule"],
+            reproductionSteps: ["Click schedule"],
             expected: "Schedule appears",
-            actual: "Nothing happens",
+            description: "Nothing happens",
           },
         ],
       },
@@ -29,4 +29,5 @@ it("links each finding to its view and millisecond replay position", () => {
   expect(markup).toContain('href="/projects/fixture/runs/explore?t=4200&amp;view=page"');
   expect(markup).toContain("Schedule unavailable");
   expect(markup).toContain("Click schedule");
+  expect(markup).toContain('src="/api/projects/fixture/runs/explore/shot?seq=8&amp;side=after"');
 });

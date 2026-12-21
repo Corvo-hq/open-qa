@@ -1,3 +1,4 @@
+import { claudeModelCredentials } from "./claude-model-access";
 import { resolveAccessBinding } from "./access-binding";
 import { RunSetupError } from "./run-setup-error";
 import { isProtectedTarget } from "@corvo/qa-engine";
@@ -113,26 +114,7 @@ export async function runCommand(
   });
   if (modelAccess === "env" && runtimeId === "codex")
     throw new Error("Codex supports host subscription login only");
-  const modelCredentials =
-    modelAccess === "env"
-      ? {
-          mode: "env" as const,
-          env: Object.fromEntries(
-            ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"].flatMap((key) =>
-              process.env[key] ? [[key, process.env[key]!]] : []
-            )
-          ),
-        }
-      : undefined;
-  if (
-    modelCredentials &&
-    !adapters.credentials &&
-    !modelCredentials.env.ANTHROPIC_API_KEY &&
-    !modelCredentials.env.ANTHROPIC_AUTH_TOKEN
-  )
-    throw new Error(
-      "--model-access env requires ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN; host subscription tokens are not forwarded"
-    );
+  const modelCredentials = claudeModelCredentials(modelAccess, !!adapters.credentials);
   const cloud = placement === "e2b" ? e2bConfig(process.env) : undefined;
   const retries = options.retries ?? 1;
   if (retries !== 0 && retries !== 1) throw new Error("--retries must be 0 or 1 in P1");

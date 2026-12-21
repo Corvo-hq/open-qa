@@ -142,18 +142,24 @@ export class RunAdapter {
           ...(stored.exploration && {
             exploration: {
               stop: stored.exploration.stop,
-              findings: stored.exploration.findings.map((f) => ({
-                seq: f.seq,
-                title: text(f.title),
-                category: f.category,
-                severity: f.severity,
-                steps: f.steps.map(text),
-                expected: text(f.expected),
-                actual: text(f.actual),
-                t: f.t,
-                replay: f.replay,
-                view: f.view,
-              })),
+              findings: stored.findings.flatMap((f) =>
+                f.replay
+                  ? [
+                      {
+                        seq: f.eventSeqs.at(-1)!,
+                        title: text(f.title ?? f.description),
+                        category: f.category,
+                        severity: f.severity,
+                        reproductionSteps: (f.reproductionSteps ?? []).map(text),
+                        expected: text(f.expected ?? ""),
+                        description: text(f.description),
+                        replay: f.replay,
+                        view: f.replay.view,
+                        hasShot: f.shots.length > 0,
+                      },
+                    ]
+                  : []
+              ),
             },
           }),
           reason: p.reason ? text(p.reason) : null,
@@ -167,7 +173,7 @@ export class RunAdapter {
           }),
           target,
           runDuration: stored.exploration
-            ? stored.exploration.finishedAt - run.startedAt
+            ? Math.max(0, stored.exploration.finishedAt - run.startedAt)
             : result && result.finishedAt >= run.startedAt
               ? result.finishedAt - run.startedAt
               : null,
@@ -206,7 +212,10 @@ export class RunAdapter {
     await this.authorize(context, id);
     if (!seq || !/^\d{1,12}$/.test(seq) || (side !== "before" && side !== "after"))
       throw new Error("Screenshot unavailable");
-    const { projection } = await new FileRunReader(this.root).readRun(id);
+    const { projection, findings } = await new FileRunReader(this.root).readRun(id);
+    const finding =
+      side === "after" && findings.find((f) => f.replay && f.eventSeqs.at(-1) === Number(seq));
+    if (finding && finding.shots[0]) return readHealShot(this.root, id, finding.shots[0]);
     const heal = projection.heals.find((h) => h.seq === Number(seq));
     const path = side === "before" ? heal?.beforeShot : heal?.shot;
     if (!path) throw new Error("Screenshot unavailable");

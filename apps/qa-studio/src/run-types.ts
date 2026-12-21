@@ -5,7 +5,18 @@ export type RunDetail = {
   title: string;
   exploration?: {
     stop: Exploration["stop"];
-    findings: Array<Omit<Exploration["findings"][number], "events" | "shot">>;
+    findings: Array<{
+      seq: number;
+      title: string;
+      category: string;
+      severity: string;
+      reproductionSteps: string[];
+      expected: string;
+      description: string;
+      view: string;
+      replay: { from: number; to: number };
+      hasShot?: boolean;
+    }>;
   };
   acceptance?: ReturnType<typeof summarizeAcceptance>;
   testCase?: {

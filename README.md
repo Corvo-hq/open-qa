@@ -57,7 +57,7 @@ Wait for them to exit or release them before removing the lock.
 
 ## Exploratory web QA
 
-Run `pnpm qa explore .qa/charters/workshop.yaml` to explore a target within a time and tool-call budget. Open the run in Studio to inspect findings and replay the observed behavior. See the [charter format, API and scheduling example](apps/qa/docs/explore.md).
+Try the bundled fake-agent workshop with `pnpm --filter @corvo/qa exec vitest run src/explore.test.ts --maxWorkers=1` after installing Chromium. In a configured project, run `pnpm qa explore --charter "Find the workshop schedule" --target staging`. Open the run in Studio to inspect findings and replay the observed behavior. See the [charter format, API and scheduling example](apps/qa/docs/explore.md).
 
 ## Build, check and pack
 

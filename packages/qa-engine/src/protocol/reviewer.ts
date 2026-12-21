@@ -18,11 +18,30 @@ export const reviewCheckSchema = z.strictObject({
   ...references,
 });
 export const findingSchema = z.strictObject({
-  actor: idSchema,
-  step: idSchema,
-  category: z.enum(["scope", "other"]),
+  actor: idSchema.optional(),
+  step: idSchema.optional(),
+  title: z.string().trim().min(1).max(400).optional(),
+  category: z.enum([
+    "scope",
+    "functional",
+    "usability",
+    "accessibility",
+    "performance",
+    "content",
+    "other",
+  ]),
   severity: z.enum(["low", "medium", "high"]),
   description: z.string().min(1).max(4000),
+  reproductionSteps: z.array(z.string().trim().min(1).max(2000)).min(1).max(64).optional(),
+  expected: z.string().trim().min(1).max(2000).optional(),
+  replay: z
+    .strictObject({
+      view: idSchema,
+      from: z.number().int().nonnegative(),
+      to: z.number().int().nonnegative(),
+    })
+    .optional(),
+  fingerprint: z.string().min(1).optional(),
   ...references,
 });
 export const reviewEvidenceSchema = z.strictObject({

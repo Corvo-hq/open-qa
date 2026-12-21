@@ -38,8 +38,20 @@ const schema = z.object({
             usage: z.null(),
             // Recompute presentation from the recorded verdict rather than trusting stored CSS/copy.
             status: z
-              .object({ sources: z.object({ verdict: z.string().nullable() }) })
-              .transform((value) => projectStatus({ verdict: value.sources.verdict ?? undefined })),
+              .object({
+                sources: z.object({
+                  verdict: z.string().nullable(),
+                  exploration: z
+                    .enum(["completed", "steps", "usd", "time", "error", "canceled"])
+                    .optional(),
+                }),
+              })
+              .transform((value) =>
+                projectStatus({
+                  exploration: value.sources.exploration,
+                  verdict: value.sources.verdict ?? undefined,
+                })
+              ),
           })
         )
         .max(10000),

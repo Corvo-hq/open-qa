@@ -51,7 +51,11 @@ export function createCli(
     });
   }
   cli
-    .command("explore <charter>")
+    .command("explore [charter]")
+    .option("--charter <mission>", "Inline exploration mission")
+    .option("--usd <amount>", "Metered dollar budget", Number)
+    .option("--model <id>", "Model identifier")
+    .option("--model-access <mode>", "login or env")
     .description("Explore a web target using a YAML charter and save findings")
     .option("--root <directory>", "QA configuration directory")
     .option("--target <name>", "Configured target")
@@ -63,6 +67,7 @@ export function createCli(
       const cancel = () => controller.abort();
       process.on("SIGINT", cancel);
       process.on("SIGTERM", cancel);
+      process.on("SIGHUP", cancel);
       try {
         const explore = overrides.explore ?? (await commands()).explore;
         const report = await explore(file, { ...options, signal: controller.signal });
@@ -71,6 +76,7 @@ export function createCli(
       } finally {
         process.off("SIGINT", cancel);
         process.off("SIGTERM", cancel);
+        process.off("SIGHUP", cancel);
       }
     });
   cli

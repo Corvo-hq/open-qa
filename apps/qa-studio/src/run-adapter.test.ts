@@ -487,33 +487,33 @@ it("exposes finding replay positions and ends the run stream without a flow verd
   await writeFile(join(directory, "events.ndjson"), events);
   const run = { id: "explore", flow: "Form usability", startedAt: 1000 };
   const eventIndex = { bytes: Buffer.byteLength(events), count: 2, lastSeq: 2, lastT: 71 };
-  const exploration = {
-    stop: "steps",
-    finishedAt: run.startedAt + 500,
-    findings: [
-      {
-        seq: 2,
-        t: 71,
-        replay: { from: 44, to: 71 },
-        view: "page",
-        title: "Missing label",
-        severity: "medium",
-        category: "accessibility",
-        steps: ["Open form"],
-        expected: "Visible label",
-        actual: "Empty label",
-        events: [2],
-      },
-    ],
-  };
-  await writeFile(join(directory, "run.json"), JSON.stringify({ run, eventIndex, exploration }));
+  const exploration = { stop: "steps", finishedAt: run.startedAt + 500 };
+  const findings = [
+    {
+      replay: { from: 44, to: 71, view: "page" },
+      title: "Missing label",
+      severity: "medium",
+      category: "accessibility",
+      reproductionSteps: ["Open form"],
+      expected: "Visible label",
+      description: "Empty label",
+      eventSeqs: [2],
+      shots: [],
+    },
+  ];
+  await writeFile(
+    join(directory, "run.json"),
+    JSON.stringify({ run, eventIndex, exploration, findings })
+  );
   const adapter = new RunAdapter(root, "fixture");
   const context = { principal: "local-owner", projectId: "fixture" } as const;
   expect(await adapter.detail(context, "explore")).toMatchObject({
     kind: "success",
     data: {
       status: { status: "explored" },
-      exploration: { findings: [{ seq: 2, t: 71, view: "page", title: "Missing label" }] },
+      exploration: {
+        findings: [{ seq: 2, replay: { to: 71 }, view: "page", title: "Missing label" }],
+      },
     },
   });
   expect(await adapter.streamPage(context, "explore", String(eventIndex.lastSeq))).toContain(

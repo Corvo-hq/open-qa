@@ -113,7 +113,9 @@ it("injects Access headers only into the target origin and blocks credential red
     expect(proceed.mock.calls[0][0].headers["cf-access-client-secret"]).toBe(expected);
   }
   let paused!: (event: unknown) => void;
-  const send = vi.fn(async () => {});
+  const send = vi.fn(async (method: string) =>
+    method === "Page.getFrameTree" ? { frameTree: { frame: { id: "main" } } } : undefined
+  );
   const guardedPage = {
     context: () => ({
       newCDPSession: async () => ({

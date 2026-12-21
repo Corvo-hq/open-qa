@@ -11,7 +11,7 @@ const originSchema = z.url().refine((value) => {
 }, "Allowed origins must be exact HTTP(S) origins without a trailing slash");
 export const pageConfigSchema = z
   .strictObject({
-    exploreSteps: z.number().int().min(1).max(64).optional(),
+    exploreSteps: z.number().int().min(1).max(256).optional(),
     target: z.enum(["dev", "staging", "prod"]),
     allowedOrigins: z.array(originSchema).default([]),
     allowedHosts: targetSchema.shape.allow.optional(),
@@ -82,6 +82,11 @@ export function assertWindowOrigin(url: string, origins?: readonly string[]) {
     throw new StageError(403, "url_forbidden", "URL is outside the managed window origins");
 }
 
+// A 204 navigation keeps the current document alive. Aborting the main resource
+// would commit Chromium's internal error document with the recorder installed.
+const denied = new WeakMap<Page, number>();
+export const deniedNavigations = (page: Page) => denied.get(page) ?? 0;
+
 export async function installPagePolicy(
   context: BrowserContext,
   config: PageConfig,
@@ -90,7 +95,9 @@ export async function installPagePolicy(
 ) {
   await context.route("**/*", async (route) => {
     const request = route.request();
+    let mainDocument = false;
     try {
+      mainDocument = request.isNavigationRequest() && request.frame() === page.mainFrame();
       // A popup's first navigation can precede its page event. Refuse it before
       // any request/redirect escapes the managed page's CDP guard.
       if (request.isNavigationRequest() && request.frame().page() !== page)
@@ -98,8 +105,7 @@ export async function installPagePolicy(
       assertPageUrl(request.url(), config);
       if (request.isNavigationRequest()) assertWindowOrigin(request.url(), windowOrigins);
       if (config.target === "prod" && !["GET", "HEAD", "OPTIONS"].includes(request.method())) {
-        await route.abort("blockedbyclient");
-        return;
+        throw new Error("QA read-only target");
       }
       const headers = { ...request.headers() };
       const credentials = credentialHeaders(config);
@@ -110,7 +116,12 @@ export async function installPagePolicy(
           if (value) headers[header] = value;
       await route.continue({ headers });
     } catch {
-      await route.abort("blockedbyclient").catch(() => {});
+      if (mainDocument) {
+        denied.set(page, deniedNavigations(page) + 1);
+        await route
+          .fulfill({ status: 204, body: "" })
+          .catch(() => route.abort("blockedbyclient").catch(() => {}));
+      } else await route.abort("blockedbyclient").catch(() => {});
     }
   });
   await context.routeWebSocket("**/*", (socket) => {
@@ -154,6 +165,7 @@ export async function installRedirectPolicy(
   windowOrigins?: readonly string[]
 ) {
   const session = await page.context().newCDPSession(page);
+  const { frameTree } = await session.send("Page.getFrameTree");
   // Playwright's routes only see the first URL of a redirect chain. Chromium's
   // response interception sees every hop before the next request is sent.
   session.on("Fetch.requestPaused", (event) => {
@@ -184,6 +196,28 @@ export async function installRedirectPolicy(
         }
         await session.send("Fetch.continueResponse", { requestId: event.requestId });
       } catch {
+        if (
+          event.frameId === frameTree.frame.id &&
+          event.resourceType === "Document" &&
+          event.responseStatusCode
+        ) {
+          denied.set(page, deniedNavigations(page) + 1);
+          await session
+            .send("Fetch.fulfillRequest", {
+              requestId: event.requestId,
+              responseCode: 204,
+              body: "",
+            })
+            .catch(() =>
+              session
+                .send("Fetch.failRequest", {
+                  requestId: event.requestId,
+                  errorReason: "BlockedByClient",
+                })
+                .catch(() => {})
+            );
+          return;
+        }
         await session
           .send("Fetch.failRequest", { requestId: event.requestId, errorReason: "BlockedByClient" })
           .catch(() => {});

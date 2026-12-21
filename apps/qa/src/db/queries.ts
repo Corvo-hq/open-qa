@@ -102,10 +102,10 @@ export class PgQueries implements RunQueries, ResourceQueries {
     const { rows } = await this.db.pool.query<
       RunRow & { batch_id: string | null; findings: Finding[]; quarantined: number | null }
     >(
-      `SELECT r.*, COALESCE((SELECT jsonb_agg(jsonb_build_object(
+      `SELECT r.*, COALESCE((SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
         'actor', f.actor, 'step', f.step, 'category', f.category, 'severity', f.severity,
         'description', f.description, 'eventSeqs', f.event_seqs, 'shots', f.shots
-      ) ORDER BY f.ordinal) FROM qa.findings f
+      )) || f.details ORDER BY f.ordinal) FROM qa.findings f
       WHERE f.project_id=r.project_id AND f.run_id=r.id), '[]'::jsonb) AS findings, fr.quarantined
       FROM qa.runs r LEFT JOIN qa.flow_results fr ON fr.project_id=r.project_id AND fr.execution_id=r.id
       WHERE r.project_id=$1 AND

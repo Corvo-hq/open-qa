@@ -13,7 +13,7 @@ import type { PageViews } from "./page-views";
 import { StageError } from "./drivers";
 import { boundedToolText } from "./tool-limits";
 import { diagnosticUrl } from "./page-diagnostics";
-import { assertPageUrl } from "./page-policy";
+import { deniedNavigations, assertPageUrl } from "./page-policy";
 import type { ToolCommand, ToolContext, ToolOutput } from "./surface-adapter";
 
 export interface PixelFallback {
@@ -116,7 +116,7 @@ export async function describeTarget(
 }
 
 const browserErrors: Record<string, string> = {
-  url_forbidden: "URL is outside the allowed HTTP(S) origins",
+  url_forbidden: "Navigation was blocked by the QA target policy",
   stale_ref: "Element ref is no longer available; read a new snapshot",
   timeout: "Browser action timed out",
   canceled: "Browser action canceled",
@@ -195,6 +195,8 @@ export function webTools(views: PageViews, fallback?: PixelFallback): ToolComman
       const operationId = randomUUID();
       const startedMs = diagnostics.elapsed();
       const page = views.entry(context.view!, context.actor).page;
+      const pagePath = new URL(page.url()).pathname;
+      const deniedBefore = deniedNavigations(page);
       const result = await views
         .run(context.view!, context, async (page, context) => {
           const opts = {
@@ -303,9 +305,43 @@ export function webTools(views: PageViews, fallback?: PixelFallback): ToolComman
               case "web_reload":
                 await page.reload({ waitUntil: "domcontentloaded", ...opts });
                 break;
-              case "web_click":
+              case "web_click": {
+                // Avoid starting a document transition that the network policy will deny.
+                // The network guard still checks script-driven navigation and every redirect.
+                const destination = await locator!.evaluate(
+                  (node) => {
+                    const link = node.closest("a[href]");
+                    if (link instanceof HTMLAnchorElement && /^https?:$/.test(link.protocol))
+                      return { url: link.href, method: "GET" };
+                    const submit = node.closest("button,input");
+                    if (
+                      (submit instanceof HTMLButtonElement || submit instanceof HTMLInputElement) &&
+                      ["submit", "image"].includes(submit.type) &&
+                      submit.form
+                    ) {
+                      return {
+                        url: submit.hasAttribute("formaction")
+                          ? submit.formAction
+                          : submit.form.action,
+                        method: (submit.hasAttribute("formmethod")
+                          ? submit.formMethod
+                          : submit.form.method
+                        ).toUpperCase(),
+                      };
+                    }
+                    return null;
+                  },
+                  undefined,
+                  { signal: context.signal }
+                );
+                if (destination) {
+                  assertPageUrl(destination.url, views.config);
+                  if (views.config.target === "prod" && destination.method === "POST")
+                    throw new StageError(403, "url_forbidden", browserErrors.url_forbidden!);
+                }
                 await locator!.click(opts);
                 break;
+              }
               case "web_fill":
                 await locator!.fill(String(args.value), opts);
                 break;
@@ -417,6 +453,8 @@ export function webTools(views: PageViews, fallback?: PixelFallback): ToolComman
           }
         })
         .catch((error): ToolOutput => ({ data: {}, error: actionError(error) }));
+      if (deniedNavigations(page) > deniedBefore)
+        result.error = { code: "url_forbidden", message: browserErrors.url_forbidden! };
       diagnostics.recordOperation({
         operationId,
         operation: tool,
@@ -433,7 +471,10 @@ export function webTools(views: PageViews, fallback?: PixelFallback): ToolComman
         ...(result.error && { error: result.error.code }),
         lastState: { url: diagnosticUrl(page.url()), closed: page.isClosed() },
       });
-      return { ...result, evidence: { ...result.evidence, browserOperationId: operationId } };
+      return {
+        ...result,
+        evidence: { ...result.evidence, browserOperationId: operationId, pagePath },
+      };
     },
   }));
 }

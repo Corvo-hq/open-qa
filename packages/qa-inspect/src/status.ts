@@ -22,6 +22,7 @@ export function projectStatus(input: {
   contradictory?: boolean;
 }) {
   const sources = {
+    ...(input.exploration && { exploration: input.exploration }),
     verdict: input.verdict ?? null,
     eventVerdict: input.eventVerdict ?? null,
     phase: input.phase ?? null,
