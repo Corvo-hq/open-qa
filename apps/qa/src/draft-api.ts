@@ -52,6 +52,7 @@ export interface DraftScreenshot {
   image: AgentImage;
 }
 export interface DraftDependencies {
+  localModel?: boolean;
   onUsage?: (usage: Usage) => void;
   runtime: AgentRuntime;
   credentials: CredentialResolver;
@@ -179,7 +180,7 @@ async function createDraft(request: DraftRequest, dependencies: DraftDependencie
     actor: "draft",
     purpose: "draft",
   });
-  assertDraftCredentials(access);
+  assertDraftCredentials(access, dependencies.localModel ? dependencies.runtime.id : undefined);
   const redactor = new SecretRedactor();
   if (access.mode === "env")
     redactor.add(
@@ -197,6 +198,7 @@ async function createDraft(request: DraftRequest, dependencies: DraftDependencie
   const effectiveDefaults = suiteSchema.parse(resolveFlowDefaults({}, config, defaults));
   const result = await generateDraft(input, {
     runtime: dependencies.runtime,
+    localModel: dependencies.localModel,
     credentials: { resolve: async () => access },
     model: request.model,
     images: screenshots.map((item) => item.image),
@@ -212,7 +214,9 @@ async function createDraft(request: DraftRequest, dependencies: DraftDependencie
       const source = parseYamlSource("draft.flow.yaml", yaml).value;
       if (!source || typeof source !== "object" || Array.isArray(source))
         throw new Error("Expected a flow object");
-      if (["setup", "teardown", "run"].some((field) => Object.hasOwn(source, field)))
+      if (
+        ["setup", "teardown", "run", "modelSettings"].some((field) => Object.hasOwn(source, field))
+      )
         throw new Error("Model-authored hooks and run are not allowed in drafts");
       const flow = parseFlow(
         { ...source, key, status: "draft", prod: "never" },

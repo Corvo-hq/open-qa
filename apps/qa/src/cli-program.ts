@@ -92,7 +92,7 @@ export function createCli(
       ])
     )
     .option("--issue <number>", "GitHub issue number")
-    .option("--model <model>", "Team Pi model identifier for issue acceptance criteria")
+    .option("--model <model>", "Draft model identifier (overrides project defaults)")
     .option("--root <directory>", "QA directory containing qa.md", ".qa")
     .option("--suite <directory>", "Existing suite path relative to root", ".")
     .option("--repo <owner/name>", "GitHub repository (gh defaults to current repository)")
@@ -135,7 +135,8 @@ export function createCli(
     .description("Run a flow or suite directory")
     .option("--root <directory>", ".qa configuration directory")
     .option("--target <name>", "Target from config.yaml", "local")
-    .option("--runtime <runtime>", "Agent runtime (claude-code|codex)", "claude-code")
+    .option("--model <model>", "Local QA model identifier")
+    .option("--runtime <runtime>", "Agent runtime (claude-code|codex)")
     .option("--model-access <mode>", "Local login/env (default login) or remote personal/team")
     .option("--agent-at <placement>", "Agent placement (host|stage); CLI defaults to host")
     .option("--remote", "Queue a published flow ID on qa-server")
@@ -156,6 +157,7 @@ export function createCli(
     .option("--dependent-trials", "Record shared conditions that make repeat trials dependent")
     .action(async (path, options) => {
       if (options.remote) {
+        if (options.model) throw new Error("--model requires local execution");
         if (options.repeat !== undefined)
           throw new Error("--repeat requires local execution; --remote only queues a batch");
         if (options.executor !== "local-host")
