@@ -1,38 +1,145 @@
-/* The point is the arrow tip, in recorded viewport coordinates. */
+/* Overlay marks are positioned in recorded viewport pixels and counter-scaled with
+   --oqa-inverse so they keep the same on-screen size at any replay or camera scale. */
+.open-qa-overlay {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: visible;
+  --oqa-inverse: 1;
+  --oqa-accent: #2f6bff;
+}
+/* The point is the arrow tip. 28px box: the arrow itself is about 25px tall on screen. */
 .open-qa-cursor {
   pointer-events: none;
   position: absolute;
-  z-index: 1;
-  width: 32px;
-  height: 32px;
-  transform-origin: 2px 2px;
-  transform: translate(-2px, -2px) scale(calc(1 / var(--replay-display-scale, 1)));
+  z-index: 3;
+  width: 28px;
+  height: 28px;
+  transform-origin: 1.75px 1.75px;
+  transform: translate(-1.75px, -1.75px) scale(var(--oqa-inverse, 1));
   color: white;
 }
 .open-qa-cursor svg {
   display: block;
+  width: 28px;
+  height: 28px;
   overflow: visible;
-  transform-origin: 2px 2px;
-  filter: drop-shadow(0 1px 2px #0009);
+  transform-origin: 1.75px 1.75px;
+  transition: transform 80ms ease-out;
+  /* A dark outline and a light halo keep the arrow visible on light and dark pages. */
+  filter: drop-shadow(0 0 1px #fff) drop-shadow(0 1px 2px #000a);
 }
 .open-qa-cursor path {
   fill: currentColor;
-  stroke: #202124;
-  stroke-width: 2;
+  stroke: #111;
+  stroke-width: 2.2;
   stroke-linejoin: round;
+  paint-order: stroke;
 }
 .open-qa-cursor[data-click="true"] svg {
-  transform: scale(0.94);
+  transform: scale(0.88);
 }
-.open-qa-cursor[data-click="true"]::before {
-  content: "";
+.open-qa-ripple {
   position: absolute;
-  left: 2px;
-  top: 2px;
-  width: 24px;
-  height: 24px;
-  border: 2px solid currentColor;
+  z-index: 2;
+  width: 40px;
+  height: 40px;
+  margin: -20px 0 0 -20px;
   border-radius: 50%;
-  box-shadow: 0 0 0 1px #222;
-  transform: translate(-50%, -50%);
+  border: 3px solid var(--oqa-accent);
+  box-shadow:
+    0 0 0 1.5px #fff,
+    inset 0 0 0 1.5px #fff;
+  background: color-mix(in srgb, var(--oqa-accent) 22%, transparent);
+  opacity: calc(1 - var(--oqa-progress, 0));
+  transform: scale(calc(var(--oqa-inverse, 1) * (0.45 + 0.9 * var(--oqa-progress, 0))));
+}
+/* Double click: a second, inner ring. */
+.open-qa-ripple[data-kind="dblclick"] {
+  border-style: double;
+  border-width: 6px;
+}
+.open-qa-drags {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  z-index: 2;
+}
+.open-qa-drags polyline {
+  fill: none;
+  stroke: var(--oqa-accent);
+  stroke-width: calc(3px * var(--oqa-inverse, 1));
+  stroke-dasharray: calc(8px * var(--oqa-inverse, 1)) calc(5px * var(--oqa-inverse, 1));
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  filter: drop-shadow(0 0 1px #fff);
+}
+.open-qa-drags circle {
+  fill: var(--oqa-accent);
+  stroke: #fff;
+  stroke-width: calc(1.5px * var(--oqa-inverse, 1));
+}
+.open-qa-highlight {
+  position: absolute;
+  z-index: 1;
+  box-sizing: border-box;
+  border-radius: calc(4px * var(--oqa-inverse, 1));
+  outline: calc(2px * var(--oqa-inverse, 1)) solid var(--oqa-accent);
+  outline-offset: calc(2px * var(--oqa-inverse, 1));
+  box-shadow: 0 0 0 calc(6px * var(--oqa-inverse, 1))
+    color-mix(in srgb, var(--oqa-accent) 18%, transparent);
+}
+.open-qa-highlight-caption,
+.open-qa-action-label {
+  position: absolute;
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 3px 8px;
+  border-radius: 6px;
+  font:
+    500 12px/1.35 system-ui,
+    sans-serif;
+  letter-spacing: 0;
+}
+.open-qa-highlight-caption {
+  left: 0;
+  bottom: 100%;
+  transform-origin: 0 100%;
+  transform: translateY(calc(-6px * var(--oqa-inverse, 1))) scale(var(--oqa-inverse, 1));
+  color: #fff;
+  background: var(--oqa-accent);
+}
+.open-qa-action-label {
+  z-index: 4;
+  color: #fff;
+  background: #111c;
+  box-shadow:
+    0 0 0 1px #fff6,
+    0 2px 6px #0006;
+  transform-origin: 0 0;
+  transform: scale(var(--oqa-inverse, 1)) translate(20px, 22px);
+}
+.open-qa-action-label[data-anchor="focus"] {
+  transform: scale(var(--oqa-inverse, 1)) translate(0, 8px);
+}
+.open-qa-action-label[data-anchor="corner"] {
+  transform-origin: 0 100%;
+  transform: scale(var(--oqa-inverse, 1)) translate(12px, -12px) translateY(-100%);
+}
+[hidden].open-qa-cursor,
+[hidden].open-qa-ripple,
+[hidden].open-qa-highlight,
+[hidden].open-qa-action-label,
+.open-qa-highlight-caption[hidden] {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .open-qa-cursor svg {
+    transition: none;
+  }
 }

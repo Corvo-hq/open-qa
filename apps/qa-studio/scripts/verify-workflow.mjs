@@ -37,6 +37,7 @@ await writeFile(
     "}, {id: inspect, do: Inspect the confirmation}]\n"
 );
 await runFixture(root, "example");
+await runFixture(root, "typed", "web", { typing: true });
 await multiViewFixture(root);
 const child = spawn(
   process.execPath,
@@ -60,16 +61,26 @@ const child = spawn(
   }
 );
 async function checkScreenCursor(page) {
-  await page.waitForFunction(
-    () => {
-      const svg = document.querySelector(".open-qa-cursor:not([hidden]) svg");
-      if (!svg) return false;
-      const width = svg.getBoundingClientRect().width;
-      return width >= 28 - 0.1 && width <= 32 + 0.1;
-    },
-    undefined,
-    { timeout: 3000 }
-  );
+  await page
+    .waitForFunction(
+      // The main view keeps a 24 to 28 px cursor at any zoom; thumbnails draw a smaller one.
+      () =>
+        [...document.querySelectorAll(".open-qa-cursor:not([hidden]) svg")].some((svg) => {
+          const width = svg.getBoundingClientRect().width;
+          return width >= 24 - 0.1 && width <= 28 + 0.1;
+        }),
+      undefined,
+      { timeout: 3000 }
+    )
+    .catch(async (error) => {
+      const cursors = await page.evaluate(() =>
+        [...document.querySelectorAll(".open-qa-cursor")].map((node) => ({
+          hidden: node.hidden,
+          width: node.querySelector("svg")?.getBoundingClientRect().width,
+        }))
+      );
+      throw new Error("Screen cursor check failed: " + JSON.stringify(cursors), { cause: error });
+    });
 }
 let browser;
 try {
@@ -123,6 +134,35 @@ try {
   const sse = await stream.text();
   assert.match(sse, /event: committed/);
   assert.doesNotMatch(sse, /^id: 1$/m);
+  // One typed action the server shows and one it masks. The caption, the step's action list and the
+  // label at the cursor must all repeat the server's label, not work out their own.
+  const typedPage = await context.request.get(base + "/runs/typed");
+  const flight = [
+    ...(await typedPage.text()).matchAll(/self\.__next_f\.push\(\[1,("(?:[^"\\]|\\.)*")\]\)/g),
+  ]
+    .map(([, chunk]) => JSON.parse(chunk))
+    .join("");
+  const labels = [...flight.matchAll(/"label":("Type (?:[^"\\]|\\.)*")/g)].map(([, label]) =>
+    JSON.parse(label)
+  );
+  assert.deepEqual(labels.slice(0, 2), ['Type "Ada"', 'Type "••••"']);
+  assert.doesNotMatch(flight, /482913|hunter2|s3cret-pin/);
+  for (const [t, field, label] of [
+    [6000, "Name", labels[0]],
+    [7000, "Code", labels[1]],
+  ]) {
+    await page.goto(`${base}/runs/typed?t=${t}`);
+    await page.getByText("Recording ready", { exact: true }).first().waitFor({ state: "attached" });
+    const caption = page.getByLabel("Replay caption");
+    await caption.getByText(`${label} in “${field}”`, { exact: true }).waitFor();
+    const row = page
+      .getByRole("list", { name: "Actions in this step" })
+      .locator('button[aria-current="true"]');
+    assert.equal(await row.locator("span").nth(1).innerText(), label);
+    const cursor = page.locator(".open-qa-action-label:not([hidden])");
+    await cursor.first().waitFor();
+    assert.deepEqual(await cursor.allTextContents(), [label]);
+  }
   for (const width of [1440, 390])
     for (const theme of ["light", "dark"]) {
       await context.addCookies([{ url: origin, name: "cv-theme", value: theme }]);
@@ -205,7 +245,8 @@ try {
       assert.match(await page.evaluate(() => navigator.clipboard.readText()), /%E5%B7%A5/);
       await capture("step-details");
       await details.locator("summary").click();
-      await slider.press("ArrowRight");
+      // Arrow keys outside the scrubber step through the agent's actions.
+      await page.getByLabel("Run player", { exact: true }).press("ArrowRight");
       assert.match(await page.getByLabel("Replay caption").innerText(), /Click “Reserve”/);
       const recordingFrame = page.frames().find((frame) => frame.url() === "about:srcdoc");
       await slider.press("End");
@@ -271,18 +312,69 @@ try {
       );
       await player.focus();
       const pauseTime = Number(await slider.inputValue());
-      await player.press("ArrowLeft");
+      await player.press("Shift+ArrowLeft");
       assert.equal(Number(await slider.inputValue()), pauseTime - 5000);
-      await player.press("ArrowRight");
+      await player.press("Shift+ArrowRight");
       assert.equal(Number(await slider.inputValue()), pauseTime);
       await slider.scrollIntoViewIfNeeded();
       const railBounds = await slider.boundingBox();
-      const markerX =
-        railBounds.x + (railBounds.width * 32000) / Number(await slider.getAttribute("max"));
+      const tick = await player.locator('[data-step="inspect"]').boundingBox();
+      const markerX = tick.x + tick.width / 2;
       await page.mouse.move(markerX, railBounds.y + railBounds.height / 2);
       await player.locator("output").filter({ hasText: "inspect" }).waitFor();
       await slider.hover();
-      assert.match(await player.locator("output").innerText(), /^\d+:\d+$/);
+      // The hover tip leads with the run time, then names the step under the pointer.
+      assert.match(await player.locator("output").innerText(), /^\d+:\d+(\n.+)*$/);
+      if (width === 1440 && theme === "light") {
+        // A finished step closes with an end tick drawn 4 px right of its box's left edge.
+        const endTick = await player.locator('[data-step-end="checkout"]').boundingBox();
+        assert.ok(endTick, "finished step shows an end tick");
+        const endX = endTick.x + 4,
+          railY = railBounds.y + railBounds.height / 2;
+        assert.ok(endX < markerX - 10, "step end sits before the next step starts");
+        // Between one step's end and the next step's start, the tip names no step.
+        await page.mouse.move((endX + markerX) / 2, railY);
+        await player.locator("output").waitFor();
+        assert.match(await player.locator("output").innerText(), /^\d+:\d+$/);
+        // A click on the end tick lands exactly on the step's end.
+        await page.mouse.move(endX, railY);
+        await player.locator("output").filter({ hasText: "checkout" }).waitFor();
+        await page.mouse.down();
+        await page.mouse.up();
+        await page.waitForFunction(() => new URL(location.href).searchParams.get("t") === "31125");
+      }
+      if (width === 390 && theme === "light") {
+        // A tap has no hover before it: the end tick still snaps where the finger lifts.
+        const touch = await browser.newContext({
+          serviceWorkers: "block",
+          reducedMotion: "reduce",
+          viewport: { width: 390, height: 844 },
+          hasTouch: true,
+          isMobile: true,
+        });
+        try {
+          await touch.route(/^https?:/, (route) =>
+            new URL(route.request().url()).origin === origin ? route.continue() : route.abort()
+          );
+          await touch.addCookies(await context.cookies());
+          const phone = await touch.newPage();
+          await phone.goto(base + "/runs/example?t=0");
+          const rail = phone.locator("#playback-position");
+          await rail.waitFor();
+          await rail.scrollIntoViewIfNeeded();
+          const bounds = await rail.boundingBox();
+          const end = await phone.locator('[data-step-end="checkout"]').boundingBox();
+          assert.ok(end, "phone shows the end tick");
+          await phone.touchscreen.tap(end.x + 4, bounds.y + bounds.height / 2);
+          await phone.waitForFunction(
+            () => new URL(location.href).searchParams.get("t") === "31125",
+            null,
+            { timeout: 5000 }
+          );
+        } finally {
+          await touch.close();
+        }
+      }
       await page.mouse.move(markerX, railBounds.y + railBounds.height / 2);
       await player.locator("output").filter({ hasText: "inspect" }).waitFor();
       await player.scrollIntoViewIfNeeded();
@@ -357,7 +449,8 @@ try {
         });
         assert.ok(smooth, "both playhead and fill advance between run-detail clock updates");
         await page.waitForFunction(
-          () => Number(document.querySelector("#playback-position").value) >= 30000
+          // The idle stretch from 4.4s to 30.6s plays back as one shortened second.
+          () => Number(document.querySelector("#playback-position").value) >= 6500
         );
         const frame = await player.locator("iframe").boundingBox();
         const bar = await player.getByRole("region", { name: "Playback controls" }).boundingBox();

@@ -1,7 +1,14 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReplayIndex, ReplayEvent } from "@corvo/qa-engine/protocol";
-import { CURSOR_PATH, type ReplayView } from "@corvo/qa-replay";
+import {
+  cameraTransform,
+  paintOverlay,
+  parseOverlayFrame,
+  type OverlayOptions,
+  type ReplayAction,
+  type ReplayView,
+} from "@corvo/qa-replay";
 import "@corvo/qa-replay/cursor.css";
 import type { ReportAssets } from "@corvo/qa-replay/resources";
 import { Scan, Shrink } from "lucide-react";
@@ -34,6 +41,11 @@ type ReplayViewProps = {
   speed: number;
   seekVersion: number;
   onFailure: () => void;
+  /** Actions on this view, for the cursor, labels and the follow camera. */
+  actions?: readonly ReplayAction[];
+  options: OverlayOptions;
+  /** A small preview: no size toggle and no follow camera. */
+  thumbnail?: boolean;
 };
 export function ReplayViewPanel(props: ReplayViewProps) {
   const [attempt, setAttempt] = useState(0),
@@ -73,12 +85,16 @@ function ReplayAttempt({
   seekVersion,
   onFailure,
   onRetry,
+  actions,
+  options: requested,
+  thumbnail = false,
 }: ReplayViewProps & { onRetry: () => void }) {
+  const options = thumbnail ? { effects: false, camera: false } : requested;
   const frame = useRef<HTMLIFrameElement>(null),
     nonce = useRef(""),
-    latest = useRef({ t, playing, speed });
+    latest = useRef({ t, playing, speed, options });
   useEffect(() => {
-    latest.current = { t, playing, speed };
+    latest.current = { t, playing, speed, options };
   });
   const [html, setHtml] = useState(""),
     [ready, setReady] = useState(0),
@@ -87,15 +103,35 @@ function ReplayAttempt({
     [status, setStatus] = useState("Loading recording…"),
     [inspect, setInspect] = useState(false);
   const stage = useRef<HTMLDivElement>(null);
-  const cursor = useRef<HTMLDivElement>(null);
+  const overlay = useRef<HTMLDivElement>(null);
+  const lens = useRef<HTMLDivElement>(null);
+  const displayScale = useRef(1);
+  const lastFrame = useRef<ReturnType<typeof parseOverlayFrame>>(null);
   const [viewport, setViewport] = useState<ReplayView["viewport"] | null>(null);
   const { width, height } = viewport ?? index?.viewport ?? { width: 1280, height: 720 };
+  const size = useRef({ width, height, inspect, thumbnail });
+  useEffect(() => {
+    size.current = { width, height, inspect, thumbnail };
+  });
+  // Draws the latest overlay frame. The camera scales the recording and the overlay together.
+  const paint = useCallback(() => {
+    const target = overlay.current;
+    const frame = lastFrame.current;
+    if (!target) return;
+    const camera = !size.current.inspect && frame ? frame.camera : { scale: 1, x: 0, y: 0 };
+    if (lens.current) lens.current.style.transform = cameraTransform(camera, size.current);
+    // Previews draw a smaller cursor.
+    const marks = size.current.thumbnail ? 1.75 : 1;
+    paintOverlay(target, frame, displayScale.current * camera.scale * marks);
+  }, []);
   useEffect(() => {
     const host = stage.current;
     if (!host) return;
     const fit = () => {
       const scale = inspect ? 1 : Math.min(host.clientWidth / width, host.clientHeight / height);
       if (scale <= 0) return;
+      displayScale.current = scale;
+      paint();
       host.style.setProperty("--replay-scale", String(scale));
       host.style.setProperty("--replay-display-scale", String(scale));
     };
@@ -103,8 +139,12 @@ function ReplayAttempt({
     const observer = new ResizeObserver(fit);
     observer.observe(host);
     return () => observer.disconnect();
-  }, [width, height, inspect, error, recording.state]);
+  }, [width, height, inspect, error, recording.state, paint]);
   const cache = useRef(new Map<number, Chunk>());
+  const actionsRef = useRef(actions);
+  useEffect(() => {
+    actionsRef.current = actions;
+  }, [actions]);
   const view = recording.view;
   useEffect(() => {
     if (!view) return;
@@ -122,16 +162,9 @@ function ReplayAttempt({
             old?.width === width && old?.height === height ? old : { width, height }
           );
       }
-      if (event.data.kind === "cursor" && cursor.current) {
-        const { point } = event.data;
-        const valid =
-          point && [point.x, point.y].every((n) => Number.isFinite(n) && Math.abs(n) <= 32768);
-        cursor.current.hidden = !valid;
-        if (valid) {
-          cursor.current.style.left = `${point.x}px`;
-          cursor.current.style.top = `${point.y}px`;
-          cursor.current.dataset.click = String(point.click === true);
-        }
+      if (event.data.kind === "overlay") {
+        lastFrame.current = parseOverlayFrame(event.data.frame);
+        paint();
       }
       if (event.data.kind === "loaded") setStatus("Recording ready");
       if (event.data.kind === "error") {
@@ -182,7 +215,7 @@ function ReplayAttempt({
       chunks.clear();
       window.removeEventListener("message", message);
     };
-  }, [base, view, onFailure]);
+  }, [base, view, onFailure, paint]);
   let selection: number[] = [],
     selectionError = "";
   try {
@@ -216,6 +249,7 @@ function ReplayAttempt({
         abort.abort();
       }, 15000);
     const selected = key ? key.split(",").map(Number) : [];
+    const viewActions = (actionsRef.current ?? []).filter((a) => a.view === view);
     for (const n of cache.current.keys()) if (!selected.includes(n)) cache.current.delete(n);
     void (async () => {
       await Promise.resolve();
@@ -248,7 +282,7 @@ function ReplayAttempt({
         {
           nonce: nonce.current,
           kind: "load",
-          view: { ...index, blocks },
+          view: { ...index, blocks, actions: viewActions },
           resources,
           ...latest.current,
         },
@@ -274,6 +308,14 @@ function ReplayAttempt({
   useEffect(() => {
     frame.current?.contentWindow?.postMessage({ nonce: nonce.current, kind: "speed", speed }, "*");
   }, [speed]);
+  const { effects, camera } = options;
+  useEffect(() => {
+    frame.current?.contentWindow?.postMessage(
+      { nonce: nonce.current, kind: "options", options: { effects, camera } },
+      "*"
+    );
+  }, [effects, camera]);
+  useEffect(paint, [inspect, width, height, thumbnail, paint]);
   useEffect(() => {
     if (playing)
       frame.current?.contentWindow?.postMessage({ nonce: nonce.current, kind: "advance", t }, "*");
@@ -292,7 +334,7 @@ function ReplayAttempt({
   return (
     <section aria-label={`Recording: ${recording.label}`} className="relative min-w-0">
       <div className="absolute right-2 top-2 z-2">
-        {view && !problem && (
+        {view && !problem && !thumbnail && (
           <Button
             variant="ghost"
             aria-pressed={inspect}
@@ -334,31 +376,24 @@ function ReplayAttempt({
           style={{ aspectRatio: width + "/" + height }}
         >
           {outside && <p className="text-small p-4">Recording unavailable for this interval</p>}
-          <iframe
-            hidden={Boolean(outside)}
-            ref={frame}
-            title={`${recording.label} recording`}
-            sandbox="allow-scripts"
-            tabIndex={-1}
-            referrerPolicy="no-referrer"
-            srcDoc={html || undefined}
-            className="bg-surface-1 block max-w-none border-0"
-            style={{
-              ...frameBox,
-              position: inspect ? "relative" : "absolute",
-              pointerEvents: inspect ? "auto" : "none",
-            }}
-          />
           <div
             hidden={Boolean(outside)}
-            aria-hidden="true"
-            className="pointer-events-none absolute z-1"
-            style={frameBox}
+            data-replay-frame=""
+            className="overflow-hidden"
+            style={{ ...frameBox, position: inspect ? "relative" : "absolute" }}
           >
-            <div ref={cursor} className="open-qa-cursor" hidden>
-              <svg viewBox="0 0 32 32">
-                <path d={CURSOR_PATH} />
-              </svg>
+            <div ref={lens} data-replay-lens="" className="absolute inset-0 origin-top-left">
+              <iframe
+                ref={frame}
+                title={`${recording.label} recording`}
+                sandbox="allow-scripts"
+                tabIndex={-1}
+                referrerPolicy="no-referrer"
+                srcDoc={html || undefined}
+                className="bg-surface-1 absolute top-0 left-0 block max-w-none border-0"
+                style={{ width, height, pointerEvents: inspect ? "auto" : "none" }}
+              />
+              <div ref={overlay} aria-hidden="true" className="open-qa-overlay" />
             </div>
           </div>
         </div>
