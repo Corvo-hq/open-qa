@@ -32,7 +32,8 @@ def task_text(requirement: dict, base_url: str) -> str:
         for i, s in enumerate(requirement["steps"], 1)
     )
     return (
-        f"You are a QA tester checking the web app at {base_url}. You are already signed in.\n"
+        f"You are a QA tester checking the web app at {base_url}. You are already signed in and the "
+        "app's start page is open in the current tab. Work only in this tab: do not open new tabs.\n"
         "Perform the steps below in order. After each step, check its expected result against "
         "what the page shows. Do not work around problems: if an expected result does not hold, "
         "stop and report passed=false with the step number and what you saw. Report passed=true "

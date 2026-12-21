@@ -1,4 +1,4 @@
-// Shared harness pieces: scenarios, variants, DB reset and login.
+// Shared harness pieces: scenarios, lanes, variants, DB reset and login.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -8,8 +8,8 @@ import { parse } from "yaml";
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const BENCHMARK = join(ROOT, ".cache/benchmark");
 export const RESULTS = join(ROOT, "results");
-export const VARIANT_STATE = join(RESULTS, ".variant.json");
 export const VARIANTS = ["original", "mutant", "benign"];
+const APP_DIGIT = { bookstack: 1, invoiceninja: 2 };
 
 export function loadConfig() {
   return parse(readFileSync(join(ROOT, "scenarios.yaml"), "utf8"));
@@ -20,15 +20,27 @@ export function scenario(id) {
   const entry = config.scenarios.find((s) => s.id === id);
   if (!entry) throw new Error(`Unknown scenario ${id}`);
   const [app, name] = id.split("/");
-  const requirement = parse(readFileSync(join(BENCHMARK, app, "test_cases", `${name}.yaml`), "utf8"));
-  return { ...entry, app, name, appConfig: config.apps[app], requirement };
+  const file = join(BENCHMARK, app, "test_cases", `${name}.yaml`);
+  const requirement = parse(readFileSync(file, "utf8"));
+  return { ...entry, app, name, file, appConfig: config.apps[app], requirement };
 }
 
-/** The requirement as tool-neutral natural language: no ground-truth assertions. */
-export function requirementText(s) {
-  return s.requirement.steps
-    .map((step, i) => `${i + 1}. ${step.action.trim()}\n   Expect: ${step.expectation.trim()}`)
-    .join("\n");
+/** One isolated copy of an app: its own containers, proxy, variant state and sign-in. */
+export function lane(app, n) {
+  const a = APP_DIGIT[app];
+  const dir = join(RESULTS, ".lanes", `${app}-${n}`);
+  mkdirSync(dir, { recursive: true });
+  return {
+    app,
+    n,
+    project: `wtp-${app}-${n}`,
+    proxyPort: Number(`8${a}0${n}`),
+    url: `http://localhost:8${a}0${n}`,
+    upstream: `http://127.0.0.1:18${a}0${n}`,
+    state: join(dir, "variant.json"),
+    auth: join(dir, "auth.json"),
+    cdpPort: 9200 + a * 10 + n,
+  };
 }
 
 /** Build the script the proxy injects for one scenario version, or null for the original. */
@@ -37,7 +49,8 @@ export function buildVariant(s, variant) {
   const out = join(RESULTS, ".variants", `${s.app}-${s.name}-${variant}.js`);
   mkdirSync(dirname(out), { recursive: true });
   if (variant === "benign") {
-    writeFileSync(out, readFileSync(join(ROOT, s.benign.file), "utf8"));
+    const helpers = readFileSync(join(ROOT, "variants/benign/_lib.js"), "utf8");
+    writeFileSync(out, `(() => {\n${helpers}\n${readFileSync(join(ROOT, s.benign.file), "utf8")}\n})();\n`);
     return out;
   }
   // Mutant: the benchmark's injector template with this requirement's bug, as runtime/init.py builds it.
@@ -60,32 +73,42 @@ export function buildVariant(s, variant) {
   return out;
 }
 
-export function setVariant(scriptPath) {
-  mkdirSync(RESULTS, { recursive: true });
-  writeFileSync(VARIANT_STATE, JSON.stringify(scriptPath ? { script: scriptPath } : {}));
+export function setVariant(l, scriptPath) {
+  writeFileSync(l.state, JSON.stringify(scriptPath ? { script: scriptPath } : {}));
 }
 
-export function resetApp(s) {
-  execFileSync(join(ROOT, s.appConfig.reset), { stdio: "inherit" });
+export function resetApp(s, l) {
+  execFileSync(join(ROOT, s.appConfig.reset), {
+    stdio: "ignore",
+    env: { ...process.env, COMPOSE_PROJECT: l.project },
+  });
 }
 
-/** Sign in once through the proxy and return a Playwright storageState shared by every tool. */
-export async function login(s) {
+/** Sign in through the lane's proxy and save a storageState that every tool starts from. */
+export async function login(s, l) {
   const { chromium } = await import("@playwright/test");
-  const out = join(RESULTS, ".auth", `${s.app}.json`);
-  mkdirSync(dirname(out), { recursive: true });
   const browser = await chromium.launch();
   try {
     const page = await browser.newPage();
     const { path, email, password } = s.appConfig.login;
-    await page.goto(s.appConfig.url + path);
-    await page.getByRole("textbox", { name: "Email" }).fill(email);
-    await page.getByRole("textbox", { name: "Password" }).fill(password);
-    await page.getByRole("button", { name: "Log In" }).click();
-    await page.waitForURL((url) => !url.pathname.startsWith(path));
-    await page.context().storageState({ path: out });
+    await page.goto(l.url + path);
+    if (s.app === "bookstack") {
+      await page.getByRole("textbox", { name: "Email" }).fill(email);
+      await page.getByRole("textbox", { name: "Password" }).fill(password);
+      await page.getByRole("button", { name: "Log In" }).click();
+      await page.waitForURL((url) => !url.pathname.startsWith(path));
+    } else {
+      await page.locator('input[name="email"]').fill(email);
+      await page.getByRole("textbox", { name: "Password" }).fill(password);
+      await page.getByRole("button", { name: "Login" }).click();
+      // First sign-in after a reset asks to confirm settings, as runtime/init.py does.
+      await page.getByRole("button", { name: "Save" }).click({ timeout: 30_000 });
+      await page.waitForLoadState("domcontentloaded");
+      await page.waitForTimeout(1000);
+    }
+    await page.context().storageState({ path: l.auth });
   } finally {
     await browser.close();
   }
-  return out;
+  return l.auth;
 }

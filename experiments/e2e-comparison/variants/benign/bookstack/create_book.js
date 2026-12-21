@@ -1,14 +1,8 @@
-// Benign (button reposition): swap the order of Cancel and Save Book on the book form.
-(() => {
-  const apply = () => {
-    const save = Array.from(document.querySelectorAll("button")).find(
-      (b) => b.textContent.trim() === "Save Book" && !b.dataset.benign
-    );
-    const cancel = save?.parentElement?.querySelector("a.button.outline, a.button");
-    if (!save || !cancel || cancel === save) return;
-    save.dataset.benign = "1";
-    save.parentElement.insertBefore(save, cancel);
-  };
-  document.addEventListener("DOMContentLoaded", apply);
-  new MutationObserver(apply).observe(document, { childList: true, subtree: true });
-})();
+// Benign (reposition): Save Book is placed before Cancel on the book form.
+benign(/^\/(create-book|books\/create)/, () => {
+  const save = [...document.querySelectorAll("button")].find((b) => b.textContent.trim() === "Save Book");
+  const cancel = save?.parentElement?.querySelector("a.button");
+  if (!save || !cancel || save.dataset.qaMoved) return;
+  save.dataset.qaMoved = "1";
+  save.parentElement.insertBefore(save, cancel);
+});

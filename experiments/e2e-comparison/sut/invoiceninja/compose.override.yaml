@@ -1,0 +1,15 @@
+# Runs the benchmark's Invoice Ninja stack for every tool on the host, behind the variant proxy.
+services:
+  webapp:
+    environment:
+      - APP_URL=http://localhost:${PROXY_PORT:-8081}
+  nginx:
+    ports:
+      - "127.0.0.1:${APP_PORT:-18081}:80"
+  mysql:
+    ports:
+      - "127.0.0.1:${DB_PORT:-13307}:3306"
+  browser:
+    profiles: ["benchmark-agent"]
+  seed-loader:
+    profiles: ["benchmark-agent"]

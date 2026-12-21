@@ -1,15 +1,75 @@
-# Scenarios under test. Pilot: two BookStack requirements (plan: 12 across two apps).
-benchmark: { repo: https://github.com/code-philia/WebTestPilot-benchmark, commit: b3055bf }
+# Experiment scenarios: 6 BookStack + 6 Invoice Ninja requirements from WebTestPilot-benchmark (b3055bf).
+# ANSWER KEY: test authors (L0, open-qa) must not read this file before their tests are frozen.
+# bugStep = first requirement step whose expectation is false on the mutant. A tool's failure
+# before bugStep is a wrong-reason failure, not a detection.
+# Replaced: invoiceninja/enter_payment (its bug waits for an 'Unapplied' badge this build never
+# shows after saving, so the mutant equals the original; runs kept in results/excluded/).
 apps:
   bookstack:
-    url: http://localhost:8080
-    upstream: http://127.0.0.1:18080
     reset: sut/reset-bookstack.sh
     login: { path: /login, email: admin@admin.com, password: password }
+  invoiceninja:
+    reset: sut/reset-invoiceninja.sh
+    login: { path: /login, email: admin@admin.com, password: password }
+
 scenarios:
   - id: bookstack/create_book
-    bugCategory: data-inconsistency   # pending two-person labelling
-    benign: { file: variants/benign/bookstack/create_book.js, kind: reposition }
-  - id: bookstack/favourite_book
+    bugStep: 7
     bugCategory: data-inconsistency
-    benign: { file: variants/benign/bookstack/favourite_book.js, kind: synonym }
+    bug: The new book's card in the books grid shows 'Bad Description'.
+    benign: { file: variants/benign/bookstack/create_book.js, kind: reposition }
+  - id: bookstack/update_book
+    bugStep: 8
+    bugCategory: data-inconsistency
+    bug: The 'Updated Book' card in the books grid is titled 'Book2'.
+    benign: { file: variants/benign/bookstack/update_book.js, kind: reposition }
+  - id: bookstack/create_sort_rule
+    bugStep: 7
+    bugCategory: data-inconsistency
+    bug: The new rule's operations read '(Desc)' instead of '(Asc)'.
+    benign: { file: variants/benign/bookstack/create_sort_rule.js, kind: dom-wrap }
+  - id: bookstack/delete_book
+    bugStep: 4
+    bugCategory: data-inconsistency
+    bug: After deleting, the books grid shows an extra duplicated 'Book' card.
+    benign: { file: variants/benign/bookstack/delete_book.js, kind: reposition }
+  - id: bookstack/search
+    bugStep: 3
+    bugCategory: data-inconsistency
+    bug: On Book2's page, 'Page 1' is listed as 'Page 3'.
+    benign: { file: variants/benign/bookstack/search.js, kind: dom-wrap }
+  - id: bookstack/settings
+    bugStep: 4
+    bugCategory: missing-ui-element
+    bug: The Sorting settings page has no 'Create Sort Rule' button.
+    benign: { file: variants/benign/bookstack/settings.js, kind: id-class }
+  - id: invoiceninja/create_invoice
+    bugStep: 6
+    bugCategory: data-inconsistency
+    bug: The saved invoice shows a subtotal of $ 20.00 instead of $ 200.00.
+    benign: { file: variants/benign/invoiceninja/create_invoice.js, kind: synonym }
+  - id: invoiceninja/view_quote_details
+    bugStep: 2
+    bugCategory: data-inconsistency
+    bug: Subtotal and Total read $730,000.00 while the line items sum to $720,000.00.
+    benign: { file: variants/benign/invoiceninja/view_quote_details.js, kind: synonym }
+  - id: invoiceninja/stop_recurring_invoice
+    bugStep: 5
+    bugCategory: data-inconsistency
+    bug: The dashboard's Upcoming Recurring Invoices panel still lists a fake invoice 123456.
+    benign: { file: variants/benign/invoiceninja/stop_recurring_invoice.js, kind: synonym }
+  - id: invoiceninja/disable_quotes_module
+    bugStep: 6
+    bugCategory: data-inconsistency
+    bug: The dashboard still shows Expired Quotes and Upcoming Quotes panels.
+    benign: { file: variants/benign/invoiceninja/disable_quotes_module.js, kind: synonym }
+  - id: invoiceninja/view_invoice_details
+    bugStep: 2
+    bugCategory: data-inconsistency
+    bug: Subtotal and Total read $180,000.00 while the line items sum to $120,000.00.
+    benign: { file: variants/benign/invoiceninja/view_invoice_details.js, kind: synonym }
+  - id: invoiceninja/view_products
+    bugStep: 1
+    bugCategory: missing-ui-element
+    bug: The products table has no pagination bar.
+    benign: { file: variants/benign/invoiceninja/view_products.js, kind: synonym }
