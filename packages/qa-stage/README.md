@@ -461,8 +461,8 @@ and declines to use it for visual comparison.
 
 On a local headless Chromium run at 1280 × 720 with 250 synthetic rows, an
 input and a registered text value, 30 alternating samples after five warm-ups
-measured baseline p50/p95 of **32.3/40.9 ms** and masked p50/p95 of
-**46.4/58.0 ms** (+14.1/+17.1 ms). Reproduce with
+measured baseline p50/p95 of **36.1/48.7 ms** and masked p50/p95 of
+**46.1/70.2 ms** (+10.0/+21.5 ms). Reproduce with
 `pnpm --filter @corvo/qa-stage exec tsx scripts/measure-screenshot-mask.mts`.
 
 Run the workspace suite with `pnpm --filter @corvo/qa-stage test`. Browser tests

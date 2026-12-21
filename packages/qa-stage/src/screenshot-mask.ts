@@ -3,7 +3,7 @@
 import type { CDPSession, Page } from "playwright";
 import sharp from "sharp";
 
-const opaqueTags = new Set(["CANVAS", "IMG", "IMAGE", "VIDEO", "OBJECT", "EMBED"]);
+const opaqueTags = new Set(["CANVAS", "IMG", "IMAGE", "SVG", "VIDEO", "OBJECT", "EMBED"]);
 const privateTags = new Set(["INPUT", "TEXTAREA", "SELECT", "IFRAME", "FRAME"]);
 const policies = new WeakMap<Page, { values: ReadonlySet<string>; selectors: readonly string[] }>();
 export function setScreenshotPolicy(
@@ -71,7 +71,13 @@ async function layout(session: CDPSession, values: ReadonlySet<string>, selected
   const opaque: number[][] = [];
   // Flat-tree ancestry covers shadow DOM and overflowing children of a marked element.
   const hidden = new Set<number>();
+  const effects = new Set<number>();
+  for (const [i, node] of doc.layout.nodeIndex.entries()) {
+    if (doc.layout.styles[i]!.slice(1).some((key) => strings[key] && strings[key] !== "none"))
+      effects.add(node);
+  }
   for (const [i, name] of doc.nodes.nodeName!.entries()) {
+    if (effects.has(doc.nodes.parentIndex![i]!)) effects.add(i);
     if (
       selected.has(doc.nodes.backendNodeId![i]!) ||
       hidden.has(doc.nodes.parentIndex![i]!) ||
@@ -86,7 +92,8 @@ async function layout(session: CDPSession, values: ReadonlySet<string>, selected
   // Join adjacent layout text so inline markup cannot split a registered value.
   const runs = doc.layout.text.map((index) => strings[index] ?? "");
   const full = runs.join("");
-  if (full.length > 4_000_000) throw new Error("Mask scan exceeds size limit");
+  if (full.length > 4_000_000 || full.length * values.size > 64_000_000)
+    throw new Error("Mask scan exceeds size limit");
   const coverage = new Int32Array(full.length + 1);
   for (const value of values) {
     if (!value) continue;
@@ -115,8 +122,7 @@ async function layout(session: CDPSession, values: ReadonlySet<string>, selected
     const bounds = doc.layout.bounds[i]!;
     const style = doc.layout.styles[i]!.map((index) => strings[index]);
     if (mask) {
-      if (style.slice(1).some((effect) => effect && effect !== "none"))
-        throw new Error("Sensitive paint extends beyond layout bounds");
+      if (effects.has(node)) throw new Error("Sensitive paint extends beyond layout bounds");
       rects.push(bounds);
     } else if (
       opaqueTags.has(strings[doc.nodes.nodeName![node]!]!.toUpperCase()) ||
@@ -145,6 +151,7 @@ export async function maskedScreenshot(page: Page, options: Options = {}) {
     const { values, selectors } = policy;
     session = await page.context().newCDPSession(page);
     await session.send("Performance.enable");
+    const registrySize = values.size;
     const rules = [...selectors, ...(options.mask ?? [])];
     const selected = await selectedNodes(session, rules);
     const before = await layout(session, values, selected);
@@ -208,8 +215,11 @@ export async function maskedScreenshot(page: Page, options: Options = {}) {
         },
       });
     }
+    const buffer = overlays.length ? await sharp(png).composite(overlays).png().toBuffer() : png;
+    options.signal?.throwIfAborted();
+    if (values.size !== registrySize) throw new Error("Mask policy changed during capture");
     return {
-      buffer: overlays.length ? await sharp(png).composite(overlays).png().toBuffer() : png,
+      buffer,
       masked: verified,
       available: true,
     };

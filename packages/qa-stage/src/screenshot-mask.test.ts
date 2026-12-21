@@ -52,6 +52,8 @@ it("obscures DOM secrets, revealed passwords, configured regions and embedded fr
     expect(
       (await sharp(split.buffer).removeAlpha().raw().toBuffer()).every((channel) => channel === 0)
     ).toBe(true);
+    await page.setContent('<div style="filter:drop-shadow(60px 0 red)"><b>late-bound</b></div>');
+    expect(await maskedScreenshot(page)).toMatchObject({ masked: false, available: false });
     await page.setContent("<canvas width=40 height=40></canvas>");
     expect(await maskedScreenshot(page)).toMatchObject({ masked: false, available: true });
     const capture = page.screenshot.bind(page);

@@ -84,6 +84,38 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
+it("uses the masked raster for persisted action evidence, the pixel tool and assessment images", async () => {
+  const page = pages.entry("web").page;
+  await page.setViewportSize({ width: 400, height: 300 });
+  await page.setContent(
+    '<body style="margin:0;background:white"><input type="text" value="synthetic passcode" style="width:200px;height:60px;background:lime"></body>'
+  );
+  gateway.setStep({ actor: "alice", step: "login", level: "pixel" });
+  const result = await call("view_screenshot");
+  const event = events.at(-1)!;
+  if (event.kind !== "action") throw new Error("Missing action event");
+  expect(event).toMatchObject({ beforeShotMasked: true, shotMasked: true });
+  const { screenshots } = await gateway.captureEvidence(
+    { actor: "alice", step: "login", screenshots: true },
+    {
+      signal: new AbortController().signal,
+      emit: (event) => ({ ...event, seq: 1, t: 0 }) as RunEvent,
+    }
+  );
+  expect(screenshots?.[0]).toMatchObject({ shotMasked: true, image: { mimeType: "image/jpeg" } });
+  for (const image of [
+    Buffer.from(result.image!.data, "base64"),
+    await readFile(join(dir, event.beforeShot!)),
+    await readFile(join(dir, event.shot!)),
+    Buffer.from(screenshots![0]!.image!.data, "base64"),
+  ]) {
+    const sample = (left: number, top: number) =>
+      sharp(image).extract({ left, top, width: 1, height: 1 }).removeAlpha().raw().toBuffer();
+    // Assessment evidence uses lossy JPEG compression.
+    expect(Math.max(...(await sample(100, 30)))).toBeLessThanOrEqual(2);
+    expect(Math.min(...(await sample(300, 200)))).toBeGreaterThanOrEqual(253);
+  }
+});
 it("clicks a canvas in image coordinates, records the mapping and saves a target crop", async () => {
   const page = pages.entry("web").page;
   await page.setContent(`<style>body{margin:0}</style><canvas width=1000 height=800></canvas><script>
