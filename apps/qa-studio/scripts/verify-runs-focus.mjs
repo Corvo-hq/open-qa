@@ -21,7 +21,7 @@ try {
   for (let i = 1; i <= 19; i++) {
     const id = `run-${i}`;
     const directory = join(root, "runs", id);
-    const startedAt = run.startedAt + i - 6;
+    const startedAt = run.startedAt + i;
     await mkdir(directory);
     await writeFile(
       join(directory, "run.json"),
