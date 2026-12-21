@@ -313,7 +313,7 @@ it("keeps cart contents visible to web.visual while masking the decoded cookie t
   const png = await readFile(join(dir, paths.find((path) => path.endsWith("-actual.png"))!));
   for (const top of [0, 32, 64]) {
     const rgb = await sharp(png)
-      .extract({ left: 0, top, width: 100, height: 32 })
+      .extract({ left: 0, top, width: 400, height: 32 })
       .removeAlpha()
       .raw()
       .toBuffer();

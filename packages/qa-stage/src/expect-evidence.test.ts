@@ -91,6 +91,7 @@ it("selects cookie and credential-shaped pixel values without retaining cart JSO
       key: "fake key here",
       id: opaque,
       value: jwt,
+      opaqueLetters: "sxrlpfdanygjcvqemazotkbywuphqvte",
     },
   };
   expect(

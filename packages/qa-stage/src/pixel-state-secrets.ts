@@ -31,18 +31,19 @@ export function pixelStateSecrets(name: string, value: string, cookie = false) {
       named ||
       forms.some((form) => {
         if (/^eyJ[\w-]+\.[\w.-]+$/.test(form)) return true;
+        if (form.length < 24 || !/^[\w+/=-]+$/.test(form)) return false;
+        const diversity = new Set(form.slice(0, 128)).size;
+        if (diversity < 8) return false;
         return (
-          form.length >= 24 &&
-          new Set(form.slice(0, 128)).size >= 8 &&
-          (/^[\da-f]+$/i.test(form) ||
-            ((/\d/.test(form) || (/[A-Z]/.test(form) && /[a-z]/.test(form))) &&
-              /[a-z]/i.test(form) &&
-              /^[\w+/=-]+$/.test(form)))
+          /^[\da-f]+$/i.test(form) ||
+          (/\d/.test(form) && /[a-z]/i.test(form)) ||
+          (/[A-Z]/.test(form) && /[a-z]/.test(form)) ||
+          (form.length >= 32 && diversity >= 16)
         );
       });
     for (const form of forms) {
       if (credential && form.length >= 8) values.add(form);
-      if (/^\s*[\[{]/.test(form)) {
+      if (/^\s*[[{]/.test(form)) {
         try {
           pending.push({ name, item: JSON.parse(form) });
         } catch {
