@@ -1,12 +1,14 @@
 import { expect, it } from "vitest";
 import {
   inactivityRanges,
+  linkedSelection,
   narrationAt,
   quietRanges,
   parseTime,
   timeLabel,
   replaySelection,
   stepAt,
+  viewForStep,
 } from "./run-time";
 it("parses recorded time without rounding to seconds or accepting overflow", () => {
   expect(parseTime("00:31.125", 42000)).toBe(31125);
@@ -109,9 +111,11 @@ it("follows the acting recording when parallel steps overlap", () => {
   // Between steps, each view keeps its actor's last step.
   expect(stepAt(steps, 9200, "alice")).toBe("alice-review");
   expect(stepAt(steps, 9200, "bob")).toBe("bob-confirm");
-  // Bob's step has ended and Alice's is running, so Alice's step is the current one.
   expect(stepAt(steps, 9600, "alice")).toBe("alice-done");
-  expect(stepAt(steps, 9600, "bob")).toBe("alice-done");
+  // A view never borrows another actor's step: Bob keeps his last one, Carol has none.
+  expect(stepAt(steps, 9600, "bob")).toBe("bob-confirm");
+  expect(stepAt(steps, 2000, "bob", "alice-review")).toBeUndefined();
+  expect(stepAt(steps, 4000, "carol")).toBeUndefined();
 });
 
 it("shows narration only from the actor and step on screen", () => {
@@ -129,6 +133,22 @@ it("shows narration only from the actor and step on screen", () => {
   expect(narrationAt(narration, 5200, bob)?.text).toBe("Bob opens the parcel.");
   expect(narrationAt(narration, 1000, bob)).toBeUndefined();
   expect(narrationAt(narration, 5200)?.text).toBe("Bob opens the parcel.");
+  // Without a step on screen, a view's actor still speaks only for itself.
+  expect(narrationAt(narration, 5200, undefined, "alice")?.text).toBe("Alice checks the total.");
+  expect(narrationAt(narration, 5200, undefined, "carol")).toBeUndefined();
+  expect(narrationAt([{ t: 1, text: "Whose?" }], 2, undefined, "carol")).toBeUndefined();
+  // Nor when the step on screen belongs to someone else.
+  expect(narrationAt(narration, 5200, bob, "bob")?.text).toBe("Bob opens the parcel.");
+  expect(narrationAt(narration, 5200, bob, "carol")).toBeUndefined();
+  expect(narrationAt(narration, 5200, bob, "alice")).toBeUndefined();
+  expect(narrationAt(narration, 5200, bob, null)?.text).toBe("Bob opens the parcel.");
+  // Words logged outside any step still belong to their actor: Bob's never caption Alice's step.
+  const unstepped = [...narration, { t: 4800, actor: "bob", text: "Bob waits for the courier." }];
+  expect(narrationAt(unstepped, 4900, alice)?.text).toBe("Alice checks the total.");
+  expect(narrationAt(unstepped, 4900, bob)?.text).toBe("Bob waits for the courier.");
+  // And words from another step of the same actor do not either.
+  const other = [...narration, { t: 4800, actor: "alice", step: "alice-pay", text: "Pay." }];
+  expect(narrationAt(other, 4900, alice)?.text).toBe("Alice checks the total.");
 });
 
 it("keeps page changes out of the shortened thinking time", () => {
@@ -150,4 +170,57 @@ it("keeps page changes out of the shortened thinking time", () => {
   ]);
   expect(quietRanges(gaps, [])).toEqual(gaps);
   expect(quietRanges(gaps, [{ start: 0, end: 40000 }])).toEqual([]);
+});
+
+it("opens a step on its own actor's view", () => {
+  const recordings = [
+    { view: "alice.web", actor: "alice" },
+    { view: "alice.email", actor: "alice" },
+    { view: "bob.web", actor: "bob" },
+    { view: "carol.web", actor: "carol" },
+    { view: "observer", actor: null },
+  ];
+  const review = { id: "review", actor: "alice", status: "passed" };
+  const confirm = { id: "confirm", actor: "bob", status: "failed", failureView: "bob.web" };
+  const pack = { id: "pack", actor: "dave", status: "passed" };
+  const steps = [review, confirm, pack];
+  expect(viewForStep(recordings, confirm, "carol.web")).toBe("bob.web");
+  expect(viewForStep(recordings, confirm, "observer")).toBe("bob.web");
+  expect(viewForStep(recordings, review, "alice.email")).toBe("alice.email");
+  // Dave has no recording: nobody else's screen stands in, but a view no actor owns can.
+  expect(viewForStep(recordings, pack, "carol.web")).toBeNull();
+  expect(viewForStep(recordings, pack, null)).toBeNull();
+  expect(viewForStep(recordings, pack, "observer")).toBe("observer");
+
+  const open = (link: Parameters<typeof linkedSelection>[2]) =>
+    linkedSelection(recordings, steps, link);
+  // A link whose step and view disagree opens the step's actor's view.
+  expect(open({ t: 4500, step: "confirm", view: "carol.web" })).toEqual({
+    step: "confirm",
+    view: "bob.web",
+  });
+  expect(open({ step: "review", view: "alice.email" }).view).toBe("alice.email");
+  expect(open({ step: "review" }).view).toBe("alice.web");
+  // A view no actor owns shows any step, so the app's own links to it still open there.
+  expect(open({ t: 4500, step: "confirm", view: "observer" }).view).toBe("observer");
+  // Naming only a time or a view never brings along another actor's step.
+  expect(open({ t: 4500, view: "carol.web" })).toEqual({ view: "carol.web", step: undefined });
+  expect(open({ view: "carol.web" })).toEqual({ view: "carol.web", step: undefined });
+  expect(open({ view: "bob.web" })).toEqual({ view: "bob.web", step: "confirm" });
+  // Nothing named: the failure, on the view it was seen on, else on its actor's.
+  expect(open({})).toEqual({ view: "bob.web", step: "confirm" });
+  expect(open({ view: "gone" })).toEqual({ view: "bob.web", step: "confirm" });
+  const elsewhere = [review, { ...confirm, failureView: "observer" }];
+  expect(linkedSelection(recordings, elsewhere, {}).view).toBe("observer");
+  expect(linkedSelection(recordings, elsewhere, { step: "confirm" }).view).toBe("observer");
+  const unseen = [review, { ...confirm, failureView: null }];
+  expect(linkedSelection(recordings, unseen, {})).toEqual({ view: "bob.web", step: "confirm" });
+  // A step whose actor has no recording says whose is missing, linked or failed.
+  const missing = { step: "pack", view: null, absent: "dave" };
+  expect(open({ t: 4500, step: "pack", view: "carol.web" })).toEqual(missing);
+  expect(open({ step: "pack" })).toEqual(missing);
+  expect(open({ step: "pack", view: "observer" })).toEqual({ step: "pack", view: "observer" });
+  const failedPack = { ...pack, status: "failed", failureView: "dave.web" };
+  expect(linkedSelection(recordings, [review, failedPack], {})).toEqual(missing);
+  expect(linkedSelection([], steps, {})).toEqual({ view: null, step: "confirm", absent: "bob" });
 });

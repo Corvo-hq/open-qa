@@ -50,7 +50,14 @@ import { PlayerSurface, type PlaybackPrefs } from "./player-surface";
 import { ActionEvidence, ShotThumbnail } from "./action-evidence";
 import { readableStepText, RunStepsPanel } from "./run-steps-panel";
 import { ReplayViewPanel, readJson } from "./replay-view";
-import { narrationAt, parseTime, timeLabel, stepAt } from "./run-time";
+import {
+  linkedSelection,
+  narrationAt,
+  parseTime,
+  stepAt,
+  timeLabel,
+  viewForStep,
+} from "./run-time";
 import { studioUrl, validId, type LinkQuery } from "./urls";
 import type { RunDetail } from "./run-types";
 
@@ -265,17 +272,11 @@ export function RunDetailView({
     [rate, setRate] = useState(1),
     [evidence, setEvidence] = useState<ReplayAction | null>(null),
     [version, setVersion] = useState(0),
-    [chosenStep, setStep] = useState(
-      query.step ??
-        (query.t === undefined ? data.steps.find((s) => s.status === "failed")?.id : undefined)
-    ),
-    [chosenView, setActiveView] = useState(
-      [query.view, data.steps.find((s) => s.status === "failed")?.failureView].find(
-        (id) => id && data.recordings.some((r) => r.view === id)
-      ) ??
-        data.recordings[0]?.view ??
-        null
-    ),
+    [linked] = useState(() => linkedSelection(data.recordings, data.steps, query)),
+    [chosenStep, setStep] = useState(linked.step),
+    [chosenView, setChosenView] = useState(linked.view),
+    // The actor whose step was chosen though none of its views were recorded.
+    [absent, setAbsent] = useState(linked.absent ?? null),
     [focusView, setFocusView] = useState(true),
     [phone, setPhone] = useState<boolean | null>(null);
   const [copyError, setCopyError] = useState(""),
@@ -331,9 +332,17 @@ export function RunDetailView({
     return () => media.removeEventListener("change", update);
   }, []);
   const recordings = data.recordings;
-  const activeView = chosenView ?? recordings[0]?.view ?? null;
+  const setActiveView = useCallback((view: string | null, missingActor: string | null = null) => {
+    setChosenView(view);
+    setAbsent(missingActor);
+  }, []);
+  // A live run can still open that actor's view, and a run whose views have no actors has nobody
+  // else's screen to confuse it with.
+  const own = absent ? recordings.find((r) => r.actor === absent) : undefined;
+  const unrecorded = own || !recordings.some((r) => r.actor) ? null : absent;
+  const activeView = unrecorded ? null : (own?.view ?? chosenView ?? recordings[0]?.view ?? null);
   const selectedRecording = recordings.find((r) => r.view === activeView);
-  const actor = selectedRecording?.actor;
+  const actor = unrecorded ?? selectedRecording?.actor;
   const actionsByView = useMemo(() => {
     const map = new Map<string, ReplayAction[]>();
     for (const a of actions) {
@@ -350,7 +359,7 @@ export function RunDetailView({
   // The step of the action on screen; parallel actors can run overlapping steps.
   const stepFor = (time: number, view = activeView) => {
     const on = actionsByView.get(view ?? "") ?? [];
-    const owner = recordings.find((r) => r.view === view)?.actor;
+    const owner = view ? recordings.find((r) => r.view === view)?.actor : unrecorded;
     return stepAt(data.steps, time, owner, on.findLast((a) => a.start <= time)?.step);
   };
   const step = chosenStep ?? stepFor(t);
@@ -390,9 +399,14 @@ export function RunDetailView({
     ...(stepId && validId(stepId) ? { step: stepId } : {}),
     ...(activeView ? { view: activeView } : {}),
   });
-  const seek = (time: number, stepId = stepFor(time), viewId = activeView) => {
-    setActiveView(viewId);
+  // A chosen step brings its actor's view along. Without one, the step is the one on screen in the
+  // view it seeks to.
+  const seek = (time: number, chosen?: string, view?: string | null) => {
+    const target = data.steps.find((s) => s.id === chosen);
+    const viewId = view ?? (target ? viewForStep(recordings, target, activeView) : activeView);
+    setActiveView(viewId, viewId === null ? (target?.actor ?? unrecorded) : null);
     const value = Math.min(duration, Math.max(0, Math.floor(time)));
+    const stepId = chosen ?? stepFor(value, viewId);
     clock.current = {
       ...clock.current,
       d: shown.current.toDisplay(value),
@@ -454,7 +468,7 @@ export function RunDetailView({
       cancelAnimationFrame(first);
       clearInterval(timer);
     };
-  }, [playing, now, nowDisplay, timeline]);
+  }, [playing, now, nowDisplay, timeline, setActiveView]);
   const playbackRate = playing ? rate : 1;
   const [shareTime, setShareTime] = useState(false);
   const copy = async () => {
@@ -592,18 +606,19 @@ export function RunDetailView({
   const currentIndex = data.steps.findIndex((s) => s.id === step);
   const current = data.steps[currentIndex];
   const action = current?.actions?.findLast(
-    (cue) => cue.t <= t && (!cue.view || cue.view === activeView)
+    (cue) => cue.t <= t && (!cue.view || !!unrecorded || cue.view === activeView)
   );
   function seekStep(target: RunDetail["steps"][number]) {
-    const view =
-      actor === target.actor
-        ? activeView
-        : (recordings.find((r) => r.actor === target.actor)?.view ?? activeView);
-    seek(target.seek, target.id, view);
+    seek(target.seek, target.id);
   }
   const recorded = (view: string) => recordings.some((r) => r.view === view);
   /** Jumps to the moment an action reaches the page, on its view when following views. */
   function seekAction(target: ReplayAction) {
+    if (!recorded(target.view) && target.step) {
+      followed.current = target.seq;
+      seek(actionMoment(target), target.step);
+      return;
+    }
     const view =
       (prefs.follow || recordings.length < 2) && recorded(target.view) ? target.view : activeView;
     followed.current = target.seq;
@@ -661,7 +676,9 @@ export function RunDetailView({
       ...(nextStep && validId(nextStep) ? { step: nextStep } : {}),
     });
   }
-  const said = narrationAt(data.narration ?? [], t, current);
+  // A view's actor without a step of its own says so, rather than borrowing another actor's.
+  const noStep = actor ? `${actor} has no step at this time` : "No step at this time";
+  const said = narrationAt(data.narration ?? [], t, current, actor);
   const liveAction = viewActions.findLast(
     (a) => a.start - 150 <= t && t < Math.max(a.end, actionMoment(a)) + 1500
   );
@@ -772,7 +789,9 @@ export function RunDetailView({
                   seek(
                     failure.failure ?? failure.seek,
                     failure.id,
-                    failure.failureView ?? activeView
+                    failure.failureView && recorded(failure.failureView)
+                      ? failure.failureView
+                      : undefined
                   )
                 }
               >
@@ -817,7 +836,7 @@ export function RunDetailView({
                       )
                   )}
                 </TabsList>
-                {phone === false && recordings.length > 1 && (
+                {phone === false && recordings.length > 1 && !unrecorded && (
                   <Button
                     variant="secondary"
                     className="min-h-11"
@@ -871,7 +890,7 @@ export function RunDetailView({
                   setSpeed(next);
                 }}
                 toggle={toggle}
-                seek={(time, stepId) => (stepId ? seek(time, stepId) : seek(time))}
+                seek={seek}
                 time={t}
                 caption={
                   <>
@@ -882,7 +901,7 @@ export function RunDetailView({
                       <span className="truncate">
                         {current
                           ? currentIndex + 1 + ". " + readableStepText(current.name)
-                          : "No step at this time"}
+                          : noStep}
                       </span>
                       {current && (
                         <span className="text-caption shrink-0 opacity-70">{current.status}</span>
@@ -896,7 +915,7 @@ export function RunDetailView({
                     >
                       {said ? (
                         <>
-                          <span className="opacity-70">Agent: </span>
+                          <span className="opacity-70">{said.actor ?? "Agent"}: </span>
                           {readableStepText(said.text)}
                         </>
                       ) : (
@@ -963,6 +982,33 @@ export function RunDetailView({
                   <p role="status" className="text-small text-fg-2">
                     Loading recording…
                   </p>
+                ) : unrecorded ? (
+                  <section
+                    aria-label={`Recording: ${unrecorded}`}
+                    className="bg-surface-1 flex min-h-52 flex-col items-center justify-center gap-2 rounded-lg p-6 text-center"
+                  >
+                    <p role="status" className="text-body">
+                      {unrecorded} has no recording
+                    </p>
+                    <p className="text-small text-fg-2">
+                      The step&apos;s results and actions are still listed. Other views in this run:
+                    </p>
+                    <div className="flex flex-wrap justify-center gap-2">
+                      {recordings.map(
+                        (r) =>
+                          r.view && (
+                            <Button
+                              key={r.view}
+                              variant="secondary"
+                              className="min-h-11"
+                              onClick={() => chooseView(r.view!)}
+                            >
+                              Show {r.label}
+                            </Button>
+                          )
+                      )}
+                    </div>
+                  </section>
                 ) : phone || recordings.length < 2 || !selectedRecording ? (
                   <ReplayViewPanel
                     key={recording.view ?? "unavailable"}
@@ -1091,6 +1137,7 @@ export function RunDetailView({
         <RunStepsPanel
           data={data}
           currentIndex={currentIndex}
+          noStep={noStep}
           playing={playing}
           seekStep={seekStep}
           actions={actions}

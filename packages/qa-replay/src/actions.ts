@@ -9,9 +9,19 @@ const REDACTED = "[redacted]";
 const SECRET_REFERENCE = /\{\{\s*secrets\./i;
 // Studio's run text redaction (run-steps.ts) shares this rule.
 export const SECRET_ASSIGNMENT = /\b(password|token|authorization|cookie|secret)\s*[:=]\s*\S+/gi;
-// Accessible names of fields whose contents must never be replayed as text.
+// Names of fields whose contents must never be replayed as text. A bare "code" counts: that is what
+// many one-time code fields are called.
 const SENSITIVE_FIELD =
-  /pass(?:word|code|phrase)?|pwd|密碼|口令|暗碼|\bpin\b|\botp\b|one[- ]?time|verification code|驗證碼|secret|token|api[ _-]?key|credential|\bcvv\b|\bcvc\b|security code|card number|信用卡/i;
+  /pass(?:word|code|phrase)?|pwd|密碼|密码|口令|暗碼|\bpin(?: ?code)?\b|\bt?otp(?: ?code)?\b|\b[2m]fa\b|one[- ]?time|\bcodes?\b|(?:verification|security|auth|access|sms) ?code|[驗認]證碼|[验认]证码|安全[碼码]|secret|token|api ?key|credential|\bcvv2?\b|\bcvc2?\b|\bcsc\b|card ?num(?:ber)?|信用卡/i;
+/** True when a field's name, label or attribute reads as a password, code, key or card field. */
+export const sensitiveName = (name: string) =>
+  // The stage masks secrets inside names too; what such a name says is not known.
+  name.includes(STAGE_MASK) ||
+  name.includes(REDACTED) ||
+  SENSITIVE_FIELD.test(
+    // cardNumber, otp_code and pin-code read as words.
+    name.replace(/([a-z\d])([A-Z])/g, "$1 $2").replace(/[^\p{L}\p{N}]+/gu, " ")
+  );
 
 export type ActionKind =
   | "click"
@@ -81,7 +91,7 @@ function clip(text: string, max = 32) {
 /** True when a target looks like a password, one-time code, key or card field. */
 export function sensitiveTarget(target: Target | undefined) {
   if (!target || target.layer !== "semantic") return false;
-  return [target.name, target.label].some((text) => !!text && SENSITIVE_FIELD.test(text));
+  return [target.name, target.label].some((text) => !!text && sensitiveName(text));
 }
 
 /** True when a typed value is, contains or references a secret under the run redaction rules. */
@@ -108,22 +118,21 @@ function typed(value: unknown, target: Target | undefined, sanitize: (text: stri
 }
 // Autofill tokens browsers and password managers treat as secret.
 const SENSITIVE_AUTOCOMPLETE = /password|one-time-code|cc-number|cc-csc|cc-exp/i;
-/** Whether a replayed form field holds a password, code or card value. */
-export function sensitiveField(field: {
-  tagName: string;
-  getAttribute(name: string): string | null;
-}) {
-  if (!/^(input|textarea)$/i.test(field.tagName)) return false;
+/**
+ * Whether recorded form field attributes describe a password, code, key or card field. rrweb marks
+ * a field that was ever a password input with data-rr-is-password, even after the page shows it.
+ */
+export function sensitiveField(attributes: Readonly<Record<string, unknown>>) {
+  const text = (name: string) => {
+    const value = attributes[name];
+    return typeof value === "string" ? value : "";
+  };
   return (
-    (field.getAttribute("type") ?? "").toLowerCase() === "password" ||
-    SENSITIVE_AUTOCOMPLETE.test(field.getAttribute("autocomplete") ?? "") ||
-    SENSITIVE_FIELD.test(field.getAttribute("name") ?? "") ||
-    SENSITIVE_FIELD.test(field.getAttribute("id") ?? "")
+    text("type").toLowerCase() === "password" ||
+    "data-rr-is-password" in attributes ||
+    SENSITIVE_AUTOCOMPLETE.test(text("autocomplete")) ||
+    ["name", "id", "aria-label", "placeholder"].some((name) => sensitiveName(text(name)))
   );
-}
-/** A Type label with its text replaced by the mask, for a field the replay shows is sensitive. */
-export function maskTypedLabel(label: string) {
-  return label.replace(/^Type ".*"( \(failed\))?$/s, `Type "${MASKED_TEXT}"$1`);
 }
 
 /** The text an action typed, for checking it against the recording. */
@@ -132,6 +141,18 @@ export function typedValue(event: Pick<ActionEvent, "tool" | "args">) {
   return (event.tool === "web_fill" || event.tool === "screen_type") && typeof value === "string"
     ? value
     : null;
+}
+
+const KEY = /^((?:(?:Shift|Control|ControlOrMeta|Alt|Meta)\+)*)(.+)$/su;
+const NAMED_KEY =
+  /^(?:Enter|Tab|Escape|Backspace|Delete|Insert|Home|End|PageUp|PageDown|Arrow(?:Up|Down|Left|Right)|F(?:[1-9]|1\d|2[0-4]))$/;
+/**
+ * Whether a key press may be named. The whole text must be known modifiers and one key that types
+ * nothing: a named key, or a character in a shortcut. Any other key may be part of a secret.
+ */
+function plainKey(value: string) {
+  const [, modifiers, key] = KEY.exec(value) ?? ["", "", ""];
+  return NAMED_KEY.test(key) || ([...key].length === 1 && /Control|Alt|Meta/.test(modifiers));
 }
 
 function scrollArrow(args: ActionEvent["args"]) {
@@ -183,7 +204,13 @@ export function actionLabel(
     }
     case "web_press":
     case "screen_key":
-      label = "Press " + (typeof args.key === "string" ? clip(sanitize(args.key), 24) : "key");
+      label =
+        "Press " +
+        (typeof args.key !== "string"
+          ? "key"
+          : plainKey(args.key)
+            ? clip(sanitize(args.key), 24)
+            : MASKED_TEXT);
       break;
     case "web_select": {
       const text = typed(args.values, event.target, sanitize);
@@ -240,10 +267,10 @@ function dragEnd(event: ActionEvent): ReplayPoint | null {
     : null;
 }
 
-/** Browser actions of every view, in run order, ready for the replay overlay. */
 /**
- * Browser actions on recorded views. `visibleText` lists the actions whose typed text the
- * recording showed in a plain field; every other typed value is masked.
+ * Browser actions of every view, in run order, ready for the replay overlay. `visibleText` lists
+ * the actions whose typed text the recording showed in the field they typed into; every other
+ * typed value is masked.
  */
 export function replayActions(
   events: readonly RunEvent[],

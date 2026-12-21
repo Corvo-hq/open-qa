@@ -65,11 +65,13 @@ pnpm qa studio --root "$HOME/.cache/open-qa-replay" --no-open
 ```
 
 The player shows the cursor, an action label, a zoom toward the target and the
-agent's narration. A label shows typed text only when the recording shows that
-text in a plain field; password fields, sensitive field names, secrets and keys
-typed into an unknown target show `••••`. **Before and after** opens the action's
-stored screenshots. Studio marks each screenshot whose pixel masking is
-unverified, including screenshots from older runs.
+agent's narration. Typed text shows as `••••` unless Studio can prove it went into
+one plain field: the stage named that field, neither its name nor its recorded
+attributes look sensitive, a complete recording covers the action, and the field
+held exactly that text. Keys typed without a named field stay masked. **Before and after** opens the
+action's stored screenshots, and with more than four views the other views show
+their latest screenshot. Studio labels each screenshot whose masking is unverified, including
+screenshots from older runs.
 
 ## Recording and cleanup
 

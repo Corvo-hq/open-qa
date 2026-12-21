@@ -2,7 +2,14 @@ import { projectSteps, runText as text } from "./run-steps";
 import { runFlow } from "./run-flow";
 import { inactivityRanges, quietRanges } from "./run-time";
 import { replayActions, typedValue, viewTimeline } from "@corvo/qa-replay";
-import { scanView, typedValueVisible } from "./recording-scan";
+import { scanView } from "./recording-scan";
+import {
+  recordingSessions,
+  reportedLosses,
+  typedTextProven,
+  typingWindow,
+  type ActionEvent,
+} from "./typed-text";
 import { errorMarkers, MISSING_LABELS } from "./run-markers";
 import { createHash } from "node:crypto";
 import {
@@ -46,6 +53,29 @@ export function replayClockOffset(
   stageEvents: readonly RunEvent[],
   view: string
 ): number | null {
+  const deltas: number[] = [];
+  for (const [e, t] of stagePairs(runEvents, stageEvents, view)) {
+    deltas.push(e.t - t);
+    if (deltas.length >= 32) break;
+  }
+  if (deltas.length) return Math.min(...deltas);
+  const anchor = (rows: readonly RunEvent[]) =>
+    rows.find((e) => e.kind === "record_started" && e.view === view);
+  const a = anchor(runEvents),
+    b = anchor(stageEvents);
+  return a && b ? a.t - b.t : null;
+}
+
+/**
+ * Run log events of a view paired with the stage's own copy, and the stage time of that copy. The
+ * stage logs actions and network on the recording's clock, so its times say when an action ran in
+ * the recording; the run log can be later.
+ */
+export function* stagePairs(
+  runEvents: readonly RunEvent[],
+  stageEvents: readonly RunEvent[],
+  view: string
+): Generator<[RunEvent, number]> {
   const key = (e: RunEvent) =>
     e.kind === "action"
       ? `${e.kind}:${e.view}:${e.actor}:${e.tool}:${e.ms}:${e.ok}`
@@ -55,26 +85,18 @@ export function replayClockOffset(
   // Each recording has its own browser clock, so only this view's events say anything about it.
   const own = (e: RunEvent) => e.by !== "conductor" && "view" in e && e.view === view;
   const pending = new Map<string, number[]>();
-  for (const e of stageEvents.filter(own).slice(0, 2000)) {
+  for (const e of stageEvents.filter(own).slice(0, 5000)) {
     const k = key(e);
     if (k) pending.set(k, [...(pending.get(k) ?? []), e.t]);
   }
-  const deltas: number[] = [];
   for (const e of runEvents) {
     const k = own(e) && key(e);
     const times = k ? pending.get(k) : undefined;
     if (!times?.length) continue;
+    const t = times.shift()!;
     // The run log clamps times to stay monotonic, so it can only be later than the stage.
-    const delta = e.t - times.shift()!;
-    if (delta >= 0) deltas.push(delta);
-    if (deltas.length >= 32) break;
+    if (e.t >= t) yield [e, t];
   }
-  if (deltas.length) return Math.min(...deltas);
-  const anchor = (rows: readonly RunEvent[]) =>
-    rows.find((e) => e.kind === "record_started" && e.view === view);
-  const a = anchor(runEvents),
-    b = anchor(stageEvents);
-  return a && b ? a.t - b.t : null;
 }
 
 /** Run time ranges a view's recording does not cover, from the manifest's segments. */
@@ -124,8 +146,6 @@ export function missingRanges(
 // Recording bytes one detail request may decode to find idle time and typed input. Summaries are
 // cached per block, so later requests for the same run read nothing new.
 const SCAN_BUDGET_BYTES = 64 * 1024 * 1024;
-// Input can reach the page this long before an action's logged start (screenshots, snapshots).
-const TYPED_LOOKBACK_MS = 2000;
 
 export class RunAdapter {
   constructor(
@@ -157,8 +177,8 @@ export class RunAdapter {
   }
   /**
    * Reads what the recordings show during idle gaps and around typed input. Idle gaps where a page
-   * changed on its own are not played back shortened, and typed text is only shown when the
-   * recording showed it in a plain (not password) field.
+   * changed on its own are not played back shortened. Typed text is shown only when it meets every
+   * rule in typed-text.ts; the browser shows these labels as they are.
    */
   private async scanRecordings(
     id: string,
@@ -168,35 +188,44 @@ export class RunAdapter {
     stageEvents: readonly RunEvent[]
   ) {
     const gaps = inactivityRanges(events);
-    const typed = new Map<string, { seq: number; value: string; start: number; end: number }[]>();
-    for (const e of events) {
-      const value = e.kind === "action" && e.view ? typedValue(e) : null;
-      if (e.kind !== "action" || !e.view || value === null) continue;
-      const list = typed.get(e.view) ?? [];
-      // The logged time includes evidence capture after the input, so look well before it.
-      list.push({ seq: e.seq, value, start: e.t - e.ms - TYPED_LOOKBACK_MS, end: e.t + 1500 });
-      typed.set(e.view, list);
-    }
     const budget = { bytes: SCAN_BUDGET_BYTES };
     const busy: { start: number; end: number }[] = [];
     const visible = new Set<number>();
     for (const v of manifest.views) {
       if (!validViewId(v.view)) continue;
-      const own = typed.get(v.view) ?? [];
-      const windows = [...gaps, ...own];
-      if (!windows.length) continue;
-      const { index } = await replay.index(v.view);
-      const result = await scanView({
-        key: `${this.root}|${id}|${v.view}`,
-        index,
-        offset: replayClockOffset(events, stageEvents, v.view) ?? 0,
-        windows,
-        budget,
-        read: (block) => replay.block(v.view, block.path),
-      });
-      busy.push(...result.busy);
-      for (const action of own)
-        if (typedValueVisible(action.value, result.inputs, action)) visible.add(action.seq);
+      const offset = replayClockOffset(events, stageEvents, v.view) ?? 0;
+      const [runActions, stageActions] = [events, stageEvents].map((log) =>
+        log.filter((e): e is ActionEvent => e.kind === "action" && e.view === v.view)
+      );
+      // Typed text is judged on the stage's own record of the action, on the recording's clock.
+      const typed = stageActions.filter((e) => typedValue(e) !== null).map(typingWindow);
+      if (!gaps.length && !typed.length) continue;
+      // A view it cannot read shows nothing, so it neither keeps time nor shows typed text; the
+      // other views still count.
+      try {
+        const { index } = await replay.index(v.view);
+        const result = await scanView({
+          key: `${this.root}|${id}|${v.view}`,
+          index,
+          offset,
+          gaps,
+          typed,
+          budget,
+          read: (block) => replay.block(v.view, block.path),
+        });
+        busy.push(...result.busy);
+        const { inputs, incomplete } = result.trace;
+        const trace = { inputs, incomplete: [...incomplete, ...reportedLosses(v, index)] };
+        const sessions = recordingSessions(v.view, index, stageEvents);
+        for (const action of runActions)
+          if (
+            typedValue(action) !== null &&
+            typedTextProven({ action, runActions, stageActions, sessions, trace })
+          )
+            visible.add(action.seq);
+      } catch {
+        /* Reported when the view is opened. */
+      }
     }
     return { inactivity: quietRanges(gaps, busy), visible };
   }

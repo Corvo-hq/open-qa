@@ -5,7 +5,7 @@ import { Replayer } from "@rrweb/replay";
 import "@rrweb/replay/dist/style.css";
 import "./cursor.css";
 import { replayWindow, nativePointer, checkpointTimes, focusAt, type ReplayView } from "./index";
-import { actionMoment, maskTypedLabel, sensitiveField, type ReplayAction } from "./actions";
+import { actionMoment, type ReplayAction } from "./actions";
 import { cameraAt, cameraShots, shotAt, type Box, type CameraShot } from "./camera";
 import {
   cursorEffects,
@@ -345,15 +345,10 @@ export class ViewPlayer {
     const effects = this.options.effects
       ? cursorEffects(this.track, t)
       : { ripples: [], drags: [], pressed: false };
-    let active = this.options.effects ? this.activeAction(t) : undefined;
+    // Labels come from the server as they are: it alone decides whether typed text is shown.
+    const active = this.options.effects ? this.activeAction(t) : undefined;
     let label: OverlayFrame["label"] = null;
     let highlight: OverlayFrame["highlight"] = null;
-    if (active?.label && active.kind === "type") {
-      // The replayed field decides too: a password input is masked whatever the log says.
-      const field = this.focusedElement(t);
-      if (field && sensitiveField(field))
-        active = { ...active, label: maskTypedLabel(active.label) };
-    }
     if (active?.label) {
       if (active.point && cursor) label = { text: active.label, ...cursor, anchor: "cursor" };
       else {

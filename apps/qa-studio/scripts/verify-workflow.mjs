@@ -37,6 +37,7 @@ await writeFile(
     "}, {id: inspect, do: Inspect the confirmation}]\n"
 );
 await runFixture(root, "example");
+await runFixture(root, "typed", "web", { typing: true });
 await multiViewFixture(root);
 const child = spawn(
   process.execPath,
@@ -133,6 +134,35 @@ try {
   const sse = await stream.text();
   assert.match(sse, /event: committed/);
   assert.doesNotMatch(sse, /^id: 1$/m);
+  // One typed action the server shows and one it masks. The caption, the step's action list and the
+  // label at the cursor must all repeat the server's label, not work out their own.
+  const typedPage = await context.request.get(base + "/runs/typed");
+  const flight = [
+    ...(await typedPage.text()).matchAll(/self\.__next_f\.push\(\[1,("(?:[^"\\]|\\.)*")\]\)/g),
+  ]
+    .map(([, chunk]) => JSON.parse(chunk))
+    .join("");
+  const labels = [...flight.matchAll(/"label":("Type (?:[^"\\]|\\.)*")/g)].map(([, label]) =>
+    JSON.parse(label)
+  );
+  assert.deepEqual(labels.slice(0, 2), ['Type "Ada"', 'Type "••••"']);
+  assert.doesNotMatch(flight, /482913|hunter2|s3cret-pin/);
+  for (const [t, field, label] of [
+    [6000, "Name", labels[0]],
+    [7000, "Code", labels[1]],
+  ]) {
+    await page.goto(`${base}/runs/typed?t=${t}`);
+    await page.getByText("Recording ready", { exact: true }).first().waitFor({ state: "attached" });
+    const caption = page.getByLabel("Replay caption");
+    await caption.getByText(`${label} in “${field}”`, { exact: true }).waitFor();
+    const row = page
+      .getByRole("list", { name: "Actions in this step" })
+      .locator('button[aria-current="true"]');
+    assert.equal(await row.locator("span").nth(1).innerText(), label);
+    const cursor = page.locator(".open-qa-action-label:not([hidden])");
+    await cursor.first().waitFor();
+    assert.deepEqual(await cursor.allTextContents(), [label]);
+  }
   for (const width of [1440, 390])
     for (const theme of ["light", "dark"]) {
       await context.addCookies([{ url: origin, name: "cv-theme", value: theme }]);
@@ -312,6 +342,38 @@ try {
         await page.mouse.down();
         await page.mouse.up();
         await page.waitForFunction(() => new URL(location.href).searchParams.get("t") === "31125");
+      }
+      if (width === 390 && theme === "light") {
+        // A tap has no hover before it: the end tick still snaps where the finger lifts.
+        const touch = await browser.newContext({
+          serviceWorkers: "block",
+          reducedMotion: "reduce",
+          viewport: { width: 390, height: 844 },
+          hasTouch: true,
+          isMobile: true,
+        });
+        try {
+          await touch.route(/^https?:/, (route) =>
+            new URL(route.request().url()).origin === origin ? route.continue() : route.abort()
+          );
+          await touch.addCookies(await context.cookies());
+          const phone = await touch.newPage();
+          await phone.goto(base + "/runs/example?t=0");
+          const rail = phone.locator("#playback-position");
+          await rail.waitFor();
+          await rail.scrollIntoViewIfNeeded();
+          const bounds = await rail.boundingBox();
+          const end = await phone.locator('[data-step-end="checkout"]').boundingBox();
+          assert.ok(end, "phone shows the end tick");
+          await phone.touchscreen.tap(end.x + 4, bounds.y + bounds.height / 2);
+          await phone.waitForFunction(
+            () => new URL(location.href).searchParams.get("t") === "31125",
+            null,
+            { timeout: 5000 }
+          );
+        } finally {
+          await touch.close();
+        }
       }
       await page.mouse.move(markerX, railBounds.y + railBounds.height / 2);
       await player.locator("output").filter({ hasText: "inspect" }).waitFor();

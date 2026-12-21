@@ -1,13 +1,6 @@
 import { expect, it } from "vitest";
 import type { RunEvent } from "@corvo/qa-engine/protocol";
-import {
-  actionCaption,
-  actionLabel,
-  maskTypedLabel,
-  MASKED_TEXT,
-  replayActions,
-  sensitiveField,
-} from "./actions";
+import { actionCaption, actionLabel, MASKED_TEXT, replayActions, sensitiveField } from "./actions";
 
 type ActionEvent = Extract<RunEvent, { kind: "action" }>;
 const event = (tool: string, args: ActionEvent["args"], fields: Partial<ActionEvent> = {}) =>
@@ -37,6 +30,21 @@ it("labels every action kind", () => {
   expect(shown(event("screen_type", { text: "hello" }))).toBe('Type "hello"');
   expect(actionLabel(event("web_press", { key: "Enter" }))).toBe("Press Enter");
   expect(actionLabel(event("screen_key", { key: "Tab" }))).toBe("Press Tab");
+  expect(actionLabel(event("web_press", { key: "Shift+F10" }))).toBe("Press Shift+F10");
+  for (const key of ["Control+a", "Control+Shift+Z", "Meta+Enter", "Alt+ArrowLeft", "Control++"])
+    expect(actionLabel(event("web_press", { key }))).toBe(`Press ${key}`);
+  // Known names go through the caller's redaction like any other text.
+  expect(actionLabel(event("web_press", { key: "Enter" }), () => "[redacted]")).toBe(
+    "Press [redacted]"
+  );
+  // The whole text has to be known, not just how it starts.
+  for (const key of ["Control+token=abc", "Control+ab", "Enter hunter2", "Meta+", "F99", "a+Tab"])
+    expect(actionLabel(event("web_press", { key }, { ok: false }))).toBe(
+      `Press ${MASKED_TEXT} (failed)`
+    );
+  // A key that types a character may be part of a secret entered one key at a time.
+  for (const key of ["4", "a", "Shift+A", "Digit4", "Numpad4", "KeyA", "Shift+Digit4", " ", "é"])
+    expect(actionLabel(event("web_press", { key }))).toBe(`Press ${MASKED_TEXT}`);
   expect(actionLabel(event("web_select", { values: ["Taipei", "Tokyo"] }))).toBe(
     'Select "Taipei, Tokyo"'
   );
@@ -183,20 +191,31 @@ it("masks typed text the recording did not show in a plain field", () => {
   ).toBe(`Type "${MASKED_TEXT}"`);
 });
 
-it("masks the label when the replayed field is a password, code or card input", () => {
-  const field = (tagName: string, attributes: Record<string, string>) => ({
-    tagName,
-    getAttribute: (name: string) => attributes[name] ?? null,
-  });
-  expect(sensitiveField(field("INPUT", { type: "password", name: "code" }))).toBe(true);
-  expect(sensitiveField(field("INPUT", { type: "text", autocomplete: "one-time-code" }))).toBe(
-    true
-  );
-  expect(sensitiveField(field("INPUT", { autocomplete: "cc-number" }))).toBe(true);
-  expect(sensitiveField(field("INPUT", { name: "user_password" }))).toBe(true);
-  expect(sensitiveField(field("INPUT", { type: "email", name: "email" }))).toBe(false);
-  expect(sensitiveField(field("DIV", { type: "password" }))).toBe(false);
-  expect(maskTypedLabel('Type "482913"')).toBe(`Type "${MASKED_TEXT}"`);
-  expect(maskTypedLabel('Type "a" b"" (failed)')).toBe(`Type "${MASKED_TEXT}" (failed)`);
-  expect(maskTypedLabel("Click")).toBe("Click");
+it("knows password, code, key and card fields by their attributes", () => {
+  for (const attributes of [
+    { type: "password", name: "code" },
+    { type: "text", "data-rr-is-password": "true" },
+    { type: "text", autocomplete: "one-time-code" },
+    { autocomplete: "section-a cc-number" },
+    { name: "user_password" },
+    { name: "cardNumber" },
+    { id: "otp_code" },
+    { id: "loginPin" },
+    { name: "card[cvv2]" },
+    { "aria-label": "Verification code" },
+    { placeholder: "API key" },
+    { placeholder: "Enter the code we sent you" },
+    { name: "verify_code" },
+    { "aria-label": "验证码" },
+    { "aria-label": "Reply to ***" },
+  ])
+    expect([attributes, sensitiveField(attributes)]).toEqual([attributes, true]);
+  for (const attributes of [
+    {},
+    { type: "email", name: "email", autocomplete: "email" },
+    { name: "shippingAddress", id: "shipping-address" },
+    { name: "postcode", placeholder: "Barcode" },
+    { name: null, id: { nested: "password" } },
+  ])
+    expect([attributes, sensitiveField(attributes)]).toEqual([attributes, false]);
 });

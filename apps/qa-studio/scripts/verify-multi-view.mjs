@@ -17,6 +17,8 @@ await mkdir(out, { recursive: true });
 const root = await mkdtemp(path.join(cache, "multi-view-"));
 await writeFile(path.join(root, "config.yaml"), "projectId: replay\ntimeZone: Asia/Taipei\n");
 await multiViewFixture(root);
+await multiViewFixture(root, "five", { fifth: true });
+await multiViewFixture(root, "no-bob", { fifth: true, unrecorded: "bob.web" });
 const broken = await multiViewFixture(root, "broken");
 await writeFile(path.join(broken.stage, "views/alice.email/000007.ndjson.gz"), "corrupt");
 await promisify(execFile)(
@@ -473,6 +475,177 @@ try {
       (await page.locator("[data-narration]").innerText()).includes(said)
     );
   }
+  // An action on another actor's view brings that view, its step and its narration along.
+  await visit("multi", "?t=4500&view=alice.web");
+  await ready(4);
+  const param = (name) => new URL(page.url()).searchParams.get(name);
+  await page.evaluate(() => document.activeElement?.blur());
+  for (const key of ["ArrowLeft", "ArrowLeft", "ArrowLeft", "ArrowRight", "ArrowRight"]) {
+    if (param("view") === "bob.web") break;
+    await page.keyboard.press(key);
+    await page.waitForFunction(() => new URL(location.href).searchParams.has("t"));
+  }
+  await page.waitForFunction(() => new URL(location.href).searchParams.get("view") === "bob.web");
+  check(
+    "action jump to another view takes that view's step",
+    param("step") === "confirm-delivery" &&
+      (await page.locator('button[aria-current="step"]').innerText()).includes("confirm-delivery")
+  );
+  check(
+    "action jump to another view takes that actor's narration",
+    (await page.locator("[data-narration]").innerText()).includes(
+      "Bob looks for the delivery note."
+    )
+  );
+  check(
+    "action jump to another view puts it in the main player",
+    (await page.locator('[data-view-preview="bob.web"]').count()) === 0 &&
+      (await page.locator('[data-view-preview="alice.web"]').count()) === 1
+  );
+  // Four views: the other three stay live previews and move while playing.
+  check(
+    "four views keep live previews",
+    frames().length === 4 && (await page.locator("[data-shot-thumbnail]").count()) === 0
+  );
+  const previewClock = () =>
+    page
+      .frameLocator('[data-view-preview="alice.web"] iframe')
+      .locator("#clock")
+      .textContent()
+      .then(Number);
+  const previewBefore = await previewClock();
+  await page.getByRole("button", { name: "Play", exact: true }).click();
+  let previewAfter = previewBefore;
+  const previewDeadline = Date.now() + 5000;
+  while (previewAfter <= previewBefore && Date.now() < previewDeadline) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    previewAfter = await previewClock();
+  }
+  await page.getByRole("button", { name: "Pause", exact: true }).click();
+  check("four-view previews advance while playing", previewAfter > previewBefore);
+  // Five views: only the main view plays; the other four show their latest screenshot.
+  await visit("five", "?t=4500&view=alice.web");
+  await ready(1);
+  const thumbnails = page.locator("[data-shot-thumbnail]");
+  check(
+    "five views mount one player and four screenshots",
+    frames().length === 1 && (await thumbnails.count()) === 4
+  );
+  await page.waitForFunction(
+    () =>
+      [...document.querySelectorAll("[data-shot-thumbnail] img")].filter(
+        (img) => img.complete && img.naturalWidth > 0
+      ).length === 3
+  );
+  check(
+    "five-view screenshots decode, and a view without actions says so",
+    (await thumbnails.filter({ hasText: "No screenshot yet" }).count()) === 1
+  );
+  check(
+    "five-view thumbnails warn only for unverified and legacy screenshots",
+    (await thumbnails.locator("[data-unmasked-screenshots]").count()) === 2 &&
+      (await page.locator('[data-view-preview="bob.web"] [data-unmasked-screenshots]').count()) === 1 &&
+      (await page.locator('[data-view-preview="carol.web"] [data-unmasked-screenshots]').count()) === 1
+  );
+  await page.getByRole("button", { name: "Show carol.web", exact: true }).click();
+  await page.locator('iframe[title="carol.web recording"]').waitFor();
+  await ready(1);
+  check(
+    "choosing a screenshot makes it the main player",
+    param("view") === "carol.web" &&
+      frames().length === 1 &&
+      (await thumbnails.count()) === 4 &&
+      (await page.locator('[data-view-preview="carol.web"]').count()) === 0 &&
+      (await page.locator('[data-view-preview="alice.web"]').count()) === 1
+  );
+  // Carol has no step: at 4.5 s Bob's is running and he spoke last, and neither is hers.
+  const caption = page.getByLabel("Replay caption");
+  check(
+    "a view whose actor has no step says so instead of borrowing one",
+    (await caption.innerText()).includes("carol has no step at this time") &&
+      (await page.getByLabel("Run steps").innerText()).includes("carol has no step at this time") &&
+      (await page.locator('button[aria-current="step"]').count()) === 0 &&
+      param("step") === null
+  );
+  check(
+    "a view whose actor said nothing shows no other actor's words",
+    (await page.locator("[data-narration]").innerText()).trim() === ""
+  );
+  // Bob's start tick, clicked while Carol is on screen, brings Bob's view along.
+  const shows = async (name, step, said) => {
+    await page.locator(`iframe[title="${name} recording"]`).waitFor();
+    await ready(1);
+    return (
+      frames().length === 1 &&
+      (await page.locator(`[data-view-preview="${name}"]`).count()) === 0 &&
+      (await page.locator('button[aria-current="step"]').innerText()).includes(step) &&
+      (await caption.innerText()).includes(step) &&
+      (await page.locator("[data-narration]").innerText()).includes(said)
+    );
+  };
+  const rail = page.locator("#playback-position");
+  await rail.scrollIntoViewIfNeeded();
+  const tick = await page.locator('[data-step="confirm-delivery"]').boundingBox();
+  const track = await rail.boundingBox();
+  await page.mouse.click(tick.x + tick.width / 2, track.y + track.height / 2);
+  await page.waitForFunction(() => new URL(location.href).searchParams.get("t") === "1900");
+  check(
+    "a chapter tick of another actor opens that actor's view",
+    (await shows("bob.web", "confirm-delivery", "")) &&
+      param("view") === "bob.web" &&
+      param("step") === "confirm-delivery"
+  );
+  // A link whose step and view disagree follows the step.
+  await visit("five", "?t=4500&view=carol.web&step=confirm-delivery");
+  check(
+    "a link with another actor's step opens that actor's view and narration",
+    await shows("bob.web", "confirm-delivery", "Bob looks for the delivery note.")
+  );
+  await visit("five", "?t=4500&view=carol.web");
+  await page.locator('iframe[title="carol.web recording"]').waitFor();
+  await ready(1);
+  check(
+    "a link to a view without a step keeps the view and borrows nothing",
+    (await caption.innerText()).includes("carol has no step at this time") &&
+      (await page.locator('button[aria-current="step"]').count()) === 0 &&
+      (await page.locator("[data-narration]").innerText()).trim() === ""
+  );
+  await capture("five-views-1280-light");
+  // Bob was never recorded: his step is highlighted over an empty state, not over Carol's screen.
+  const absent = async () => {
+    await page.getByText("bob has no recording", { exact: true }).waitFor();
+    return (
+      frames().length === 0 &&
+      (await page.locator("[data-view-preview]").count()) === 0 &&
+      (await page.locator('button[aria-current="step"]').innerText()).includes(
+        "confirm-delivery"
+      ) &&
+      (await caption.innerText()).includes("confirm-delivery") &&
+      !(await page.locator("[data-narration]").innerText()).includes("Alice")
+    );
+  };
+  await visit("no-bob", "?t=4500&view=carol.web");
+  await page.locator('iframe[title="carol.web recording"]').waitFor();
+  await ready(4);
+  await rail.scrollIntoViewIfNeeded();
+  const bobTick = await page.locator('[data-step="confirm-delivery"]').boundingBox();
+  const bobRail = await rail.boundingBox();
+  await page.mouse.click(bobTick.x + bobTick.width / 2, bobRail.y + bobRail.height / 2);
+  check(
+    "a chapter tick of an actor without a recording shows an empty state",
+    (await absent()) && param("step") === "confirm-delivery" && param("view") === null
+  );
+  await page.getByRole("button", { name: "Show carol.web", exact: true }).click();
+  await page.locator('iframe[title="carol.web recording"]').waitFor();
+  check(
+    "the empty state leads back to a recorded view and its own step",
+    param("view") === "carol.web" &&
+      (await caption.innerText()).includes("carol has no step at this time") &&
+      (await page.getByText("bob has no recording").count()) === 0
+  );
+  await visit("no-bob", "?t=4500&view=carol.web&step=confirm-delivery");
+  check("a link to a step without a recording shows an empty state", await absent());
+  await capture("no-recording-1280-light");
   await visit("broken");
   await page.getByRole("button", { name: "Compare views" }).click();
   await page

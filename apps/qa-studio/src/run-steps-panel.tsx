@@ -125,6 +125,7 @@ function StepActions({
 export function RunStepsPanel({
   data,
   currentIndex,
+  noStep,
   playing,
   seekStep,
   actions = [],
@@ -134,6 +135,8 @@ export function RunStepsPanel({
 }: {
   data: RunDetail;
   currentIndex: number;
+  /** Shown when the actor on screen has no step at this time. */
+  noStep: string;
   playing: boolean;
   seekStep: (step: Step) => void;
   actions?: readonly ReplayAction[];
@@ -213,7 +216,7 @@ export function RunStepsPanel({
           )}
         </div>
         <p className="text-small truncate" title={current && readableStepText(current.name)}>
-          {current ? readableStepText(current.name) : "No step at this time"}
+          {current ? readableStepText(current.name) : noStep}
         </p>
         <div className="grid grid-cols-2 gap-2">
           <Button

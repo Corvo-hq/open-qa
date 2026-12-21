@@ -180,6 +180,13 @@ export function PlayerSurface({
     if (hole) lines.push(hole.label);
     return { display, lines, snap };
   }
+  function describeAt(element: HTMLElement, clientX: number) {
+    const rect = element.getBoundingClientRect();
+    const display = Math.round(
+      duration * Math.max(0, Math.min(1, (clientX - rect.left) / rect.width))
+    );
+    return describe(display, rect.width);
+  }
 
   return (
     <div ref={setSurface} className={styles.surface}>
@@ -188,13 +195,7 @@ export function PlayerSurface({
         <div
           ref={rail}
           className={styles.slider}
-          onPointerMove={(e) => {
-            const rect = e.currentTarget.getBoundingClientRect();
-            const display = Math.round(
-              duration * Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))
-            );
-            setHover(describe(display, rect.width));
-          }}
+          onPointerMove={(e) => setHover(describeAt(e.currentTarget, e.clientX))}
           onPointerLeave={() => setHover(null)}
         >
           <div className={styles.track} aria-hidden="true">
@@ -296,16 +297,11 @@ export function PlayerSurface({
             }
             onChange={(e) => setPreview(Number(e.target.value))}
             onPointerUp={(e) => {
-              const snap = hover?.snap;
-              const display = Number(e.currentTarget.value);
-              // A click on a chapter or problem marker lands exactly on it.
-              if (
-                snap &&
-                Math.abs(timeline.toDisplay(snap.t) - display) <=
-                  (8 * duration) / e.currentTarget.clientWidth
-              )
-                seek(snap.t, snap.step);
-              else seek(timeline.toRun(display));
+              // Taken where the pointer let go: a touch has no hover before it.
+              const snap = rail.current ? describeAt(rail.current, e.clientX).snap : undefined;
+              // A click or tap on a chapter or problem marker lands exactly on it.
+              if (snap) seek(snap.t, snap.step);
+              else seek(timeline.toRun(Number(e.currentTarget.value)));
               setPreview(null);
             }}
             onPointerCancel={() => setPreview(null)}
