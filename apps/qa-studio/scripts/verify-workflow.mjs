@@ -60,16 +60,26 @@ const child = spawn(
   }
 );
 async function checkScreenCursor(page) {
-  await page.waitForFunction(
-    () => {
-      const svg = document.querySelector(".open-qa-cursor:not([hidden]) svg");
-      if (!svg) return false;
-      const width = svg.getBoundingClientRect().width;
-      return width >= 28 - 0.1 && width <= 32 + 0.1;
-    },
-    undefined,
-    { timeout: 3000 }
-  );
+  await page
+    .waitForFunction(
+      // The main view keeps a 24 to 28 px cursor at any zoom; thumbnails draw a smaller one.
+      () =>
+        [...document.querySelectorAll(".open-qa-cursor:not([hidden]) svg")].some((svg) => {
+          const width = svg.getBoundingClientRect().width;
+          return width >= 24 - 0.1 && width <= 28 + 0.1;
+        }),
+      undefined,
+      { timeout: 3000 }
+    )
+    .catch(async (error) => {
+      const cursors = await page.evaluate(() =>
+        [...document.querySelectorAll(".open-qa-cursor")].map((node) => ({
+          hidden: node.hidden,
+          width: node.querySelector("svg")?.getBoundingClientRect().width,
+        }))
+      );
+      throw new Error("Screen cursor check failed: " + JSON.stringify(cursors), { cause: error });
+    });
 }
 let browser;
 try {
@@ -205,7 +215,8 @@ try {
       assert.match(await page.evaluate(() => navigator.clipboard.readText()), /%E5%B7%A5/);
       await capture("step-details");
       await details.locator("summary").click();
-      await slider.press("ArrowRight");
+      // Arrow keys outside the scrubber step through the agent's actions.
+      await page.getByLabel("Run player", { exact: true }).press("ArrowRight");
       assert.match(await page.getByLabel("Replay caption").innerText(), /Click “Reserve”/);
       const recordingFrame = page.frames().find((frame) => frame.url() === "about:srcdoc");
       await slider.press("End");
@@ -271,18 +282,19 @@ try {
       );
       await player.focus();
       const pauseTime = Number(await slider.inputValue());
-      await player.press("ArrowLeft");
+      await player.press("Shift+ArrowLeft");
       assert.equal(Number(await slider.inputValue()), pauseTime - 5000);
-      await player.press("ArrowRight");
+      await player.press("Shift+ArrowRight");
       assert.equal(Number(await slider.inputValue()), pauseTime);
       await slider.scrollIntoViewIfNeeded();
       const railBounds = await slider.boundingBox();
-      const markerX =
-        railBounds.x + (railBounds.width * 32000) / Number(await slider.getAttribute("max"));
+      const tick = await player.locator('[data-step="inspect"]').boundingBox();
+      const markerX = tick.x + tick.width / 2;
       await page.mouse.move(markerX, railBounds.y + railBounds.height / 2);
       await player.locator("output").filter({ hasText: "inspect" }).waitFor();
       await slider.hover();
-      assert.match(await player.locator("output").innerText(), /^\d+:\d+$/);
+      // The hover tip leads with the run time, then names the step under the pointer.
+      assert.match(await player.locator("output").innerText(), /^\d+:\d+(\n.+)*$/);
       await page.mouse.move(markerX, railBounds.y + railBounds.height / 2);
       await player.locator("output").filter({ hasText: "inspect" }).waitFor();
       await player.scrollIntoViewIfNeeded();
@@ -357,7 +369,8 @@ try {
         });
         assert.ok(smooth, "both playhead and fill advance between run-detail clock updates");
         await page.waitForFunction(
-          () => Number(document.querySelector("#playback-position").value) >= 30000
+          // The idle stretch from 4.4s to 30.6s plays back as one shortened second.
+          () => Number(document.querySelector("#playback-position").value) >= 6500
         );
         const frame = await player.locator("iframe").boundingBox();
         const bar = await player.getByRole("region", { name: "Playback controls" }).boundingBox();

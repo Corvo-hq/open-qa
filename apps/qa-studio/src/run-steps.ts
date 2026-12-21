@@ -1,6 +1,7 @@
 import type { CompiledStep } from "@corvo/qa-engine";
 import type { Condition, RunEvent } from "@corvo/qa-engine/protocol";
 import type { RunProjection } from "@corvo/qa-inspect";
+import { SECRET_ASSIGNMENT } from "@corvo/qa-replay";
 
 export const runText = (value: string) =>
   value
@@ -13,9 +14,9 @@ export const runText = (value: string) =>
         return "[URL unavailable]";
       }
     })
-    .replace(/\b(password|token|authorization|cookie|secret)\s*[:=]\s*\S+/gi, "$1=[redacted]");
+    .replace(SECRET_ASSIGNMENT, "$1=[redacted]");
 
-function describeCheck(condition: Condition) {
+export function describeCheck(condition: Condition) {
   const label = [condition.text, condition.name, condition.role].find((v) => typeof v === "string");
   const subject = typeof label === "string" ? "“" + runText(label) + "”" : "The element";
   switch (condition.type) {

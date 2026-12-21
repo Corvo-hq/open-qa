@@ -1,5 +1,7 @@
 import type { summarizeAcceptance } from "@corvo/qa-engine/protocol";
 import type { RunProjection } from "@corvo/qa-inspect";
+import type { ReplayAction } from "@corvo/qa-replay";
+import type { RunMarker } from "./run-markers";
 export type RunDetail = {
   id: string;
   title: string;
@@ -26,6 +28,12 @@ export type RunDetail = {
   runDuration: number | null;
   initialTime: number;
   inactivity?: { start: number; end: number }[];
+  /** Browser actions of every recorded view, with redacted labels. */
+  actions?: ReplayAction[];
+  /** What the agent said it was doing, in run order. */
+  narration?: { t: number; text: string; actor?: string; step?: string }[];
+  /** Failed checks and reviews, console errors, HTTP errors and page errors. */
+  markers?: RunMarker[];
   steps: {
     id: string;
     name: string;
@@ -54,6 +62,8 @@ export type RunDetail = {
     actor: string | null;
     type: string;
     interval?: { openedAt: number; closedAt: number | null };
+    /** Run time ranges the recording does not cover, with the reason. */
+    missing?: { start: number; end: number; reason: string; label: string }[];
   })[];
   recording: {
     state: "available" | "missing" | "unavailable";
