@@ -723,14 +723,10 @@ it("runs native Claude Code against loopback Messages with its context edits and
 });
 
 it("keeps Claude out of the installed product workspace bins", () => {
-  for (const relative of [
-    "../../../../node_modules/.bin/claude",
-    "../../../node_modules/.bin/claude",
-    "../../node_modules/.bin/claude",
-    "../../node_modules/.bin/claude.cmd",
-    "../../../../node_modules/.bin/claude.cmd",
-  ])
-    expect(existsSync(new URL(relative, import.meta.url))).toBe(false);
+  for (const dir of ["../../node_modules/.bin/", "../../../../node_modules/.bin/"]) {
+    for (const bin of ["claude", "claude.cmd", "claude.ps1"])
+      expect(existsSync(new URL(dir + bin, import.meta.url))).toBe(false);
+  }
 });
 it("explains why HTTP to a non-loopback upstream is rejected", async () => {
   await expect(
