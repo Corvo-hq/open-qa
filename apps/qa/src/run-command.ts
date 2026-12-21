@@ -54,6 +54,8 @@ export interface RunOptions {
   acceptEstimate?: boolean;
   runContext?: string;
   executor?: string;
+  e2bSize?: string;
+  maxViews?: string;
   agentAt?: string;
   root?: string;
   target?: string;
@@ -115,6 +117,11 @@ export async function runCommand(
       requested,
       modelAccess: options.modelAccess === "env" ? "env" : "login",
     });
+  const size = options.e2bSize;
+  if (size !== undefined && (placement !== "e2b" || (size !== "s" && size !== "m" && size !== "l")))
+    throw new Error("--e2b-size requires --executor e2b and a size of s, m or l");
+  if (options.maxViews !== undefined && !/^[1-6]$/.test(options.maxViews))
+    throw new Error("--max-views must be an integer between 1 and 6");
   const cloud = placement === "e2b" ? e2bConfig(process.env) : undefined;
   const retries = options.retries ?? 1;
   if (retries !== 0 && retries !== 1) throw new Error("--retries must be 0 or 1 in P1");
@@ -266,6 +273,12 @@ export async function runCommand(
       throw new Error(message, { cause: error });
     }
   });
+  if (options.maxViews !== undefined) {
+    const oversized = plans.find(
+      (plan) => Object.keys(plan.views).length > Number(options.maxViews)
+    );
+    if (oversized) throw new Error(`Flow ${oversized.key} exceeds the selected view limit`);
+  }
   const personas = await loadPersonas(
     root,
     plans.flatMap((plan) =>
@@ -614,6 +627,7 @@ export async function runCommand(
                 projectId: config.projectId,
                 batchId,
                 imageTag: cloud.imageTag,
+                size,
                 budgetMs: Math.ceil(plan.budget!.minutes! * 60_000),
               },
             }

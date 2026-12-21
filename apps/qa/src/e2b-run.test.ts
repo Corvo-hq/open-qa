@@ -134,12 +134,18 @@ it.each(["host", "stage"] as const)(
         join(root, "smoke.flow.yaml"),
         "key: e2b.smoke\ntier: T1\nname: E2B assembly\nstory: Verify stage assembly\nrecord: []\nactors: { visitor: { views: [web] }, colleague: { views: [other] } }\nviews: { web: { surface: web }, other: { surface: web } }\nsteps: [{ actor: visitor, do: Finish, expect: [{ web.visible: { text: Hello } }] }, { actor: colleague, do: Finish, expect: [{ web.visible: { text: Hello } }] }]\n"
       );
+      await expect(
+        runCommand(root, { root, executor: "e2b", maxViews: "1" }, { e2bClient: client })
+      ).rejects.toThrow("exceeds the selected view limit");
+      expect(client.create).not.toHaveBeenCalled();
       const code = await runCommand(
         root,
         {
           root,
           executor: "e2b",
           retries: 0,
+          maxViews: "2",
+          ...(agentAt === "host" && { e2bSize: "l" }),
           ...(agentAt === "stage" ? { agentAt, modelAccess: "env" } : {}),
         },
         {
@@ -163,6 +169,9 @@ it.each(["host", "stage"] as const)(
         }
       );
       expect(code, JSON.stringify(await new FileRunStore(root).listRuns())).toBe(0);
+      expect(metadata.template).toBe(
+        `open-qa-stage-${agentAt === "host" ? "l" : "m"}:${"a".repeat(20)}`
+      );
       expect(kill).toHaveBeenCalledOnce();
       expect(scripted.starts).toHaveLength(2);
       expect(hostRuntime.start).toHaveBeenCalledTimes(agentAt === "host" ? 2 : 0);
@@ -194,7 +203,7 @@ it.each(["host", "stage"] as const)(
         expect(values).not.toContain("unrelated-inventory-sentinel");
       }
       expect(client.create).toHaveBeenCalledWith(
-        expect.stringMatching(/^open-qa-stage-m:/),
+        metadata.template,
         expect.objectContaining({ timeoutMs: 120000 })
       );
       const [run] = await new FileRunStore(root).listRuns();
