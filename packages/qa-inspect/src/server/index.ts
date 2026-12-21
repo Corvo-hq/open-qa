@@ -6,3 +6,5 @@ export { parseTypeScriptSource, parseYamlSource, sourceError } from "./flow-sour
 export type { FieldPath, FlowSource, ValidationIssue } from "./flow-source";
 export { assetMime, embeddedAssets } from "./embedded-assets";
 export { readHealShot } from "./heal-shot";
+export { holderProcess, localLeaseKeys, readLocalLock } from "./leases";
+export type { LocalLeaseHolder, LocalLock } from "./leases";

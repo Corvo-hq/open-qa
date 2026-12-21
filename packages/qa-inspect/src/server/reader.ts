@@ -5,6 +5,7 @@ import {
   readExecutionSnapshot,
   readResultTrace,
   runEventSchema,
+  runUsageSchema,
   summarizeAcceptance,
   type RunEvent,
 } from "@corvo/qa-engine/protocol";
@@ -35,7 +36,14 @@ const metadataSchema = z.object({
     lastT: number,
   }),
   result: z
-    .object({ verdict: z.string(), finishedAt: number, reason: z.string().optional() })
+    .object({
+      verdict: z.string(),
+      finishedAt: number,
+      reason: z.string().optional(),
+      // Older or damaged usage must not hide the run; budget readers treat it as unrecorded.
+      usage: runUsageSchema.optional().catch(undefined),
+      errorReason: z.literal("budget").optional().catch(undefined),
+    })
     .optional(),
 });
 export class RunReadError extends Error {

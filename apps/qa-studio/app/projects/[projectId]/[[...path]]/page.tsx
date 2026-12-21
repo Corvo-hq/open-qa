@@ -11,6 +11,9 @@ import { validId, studioUrl } from "../../../../src/urls";
 import { CatalogScreen } from "../catalog-screen";
 import { RunScreen } from "../run-screen";
 import { RunAdapter } from "../../../../src/run-adapter";
+import { ResourcesAdapter } from "../../../../src/resources-adapter";
+import { resourcesDbReader } from "../../../../src/resources-db";
+import { ResourcesScreen } from "../resources-screen";
 export const dynamic = "force-dynamic";
 export default async function Page({
   params,
@@ -30,7 +33,8 @@ export default async function Page({
       !(
         path.length === 2 &&
         (((section === "flows" || section === "runs") && validId(path[1])) ||
-          (section === "settings" && ["config", "environment", "runtime"].includes(path[1])))
+          (section === "settings" &&
+            ["config", "environment", "runtime", "resources"].includes(path[1])))
       )) ||
     (section !== "runs" && section !== "flows" && section !== "settings" && section !== "design")
   )
@@ -46,6 +50,16 @@ export default async function Page({
         runId={path[1]}
         enabled={Boolean(config.controlSocket)}
         result={await new RunAdapter(config.qaRoot, projectId).detail(context, path[1])}
+      />
+    );
+  if (section === "settings" && path[1] === "resources")
+    return (
+      <ResourcesScreen
+        projectId={projectId}
+        result={await new ResourcesAdapter(config.qaRoot, projectId, {
+          lockRoot: config.lockRoot,
+          db: resourcesDbReader(),
+        }).resources(context)}
       />
     );
   const catalog = new CatalogAdapter(config.qaRoot, projectId, lifecycleReader());
