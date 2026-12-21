@@ -1,5 +1,6 @@
 import { createServer, type IncomingHttpHeaders, type ServerResponse } from "node:http";
 import { once } from "node:events";
+import { fileURLToPath } from "node:url";
 import { afterEach, expect, it, vi } from "vitest";
 import { tariffs } from "./ledger";
 import { startBudgetProxy } from "./proxy";
@@ -624,7 +625,8 @@ it("runs native Claude Code against loopback Messages with its context edits and
       max_output_tokens: 64_000,
     }
   );
-  const session = await new ClaudeCodeRuntime().start({
+  const command = fileURLToPath(new URL("./testing/claude.mjs", import.meta.url));
+  const session = await new ClaudeCodeRuntime({ command }).start({
     actor: "judge",
     model,
     system: "Answer Done.",
