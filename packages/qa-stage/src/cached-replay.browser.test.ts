@@ -151,11 +151,6 @@ it("declines pixel replay when a privacy mask conceals the target", async () => 
     '<button data-open-qa-redact style="width:180px;height:80px" onclick="window.hits=(window.hits||0)+1">Private action</button>'
   );
   const command = await record("screen_click", { x: 60, y: 40 });
-  await page()
-    .locator("button")
-    .evaluate((node) => {
-      node.textContent = "Another action";
-    });
   expect(await replay([command])).toMatchObject({ ok: false });
   expect(await page().evaluate("window.hits")).toBe(1);
 }, 10000);

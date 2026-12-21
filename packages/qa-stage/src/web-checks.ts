@@ -95,11 +95,7 @@ export async function visualCheck(
     await entry.page
       .locator("html")
       .evaluate(() => document.fonts.ready.then(() => undefined), undefined, { signal });
-    const {
-      buffer: actual,
-      masked,
-      available,
-    } = await maskedScreenshot(entry.page, {
+    const { buffer: actual, masked } = await maskedScreenshot(entry.page, {
       type: "png",
       animations: "disabled",
       scale: "device",
@@ -108,7 +104,6 @@ export async function visualCheck(
       signal,
     });
     evidence.shotMasked = masked;
-    if (!available) throw new Error("Visual mask unavailable");
     const actualImage = await decodePng(actual);
     evidence.actualSha256 = sha256(actual);
     artifactPaths.push(await saveEvidence(pages, `${prefix}-actual.png`, actual));

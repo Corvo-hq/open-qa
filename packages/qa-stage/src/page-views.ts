@@ -311,6 +311,24 @@ export class PageViews implements ViewDriver {
       context.setDefaultTimeout(this.config.timeoutMs);
       context.setDefaultNavigationTimeout(this.config.timeoutMs);
       const page = await context.newPage();
+      for (const [index, selector] of (this.config.sensitiveSelectors ?? []).entries()) {
+        // Validate against Chromium before loading the app or installing rrweb.
+        if (
+          !(await page.evaluate((s) => {
+            try {
+              document.querySelector(s);
+              return true;
+            } catch {
+              return false;
+            }
+          }, selector))
+        )
+          throw new StageError(
+            400,
+            "invalid_sensitive_selector",
+            `Invalid sensitiveSelectors entry at index ${index}`
+          );
+      }
       setScreenshotPolicy(page, this.stateValues, this.config.sensitiveSelectors ?? []);
       const diagnostics = new PageDiagnostics(page, this.steps.get(request.actor));
       const callbackOrigin = owner?.popup?.callbackOrigin;

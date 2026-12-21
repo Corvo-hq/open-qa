@@ -187,7 +187,10 @@ export function webTools(views: PageViews, fallback?: PixelFallback): ToolComman
           pixelTarget(page, point.x * coordinates.scale.x, point.y * coordinates.scale.y),
           views.dir,
           context
-        );
+        ).catch(() => {
+          context.signal?.throwIfAborted();
+          return {};
+        });
         return { ...target, point, viewport: page.viewportSize()!, ...crop };
       }),
     execute: async (args, context) => {

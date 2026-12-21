@@ -75,7 +75,7 @@ export async function verifyReplayCrop(page: Page, context: ToolContext): Promis
     verifyPoint: pixel.point,
     signal: context.signal,
   });
-  if (!capture.available) return unsafe("Replay mask unavailable");
+  if (!capture.pointVerified) return unsafe("Replay mask unavailable");
   const actual = await sharp(capture.buffer).removeAlpha().raw().toBuffer();
   // Exact comparison deliberately rejects changed text, canvas contents and overlays.
   if (!expected.equals(actual)) return unsafe("Replay target image changed");

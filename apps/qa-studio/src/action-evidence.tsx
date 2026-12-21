@@ -229,6 +229,7 @@ export function ShotThumbnail({
       )}
       <span className="text-caption bg-canvas/80 text-fg-2 absolute right-1 bottom-1 rounded px-1">
         Screenshot
+        <ScreenshotMaskWarning recorded={!!shown} masked={shown?.shotMasked} />
       </span>
     </div>
   );

@@ -75,7 +75,7 @@ export async function saveTargetCrop(
   const { x, y } = target.point;
   const left = Math.max(0, Math.min(target.viewport.width - 1, Math.floor(x) - 48));
   const top = Math.max(0, Math.min(target.viewport.height - 1, Math.floor(y) - 48));
-  const { buffer, masked, available } = await maskedScreenshot(page, {
+  const { buffer, masked } = await maskedScreenshot(page, {
     type: "png",
     scale: "css",
     clip: {
@@ -86,7 +86,6 @@ export async function saveTargetCrop(
     },
     signal: context.signal,
   });
-  if (!available) throw new Error("Target crop mask unavailable");
   const crop = `shots/${randomUUID()}-target.png`;
   await mkdir(join(dir, "shots"), { recursive: true });
   await writeFile(join(dir, crop), buffer);

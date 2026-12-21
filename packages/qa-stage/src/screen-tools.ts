@@ -158,15 +158,19 @@ export function screenTools(views: PageViews, dir: string): ToolCommand[] {
           return describeTarget(page.locator(":focus"), undefined, context);
         const from = name === "screen_drag" ? (args.from as number[]) : [args.x, args.y];
         const target = pixelTarget(page, Number(from[0]), Number(from[1]));
-        Object.assign(target, await saveTargetCrop(page, target, dir, context));
-        if (name === "screen_drag") {
-          const to = args.to as number[];
-          const end = pixelTarget(page, to[0]!, to[1]!);
-          target.end = {
-            x: end.x,
-            y: end.y,
-            ...(await saveTargetCrop(page, end, dir, context)),
-          };
+        try {
+          Object.assign(target, await saveTargetCrop(page, target, dir, context));
+          if (name === "screen_drag") {
+            const to = args.to as number[];
+            const end = pixelTarget(page, to[0]!, to[1]!);
+            target.end = {
+              x: end.x,
+              y: end.y,
+              ...(await saveTargetCrop(page, end, dir, context)),
+            };
+          }
+        } catch {
+          context.signal?.throwIfAborted();
         }
         return target;
       }),

@@ -217,6 +217,10 @@ it("compares an explicitly approved baseline and writes a failing pixel diff wit
     environment: "dev",
     device: opened.browserSettings!,
   };
+  await pages.entry("web").page.addStyleTag({
+    content:
+      "@keyframes spin {to {transform:rotate(360deg)}} #panel::before {content:' ';display:inline-block;width:10px;height:4px;background:red;animation:spin 1s infinite linear}",
+  });
   const condition = { type: "web.visual", baseline: "form", mask: ["label"], maxDiffRatio: 0 };
   const first = await check(condition, { attemptId: "capture", key });
   expect(first).toMatchObject({ passed: false, reason: "Visual baseline is missing" });

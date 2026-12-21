@@ -383,9 +383,9 @@ for (const event of data.heals) {
   const identity = document.createElement("p");
   identity.textContent = `Heal runtime: ${event.runtime ?? "Not recorded"} · Model: ${event.model ?? "Not recorded"} · Access: ${modelAccessLabel(event.modelAccess)}`;
   details.append(identity);
-  for (const [caption, path] of [
-    ["Before healing", event.beforeShot],
-    ["After healing", event.shot],
+  for (const [caption, path, masked] of [
+    ["Before healing", event.beforeShot, event.beforeShotMasked],
+    ["After healing", event.shot, event.shotMasked],
   ] as const) {
     if (!path || !healShots[path]) {
       const missing = document.createElement("p");
@@ -398,7 +398,8 @@ for (const event of data.heals) {
     image.src = healShots[path];
     image.style.maxWidth = "100%";
     const captionText = document.createElement("p");
-    captionText.textContent = caption;
+    captionText.textContent =
+      masked === true ? caption : caption + ". Screenshot masking unverified.";
     details.append(captionText, image);
   }
 }

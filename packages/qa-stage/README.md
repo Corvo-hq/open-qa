@@ -454,16 +454,37 @@ including cross-origin content. Neither format performs OCR.
 Action events carry optional `beforeShotMasked` and `shotMasked` values.
 Crops carry `cropMasked`. True means the DOM policy was applied. Missing
 metadata denotes an older capture or an adapter with unknown coverage.
-Visible raster media can retain sensitive content and yields unverified status.
-Mark its container to cover it. When the scan fails or the layout changes
-during capture, the stage returns a solid black image with unverified status
-and declines to use it for visual comparison.
+Visible raster media (including CSS images) yields unverified status. Mark
+its container to cover it. If paint effects cannot be bounded, or the layout
+changes twice during capture, the stage retains the actual image, paints all
+known sensitive bounds and reports unverified coverage. The image can still
+contain sensitive pixels. A capture error produces missing evidence. Pixel
+replay requires stable geometry and a target outside the mask.
 
-On a local headless Chromium run at 1280 × 720 with 250 synthetic rows, an
-input and a registered text value, 30 alternating samples after five warm-ups
-measured baseline p50/p95 of **36.1/48.7 ms** and masked p50/p95 of
-**46.1/70.2 ms** (+10.0/+21.5 ms). Reproduce with
-`pnpm --filter @corvo/qa-stage exec tsx scripts/measure-screenshot-mask.mts`.
+Masking every form control also hides ordinary search text, checkbox/radio
+state and input buttons from judges. Pixel replay cannot verify a covered
+control, and rrweb-based typing labels cannot confirm its ordinary text.
+Use semantic actions and assertions for those controls. Both formats match
+registered literals; rrweb checks individual serialized strings. An inline
+element can split a secret across strings in a recording even though screenshot
+masking matches the joined text. Mark the enclosing element for both formats.
+Inserted spaces or zero-width characters can break literal matches.
+
+After upgrading, review and approve new visual baselines because both the
+mask geometry and the pixels of matching text can change. Visual mask entries
+use CSS syntax. Capture status is recorded independently of the comparison.
+
+Local headless Chromium timings at 1280 × 720 (milliseconds, 30 alternating
+samples per mode after five warm-ups):
+
+| DOM rows | CSS selectors | Plain p50 / p95 | Masked p50 / p95 |
+| ---: | ---: | ---: | ---: |
+| 250 | 0 | 33.4 / 43.6 | 49.8 / 60.0 |
+| 250 | 2 | 33.6 / 42.9 | 50.6 / 67.8 |
+| 3000 | 0 | 32.9 / 40.5 | 89.8 / 105.3 |
+| 3000 | 2 | 32.9 / 41.9 | 126.8 / 179.7 |
+
+Reproduce with `pnpm --filter @corvo/qa-stage exec tsx scripts/measure-screenshot-mask.mts`.
 
 Run the workspace suite with `pnpm --filter @corvo/qa-stage test`. Browser tests
 cover navigation snapshots, intermediate mouse positions and clicks, input,

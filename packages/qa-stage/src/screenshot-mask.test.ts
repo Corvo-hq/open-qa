@@ -37,11 +37,13 @@ it("obscures DOM secrets, revealed passwords, configured regions and embedded fr
       scale: "css",
       clip: { x: 20, y: 0, width: 40, height: 20 },
     });
-    expect((await sharp(clip.buffer).stats()).channels[0]?.max).toBe(0);
+    expect((await sharp(clip.buffer).removeAlpha().raw().toBuffer()).every((v) => v === 0)).toBe(
+      true
+    );
     const values = new Set<string>();
     setScreenshotPolicy(page, values, []);
     await page.setContent(
-      '<p style="position:absolute;left:0;top:0;margin:0;font:20px monospace">late-<strong>bound</strong></p>'
+      '<p style="position:absolute;left:0;top:0;margin:0;font:20px monospace"><span style="text-transform:uppercase">late-</span><strong>bound</strong></p>'
     );
     values.add("late-bound");
     const split = await maskedScreenshot(page, {
@@ -53,19 +55,174 @@ it("obscures DOM secrets, revealed passwords, configured regions and embedded fr
       (await sharp(split.buffer).removeAlpha().raw().toBuffer()).every((channel) => channel === 0)
     ).toBe(true);
     await page.setContent('<div style="filter:drop-shadow(60px 0 red)"><b>late-bound</b></div>');
-    expect(await maskedScreenshot(page)).toMatchObject({ masked: false, available: false });
+    expect(await maskedScreenshot(page)).toMatchObject({ masked: true });
     await page.setContent("<canvas width=40 height=40></canvas>");
-    expect(await maskedScreenshot(page)).toMatchObject({ masked: false, available: true });
+    expect(await maskedScreenshot(page)).toMatchObject({ masked: false });
     const capture = page.screenshot.bind(page);
     vi.spyOn(page, "screenshot").mockImplementationOnce(async (options) => {
       await page.setContent("<p>Document replaced during capture</p>");
       return capture(options);
     });
-    expect(await maskedScreenshot(page)).toMatchObject({ masked: false, available: false });
-    setScreenshotPolicy(page, new Set(), ["["]);
-    const fallback = await maskedScreenshot(page);
+    expect(await maskedScreenshot(page)).toMatchObject({ masked: true });
+    setScreenshotPolicy(page, new Set(), []);
+    const fallback = await maskedScreenshot(page, { mask: ["["] });
     expect(fallback.masked).toBe(false);
-    expect((await sharp(fallback.buffer).stats()).channels.every((c) => c.max === 0)).toBe(true);
+    expect((await sharp(fallback.buffer).stats()).channels[0]?.max).toBe(255);
+  } finally {
+    await browser.close();
+  }
+});
+
+async function sample(png: Buffer, x: number, y: number) {
+  return Array.from(
+    await sharp(png)
+      .extract({ left: x, top: y, width: 1, height: 1 })
+      .removeAlpha()
+      .raw()
+      .toBuffer()
+  );
+}
+
+it("masks XHTML form controls and the complete frame", async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.route("http://synthetic.test/", (route) =>
+      route.fulfill({
+        contentType: "application/xhtml+xml",
+        body: '<html xmlns="http://www.w3.org/1999/xhtml"><head><style>*{margin:0}input,textarea,select,iframe{display:block;width:100px;height:30px;background:lime;border:0;box-sizing:border-box}</style></head><body><input value="fixture"/><textarea>fixture</textarea><select><option>fixture</option></select><iframe src="about:blank"></iframe></body></html>',
+      })
+    );
+    await page.goto("http://synthetic.test/");
+    setScreenshotPolicy(page, new Set(), []);
+    const shot = await maskedScreenshot(page);
+    expect(shot.masked).toBe(true);
+    for (const y of [10, 40, 70, 100]) expect(await sample(shot.buffer, 40, y)).toEqual([0, 0, 0]);
+    expect(await sample(shot.buffer, 180, 40)).toEqual([255, 255, 255]);
+  } finally {
+    await browser.close();
+  }
+});
+
+it("maps clipped DPR pixels after scrolling and covers marked descendants and closed shadow targets", async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({
+      viewport: { width: 400, height: 300 },
+      deviceScaleFactor: 2,
+    });
+    await page.setContent(
+      '<style>*{margin:0}body{height:2000px;background:white}.tile{position:absolute;width:30px;height:24px;background:lime;top:710px}</style><div contenteditable="" class="tile" style="left:60px"></div><div data-open-qa-redact="" class="tile" style="left:110px"><i style="position:absolute;left:45px;width:20px;height:20px;background:red"></i></div><section class="tile" style="left:210px"></section><article class="tile" style="left:280px;overflow:auto"><p style="height:90px"></p><input style="background:lime" /></article>'
+    );
+    await page.evaluate(() => {
+      document.querySelector("section")!.attachShadow({ mode: "closed" }).innerHTML =
+        '<b class="private" style="display:block;height:100%;background:red"></b>';
+      window.scrollTo(0, 650);
+      document.querySelector("article")!.scrollTop = 90;
+    });
+    setScreenshotPolicy(page, new Set(), [".private"]);
+    const shot = await maskedScreenshot(page, { clip: { x: 40, y: 40, width: 290, height: 70 } });
+    expect(shot.masked).toBe(true);
+    for (const x of [60, 110, 160, 215, 285])
+      expect(await sample(shot.buffer, (x - 40) * 2, 60)).toEqual([0, 0, 0]);
+    // The antialiasing guard reaches exactly two device pixels past the element.
+    expect(await sample(shot.buffer, 38, 60)).toEqual([0, 0, 0]);
+    expect(await sample(shot.buffer, 37, 60)).toEqual([255, 255, 255]);
+  } finally {
+    await browser.close();
+  }
+});
+
+it("keeps useful pixels with a large editor, paint effects and opaque CSS images", async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 600, height: 500 } });
+    setScreenshotPolicy(page, new Set(), []);
+    await page.setContent(
+      "<style>body{background:white;text-shadow:1px 1px 1px red;filter:grayscale(1)} article{width:180px;height:300px;overflow:hidden;background:lime} b{display:inline-block}</style><article contenteditable>" +
+        "<b>x</b>".repeat(1000) +
+        "</article>"
+    );
+    const shot = await maskedScreenshot(page);
+    expect(shot.masked).toBe(true);
+    expect(await sample(shot.buffer, 65, 60)).toEqual([0, 0, 0]);
+    expect(await sample(shot.buffer, 520, 400)).toEqual([255, 255, 255]);
+    for (const css of [
+      "background-image",
+      "border-image-source",
+      "list-style-image",
+      "mask-image",
+      "content",
+    ]) {
+      await page.setContent(
+        '<div style="width:80px;height:50px;' +
+          css +
+          ':url(data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==)"></div>'
+      );
+      expect((await maskedScreenshot(page)).masked, css).toBe(false);
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
+it("marks an otherwise identical frame unverified when style generation or the registry changes throughout capture", async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.setContent('<div style="background:lime;width:50px;height:50px"></div>');
+    const values = new Set<string>();
+    setScreenshotPolicy(page, values, []);
+    const capture = page.screenshot.bind(page);
+    for (const mode of ["generation", "registry"]) {
+      const spy = vi.spyOn(page, "screenshot").mockImplementation(async (options) => {
+        if (mode === "registry") values.add("unused-" + values.size);
+        else
+          await page.evaluate(() => {
+            const el = document.querySelector("div")!;
+            el.style.width = "60px";
+            el.getBoundingClientRect();
+            el.style.width = "50px";
+            el.getBoundingClientRect();
+          });
+        return capture(options);
+      });
+      const shot = await maskedScreenshot(page);
+      expect(shot.masked, mode).toBe(false);
+      expect(await sample(shot.buffer, 20, 20)).toEqual([0, 255, 0]);
+      expect(spy).toHaveBeenCalledTimes(2);
+      spy.mockRestore();
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
+it("accounts for a pinch-zoomed visual viewport and detects scrolling without a style change", async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({
+      viewport: { width: 400, height: 300 },
+      isMobile: true,
+      deviceScaleFactor: 2,
+    });
+    await page.setContent(
+      '<meta name="viewport" content="width=device-width,initial-scale=1"><style>body{height:1800px;background:white}input{position:absolute;left:90px;top:50px;width:20px;height:20px;background:lime;border:0}</style><input>'
+    );
+    setScreenshotPolicy(page, new Set(), []);
+    const session = await page.context().newCDPSession(page);
+    await session.send("Emulation.setPageScaleFactor", { pageScaleFactor: 2 });
+    const zoomed = await maskedScreenshot(page, { scale: "css" });
+    expect(zoomed.masked).toBe(true);
+    expect(await sample(zoomed.buffer, 200, 120)).toEqual([0, 0, 0]);
+    expect(await sample(zoomed.buffer, 100, 60)).toEqual([255, 255, 255]);
+    const capture = page.screenshot.bind(page);
+    vi.spyOn(page, "screenshot").mockImplementation(async (options) => {
+      await page.evaluate(() => scrollTo(0, scrollY === 0 ? 100 : 0));
+      return capture(options);
+    });
+    expect((await maskedScreenshot(page)).masked).toBe(false);
+    await session.detach();
   } finally {
     await browser.close();
   }
