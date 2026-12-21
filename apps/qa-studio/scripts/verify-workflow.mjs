@@ -36,7 +36,22 @@ await writeFile(
     longDetails +
     "}, {id: inspect, do: Inspect the confirmation}]\n"
 );
-await runFixture(root, "example");
+const { directory } = await runFixture(root, "example");
+const metadataFile = join(directory, "run.json");
+const metadata = JSON.parse(await readFile(metadataFile, "utf8"));
+metadata.findings = [
+  {
+    actor: "visitor",
+    step: "checkout",
+    category: "other",
+    severity: "medium",
+    description: "Missing confirmation",
+    eventSeqs: [],
+    shots: ["shots/confirmation.png"],
+    reproductionSteps: ["Use {{secrets.fixture}} to read the confirmation"],
+  },
+];
+await writeFile(metadataFile, JSON.stringify(metadata));
 await runFixture(root, "typed", "web", { typing: true });
 await multiViewFixture(root);
 const child = spawn(
@@ -134,6 +149,23 @@ try {
   const sse = await stream.text();
   assert.match(sse, /event: committed/);
   assert.doesNotMatch(sse, /^id: 1$/m);
+  await page.goto(base + "/runs/example");
+  const finding = page.getByText("Finding 1. Missing confirmation", { exact: true }).locator("..");
+  await finding.getByText("Export draft", { exact: true }).click();
+  for (const include of [false, true]) {
+    if (include) await finding.getByRole("checkbox").check();
+    const download = page.waitForEvent("download");
+    await finding.getByRole("link", { name: "Issue Markdown" }).click();
+    const file = await download;
+    assert.equal(file.suggestedFilename(), "issue.md");
+    const body = await readFile(await file.path(), "utf8");
+    assert.equal(body.includes("shots/confirmation.png"), include);
+  }
+  await finding.getByRole("link", { name: "Regression flow" }).click();
+  await finding
+    .getByRole("alert")
+    .filter({ hasText: "Review template references before drafting this flow" })
+    .waitFor();
   // One typed action the server shows and one it masks. The caption, the step's action list and the
   // label at the cursor must all repeat the server's label, not work out their own.
   const typedPage = await context.request.get(base + "/runs/typed");
@@ -238,7 +270,10 @@ try {
       const instruction = checkout.getByText(/Reserve a workshop seat at/);
       assert.match(await instruction.textContent(), /工作坊/);
       assert.ok(await instruction.evaluate((el) => el.scrollWidth > el.clientWidth));
-      const details = checkout.locator("..").locator("details");
+      const details = checkout
+        .locator("..")
+        .locator("details")
+        .filter({ has: page.getByText("Step details", { exact: true }) });
       await details.locator("summary").click();
       await details.getByRole("button", { name: "Copy step details" }).click();
       await details.getByText("Copied", { exact: true }).waitFor();
