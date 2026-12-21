@@ -1,3 +1,4 @@
+import { ModelConfigError } from "@corvo/qa-engine/model-settings";
 import { fork } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
@@ -190,6 +191,7 @@ export async function listenStudio(directory: string) {
     } catch (error) {
       if (error instanceof StudioError)
         reply(error.status, { error: error.message, runId: error.runId });
+      else if (error instanceof ModelConfigError) reply(400, { error: error.message });
       else
         reply(400, {
           error: "Unable to read or start this flow. Review the project configuration.",

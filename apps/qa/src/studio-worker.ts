@@ -33,8 +33,8 @@ process.once("message", async (start: Start) => {
         },
         studio: {
           runId: start.runId,
-          verify: (config, doc) => {
-            if (studioRevision(config, doc) !== start.review.revision)
+          verify: (config, doc, model, provider, auth) => {
+            if (studioRevision(config, doc, model, provider, auth) !== start.review.revision)
               throw new RunSetupError("review-changed", "Review changed");
           },
           created: () => {

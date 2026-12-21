@@ -1,3 +1,4 @@
+import { validateModel } from "@corvo/qa-engine/model-settings";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { AgentRuntime, AgentSession, AgentStartOptions } from "@corvo/qa-engine";
@@ -18,6 +19,7 @@ export class CodexRuntime implements AgentRuntime {
   constructor(private readonly options: CodexRuntimeOptions = {}) {}
   async start(options: AgentStartOptions, signal?: AbortSignal): Promise<AgentSession> {
     signal?.throwIfAborted();
+    validateModel("openai", options.model);
     const hostEnv = this.options.hostEnv ?? process.env;
     const killGraceMs = this.options.killGraceMs ?? 1000;
     const environment = await prepareEnvironment(

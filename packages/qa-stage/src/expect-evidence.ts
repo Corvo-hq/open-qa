@@ -1,3 +1,4 @@
+import { providerKeyPattern } from "@corvo/qa-engine/model-settings";
 import type { JsonObject } from "@corvo/qa-engine/protocol";
 
 export interface RedactionOptions {
@@ -67,6 +68,7 @@ export function redactExpectEvidence(
     });
     for (const secret of values) safe = safe.replaceAll(secret, "***");
     safe = redactJwt(safe)
+      .replace(new RegExp(providerKeyPattern.source, "g"), "[credentials omitted]")
       .replace(/\{\{secrets\.[^{}]+\}\}/g, "***")
       .replace(
         /\b(?:bearer\s+\S+|(?:[\w-]*(?:token|cookie|password|secret|authorization|api[_-]?key|session|jwt|sid|credential)|storageState)["']?\s*[=:]\s*(?:bearer\s+)?(?:"[^"]*"|'[^']*'|[^\s,;}]+))/gi,
