@@ -114,12 +114,12 @@ it("maps clipped DPR pixels after scrolling and covers marked descendants and cl
       deviceScaleFactor: 2,
     });
     await page.setContent(
-      '<style>*{margin:0}body{height:2000px;background:white}.tile{position:absolute;width:30px;height:24px;background:lime;top:710px}</style><div contenteditable="" class="tile" style="left:60px"></div><div data-open-qa-redact="" class="tile" style="left:110px"><i style="position:absolute;left:45px;width:20px;height:20px;background:red"></i></div><section class="tile" style="left:210px"></section><article class="tile" style="left:280px;overflow:auto"><p style="height:90px"></p><input style="background:lime" /></article>'
+      '<style>*{margin:0}body{height:2000px;width:1000px;background:white}.tile{position:absolute;width:30px;height:24px;background:lime;top:710px}</style><div contenteditable="" class="tile" style="left:160px"></div><div data-open-qa-redact="" class="tile" style="left:210px"><i style="position:absolute;left:45px;width:20px;height:20px;background:red"></i></div><section class="tile" style="left:310px"></section><article class="tile" style="left:380px;overflow:auto"><p style="height:90px"></p><input style="background:lime" /></article>'
     );
     await page.evaluate(() => {
       document.querySelector("section")!.attachShadow({ mode: "closed" }).innerHTML =
         '<b class="private" style="display:block;height:100%;background:red"></b>';
-      window.scrollTo(0, 650);
+      window.scrollTo(100, 650);
       document.querySelector("article")!.scrollTop = 90;
     });
     setScreenshotPolicy(page, new Set(), [".private"]);

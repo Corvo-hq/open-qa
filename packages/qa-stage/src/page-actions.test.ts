@@ -224,3 +224,13 @@ it("classifies a browser closed during a locator wait without raw error content"
     error: { code: "browser_closed", message: "Browser view closed" },
   });
 });
+
+it("rejects an invalid target selector before navigating a new view", async () => {
+  pages.config.sensitiveSelectors = ["input", "["];
+  await expect(
+    pages.open(
+      { actor: "alice", view: "invalid", type: "page", url: origin },
+      { emit: new FakeStage().append, signal: actionController.signal }
+    )
+  ).rejects.toThrow("Invalid sensitiveSelectors entry at index 1");
+});
