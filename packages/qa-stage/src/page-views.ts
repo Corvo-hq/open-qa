@@ -1,17 +1,11 @@
+import { readFrameStorage } from "./frame-storage";
 import { maskedScreenshot, setScreenshotPolicy, validMaskSelector } from "./screenshot-mask";
 import { pixelStateSecrets } from "./pixel-state-secrets";
 import { BrowserPool, type BrowserLease, type BrowserCloseReason } from "./browser-pool";
 import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import {
-  devices,
-  type Browser,
-  type BrowserContext,
-  type Frame,
-  type JSHandle,
-  type Page,
-} from "playwright";
+import { devices, type Browser, type BrowserContext, type CDPSession, type Page } from "playwright";
 import sharp from "sharp";
 import type { ViewObservation } from "./surface-adapter";
 import { unsupportedWebStorage, observedWebDeviceSchema } from "@corvo/qa-engine/protocol";
@@ -37,11 +31,7 @@ import { screenTools, screenshotFallback } from "./screen-tools";
 import { webTools, type PixelFallback } from "./web-tools";
 import { PageDiagnostics, diagnosticUrl } from "./page-diagnostics";
 import { webExpect } from "./web-expect";
-import {
-  browserStateSecrets,
-  redactExpectEvidence,
-  type RedactionOptions,
-} from "./expect-evidence";
+import { redactExpectEvidence, type RedactionOptions } from "./expect-evidence";
 
 import { RENDERED_PATH, renderContent } from "./rendered";
 
@@ -69,7 +59,10 @@ export interface PageView {
 export interface PageViewLifecycle {
   prepare(
     entry: PageView,
-    storage?: { cookies: { value: string }[]; origins: { localStorage: { value: string }[] }[] }
+    storage?: {
+      cookies: { name: string; value: string }[];
+      origins: { localStorage: { name: string; value: string }[] }[];
+    }
   ): Promise<void>;
   closing(view: string): Promise<void>;
 }
@@ -94,16 +87,13 @@ export class PageViews implements ViewDriver {
   private readonly launches = new Set<Promise<unknown>>();
   private readonly steps = new Map<string, string>();
   private readonly stateValues = new Set<string>();
-  private readonly frameStorage = new WeakMap<Frame, Promise<JSHandle<Map<string, string>>>>();
-  private readonly pixelValues = new Set<string>();
   private droppedViews = 0;
   private stopped = false;
   private renderedUrl?: string;
   addRedactions(values: readonly string[]) {
     for (const value of values) {
       if (!value) continue;
-      this.stateValues.add(value);
-      this.pixelValues.add(value);
+      for (const secret of pixelStateSecrets("", value, false, true)) this.stateValues.add(secret);
     }
   }
   setRenderedOrigin(origin: string) {
@@ -175,47 +165,17 @@ export class PageViews implements ViewDriver {
   }
   private rememberEntries(entries: { name: string; value: string }[], cookie: boolean) {
     for (const item of entries) {
-      for (const value of browserStateSecrets(item.value)) this.stateValues.add(value);
       for (const value of pixelStateSecrets(item.name, item.value, cookie))
-        this.pixelValues.add(value);
+        this.stateValues.add(value);
     }
   }
-  private forgetFrame(frame: Frame) {
-    const handle = this.frameStorage.get(frame);
-    this.frameStorage.delete(frame);
-    void handle?.then((seen) => seen.dispose()).catch(() => {});
-  }
-  private async refreshPixelValues(page: Page) {
-    // Keep successful sources even if another frame detaches or denies storage.
+  private async refreshPixelValues(page: Page, session: CDPSession, signal?: AbortSignal) {
     const reads = await Promise.allSettled([
       page
         .context()
         .cookies()
         .then((cookies) => this.rememberEntries(cookies, true)),
-      ...page.frames().map(async (frame) => {
-        let handle = this.frameStorage.get(frame);
-        if (!handle) {
-          handle = frame.evaluateHandle(() => new Map<string, string>());
-          this.frameStorage.set(frame, handle);
-        }
-        try {
-          // Only transfer changed entries. A frame can hold several MB of cart
-          // data that text evidence still needs to redact, even after rotation.
-          const changes = await (
-            await handle
-          ).evaluate((seen) => {
-            const entries: [string, string][] = Object.entries(localStorage);
-            const changed = entries.filter(([key, value]) => seen.get(key) !== value);
-            seen.clear();
-            for (const [key, value] of entries) seen.set(key, value);
-            return changed.map(([name, value]) => ({ name, value }));
-          });
-          this.rememberEntries(changes, false);
-        } catch (error) {
-          if (handle === this.frameStorage.get(frame)) this.forgetFrame(frame);
-          throw error;
-        }
-      }),
+      readFrameStorage(page, session, (entries) => this.rememberEntries(entries, false), signal),
     ]);
     if (reads.some((read) => read.status === "rejected")) throw new Error("Storage unavailable");
   }
@@ -377,10 +337,11 @@ export class PageViews implements ViewDriver {
             `Invalid sensitiveSelectors entry at index ${index}`
           );
       }
-      page.on("framenavigated", (frame) => this.forgetFrame(frame));
-      page.on("framedetached", (frame) => this.forgetFrame(frame));
-      setScreenshotPolicy(page, this.pixelValues, this.config.sensitiveSelectors ?? [], () =>
-        this.refreshPixelValues(page)
+      setScreenshotPolicy(
+        page,
+        this.stateValues,
+        this.config.sensitiveSelectors ?? [],
+        (session, signal) => this.refreshPixelValues(page, session, signal)
       );
       const diagnostics = new PageDiagnostics(page, this.steps.get(request.actor));
       const callbackOrigin = owner?.popup?.callbackOrigin;

@@ -10,13 +10,17 @@ function localTag(name: string) {
 }
 const policies = new WeakMap<
   Page,
-  { values: ReadonlySet<string>; selectors: readonly string[]; refresh?: () => Promise<void> }
+  {
+    values: ReadonlySet<string>;
+    selectors: readonly string[];
+    refresh?: (session: CDPSession, signal?: AbortSignal) => Promise<void>;
+  }
 >();
 export function setScreenshotPolicy(
   page: Page,
   values: ReadonlySet<string>,
   selectors: readonly string[],
-  refresh?: () => Promise<void>
+  refresh?: (session: CDPSession, signal?: AbortSignal) => Promise<void>
 ) {
   policies.set(page, { values, selectors, refresh });
 }
@@ -350,7 +354,7 @@ async function captureScreenshot(
   onSession?.(detach);
   const refresh = async () => {
     try {
-      await policy.refresh?.();
+      await policy.refresh?.(session, options.signal);
       return true;
     } catch {
       return false;

@@ -1,3 +1,4 @@
+import { credentialKey, credentialLabel, pixelStateSecrets } from "./pixel-state-secrets";
 import { providerKeyPattern } from "@corvo/qa-engine/model-settings";
 import type { JsonObject } from "@corvo/qa-engine/protocol";
 
@@ -8,8 +9,11 @@ export interface RedactionOptions {
 
 // Browser state also contains flags, locales and counters. Treat only longer
 // strings as opaque secrets, including string leaves inside serialized sessions.
-export function browserStateSecrets(value: string): string[] {
-  const values = new Set<string>();
+export function replayStorageSecrets(
+  { name, value }: { name: string; value: string },
+  cookie = false
+): string[] {
+  const values = new Set(pixelStateSecrets(name, value, cookie));
   if (value.length >= 8) values.add(value);
   const visit = (item: unknown, depth: number) => {
     if (typeof item === "string" && item.length >= 8) values.add(item);
@@ -24,12 +28,15 @@ export function browserStateSecrets(value: string): string[] {
   return [...values];
 }
 
-const credentialKey =
-  /token|cookie|password|secret|authorization|storageState|api[_-]?key|session|jwt|sid|credential/i;
 // Compact JWTs with a JSON header, including the five-part encrypted form.
 const compactJwt =
   /\beyJ[A-Za-z0-9_-]+\.(?:[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*)/g;
 const redactJwt = (text: string) => text.replace(compactJwt, "[credentials omitted]");
+
+const labelledCredential = new RegExp(
+  String.raw`\b(?:bearer\s+\S+|${credentialLabel.source}["']?\s*[=:]\s*(?:bearer\s+)?(?:"[^"]*"|'[^']*'|[^\s,;}]+))`,
+  "gi"
+);
 
 export function redactExpectEvidence(
   value: JsonObject[string],
@@ -70,10 +77,7 @@ export function redactExpectEvidence(
     safe = redactJwt(safe)
       .replace(new RegExp(providerKeyPattern.source, "g"), "[credentials omitted]")
       .replace(/\{\{secrets\.[^{}]+\}\}/g, "***")
-      .replace(
-        /\b(?:bearer\s+\S+|(?:[\w-]*(?:token|cookie|password|secret|authorization|api[_-]?key|session|jwt|sid|credential)|storageState)["']?\s*[=:]\s*(?:bearer\s+)?(?:"[^"]*"|'[^']*'|[^\s,;}]+))/gi,
-        "[credentials omitted]"
-      );
+      .replace(labelledCredential, "[credentials omitted]");
     return options.condition || options.full ? safe : safe.slice(0, 1000);
   };
   const visit = (item: JsonObject[string]): JsonObject[string] => {

@@ -20,7 +20,7 @@ import { writeAtomic } from "./replay-files";
 import { ReplayPrivacy } from "./replay-privacy";
 import { recorderVersion, recordingScript } from "./replay-script";
 import { ReplayBudget, REPLAY_LIMITS } from "./replay-budget";
-import { browserStateSecrets, redactExpectEvidence } from "./expect-evidence";
+import { replayStorageSecrets, redactExpectEvidence } from "./expect-evidence";
 import { ReplayWriter } from "./replay-writer";
 
 const messageSchema = z.discriminatedUnion("kind", [
@@ -139,9 +139,9 @@ export class PageRecording implements PageViewLifecycle {
   async prepare(entry: PageView, storage?: Parameters<PageViewLifecycle["prepare"]>[1]) {
     this.privacy.add(
       [
-        ...(storage?.cookies.flatMap((cookie) => browserStateSecrets(cookie.value)) ?? []),
+        ...(storage?.cookies.flatMap((cookie) => replayStorageSecrets(cookie, true)) ?? []),
         ...(storage?.origins.flatMap((origin) =>
-          origin.localStorage.flatMap((item) => browserStateSecrets(item.value))
+          origin.localStorage.flatMap((item) => replayStorageSecrets(item))
         ) ?? []),
       ],
       8
@@ -264,9 +264,9 @@ export class PageRecording implements PageViewLifecycle {
     const state = await view.entry.context.storageState();
     this.privacy.add(
       [
-        ...state.cookies.flatMap((cookie) => browserStateSecrets(cookie.value)),
+        ...state.cookies.flatMap((cookie) => replayStorageSecrets(cookie, true)),
         ...state.origins.flatMap((origin) =>
-          origin.localStorage.flatMap((item) => browserStateSecrets(item.value))
+          origin.localStorage.flatMap((item) => replayStorageSecrets(item))
         ),
       ],
       8
@@ -517,9 +517,9 @@ export class PageRecording implements PageViewLifecycle {
         .then((storage) => {
           this.privacy.add(
             [
-              ...storage.cookies.flatMap((cookie) => browserStateSecrets(cookie.value)),
+              ...storage.cookies.flatMap((cookie) => replayStorageSecrets(cookie, true)),
               ...storage.origins.flatMap((origin) =>
-                origin.localStorage.flatMap((item) => browserStateSecrets(item.value))
+                origin.localStorage.flatMap((item) => replayStorageSecrets(item))
               ),
             ],
             8

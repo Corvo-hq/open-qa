@@ -255,7 +255,7 @@ Every condition accepts optional `view` (which must agree with the request) and 
 
 The stage returns its redacted `condition` alongside the result. `StageRecorder` uses it for the reconstructed event and strips it from the domain `ExpectResult`, so response/event copies still deduplicate even when a URL query or secret in the request was masked. Legacy/fake adapters may omit it; callers then use the request condition. This optional response-schema addition also requires coordinated clients because protocol objects reject unknown fields.
 
-Expectation evidence omits URL userinfo, query and fragment; masks configured secrets, stage bearer tokens, and supplied/current browser cookie/localStorage strings of at least eight characters, including string leaves inside JSON session state; recognizes token, cookie, password, authorization, API-key, session, JWT, SID and credential labels; and bounds diagnostic output. Short browser flags/locales/counters are not treated as opaque secrets. Returned conditions preserve known type identifiers, full arrays and strings, and noncredential URL queries; secret values and credential fields still redact, with unsupported type identifiers replaced by `***`. Condition metadata is not subject to evidence truncation. Raw browser/request exceptions are never returned. Diagnostic buffers retain at most 1,000 failures per view/step, report at most 50, and fail conservatively on overflow. These rules apply to expect evidence; existing screenshot/replay and tool-output policies still apply.
+Expectation evidence omits URL userinfo, query and fragment; masks configured secrets, stage bearer tokens, and registered browser credentials from the [screenshot privacy rules](#screenshot-privacy), including credential leaves in JSON; recognizes token, cookie, password, authorization, API-key, session, JWT, SID and credential labels; and bounds diagnostic output. Short browser flags/locales/counters are not treated as opaque secrets. Returned conditions preserve known type identifiers, full arrays and strings, and noncredential URL queries; secret values and credential fields still redact, with unsupported type identifiers replaced by `***`. Condition metadata is not subject to evidence truncation. Raw browser/request exceptions are never returned. Diagnostic buffers retain at most 1,000 failures per view/step, report at most 50, and fail conservatively on overflow. These rules apply to expect evidence; existing screenshot/replay and tool-output policies still apply.
 
 ## Semantic tools
 
@@ -473,14 +473,33 @@ from each layout run and registered value. Values shorter than three characters 
 Three-character values are trimmed before literal comparison. A match found only
 after removing separators is masked and leaves coverage unverified. Configured
 secrets supplied to the stage enter the registry before cookies and local storage.
-Each screenshot refreshes cookies (including HttpOnly) and localStorage in the
-page's current frames. Previously registered values remain available after navigation.
-Browser-state pixel matching registers strings of at least eight characters from
-all cookies and from credential-named localStorage fields, JWTs and long random-looking
-tokens, including values in JSON and URL-decoded forms. It does not read
-sessionStorage or IndexedDB. Mark human-readable secrets under ordinary field
-names with `sensitiveSelectors`. Text evidence retains its broader redaction rules. A failed read leaves coverage
-unverified. Verified coverage excludes host-only secrets and lease credentials
+**Verified** means the stage found and covered text matching the registered values
+under this policy within the supported DOM capture area. Sensitive data outside
+these rules can remain visible in a verified screenshot. Use `sensitiveSelectors`
+for application-specific elements, particularly readable secrets under ordinary keys.
+
+The stage reads cookies (including HttpOnly) and localStorage from each current
+frame before and after capture. It first requests Chromium's DOM storage by
+partitioned storage key, then falls back to the frame API. A frame denied
+storage with `SecurityError` contributes no entries. Other read failures leave
+coverage unverified. Previously registered values survive navigation. A login
+origin that stores a token and leaves before a read can be missed. sessionStorage
+and IndexedDB are outside the registry.
+
+Screenshot matching and expectation evidence use the same registered values.
+Configured secrets qualify directly. For browser storage, strings of eight
+characters or longer qualify under the following rules. Raw, percent-decoded,
+unquoted and serialized JSON strings are unpacked through objects and arrays.
+
+| Input | Registered values |
+| --- | --- |
+| Cookie | The entire scalar value and its forms. JSON object/array leaves follow the same rules as localStorage. |
+| Credential name | Its leaves, including descendants. `session` qualifies its own scalar only. A `{name,value}` pair uses `name` to classify `value`. |
+| Recognized names | Case insensitive. Suffixes include token(s), cookie(s), password(s), secret(s), credential(s), JWT, authorization, authentication, storageState, apiKey(s), privateKey, accessKey, signingKey, encryptionKey, seedPhrase, passphrase, passcode and sessionId. Compound names accept hyphens and underscores. Exact names include session, auth, oauth, pwd, otp, sid and bearer. |
+| Credential-shaped scalar | JWT, Bearer token, or at least 24 token-alphabet characters (including dot and colon) with high character entropy. UUIDs and delimited word/number identifiers are excluded. |
+| Ordinary data | Shopping cart values, conference sessions and values under generic key/queryKey/sortKey fields qualify only if their own content or another ancestor meets a rule above. |
+
+Verified coverage excludes host-only secrets and lease credentials
 unless their values are independently registered in the stage. The scan prioritizes registry
 order and reports incomplete coverage when its text or comparison budget runs
 out. Multi-column text matches cover the container and remain unverified.

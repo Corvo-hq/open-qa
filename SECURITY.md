@@ -13,7 +13,7 @@ Local Studio is loopback and read-only. Its session URL is a credential. Reports
 are portable documents with no login, revocation or expiration. The built-in Chromium stage masks form controls, configured elements, iframe
 rectangles and registered secret text before persisting or transmitting
 screenshots. Set target `sensitiveSelectors` for application-specific regions.
-Browser-state pixel masking recognizes cookies, credential-named localStorage fields, JWTs and long random-looking strings of at least eight characters. Use `sensitiveSelectors` for readable secrets stored under ordinary names.
+Verified screenshots cover registered credentials in supported DOM regions. Scalar cookies, credential-named fields, JWTs, bearer tokens and high-entropy strings qualify under the stage registration rules. Unobserved login origins, sessionStorage and IndexedDB can contain unregistered credentials. Use `sensitiveSelectors` for readable secrets stored under ordinary names.
 When coverage is uncertain, screenshots retain actual page pixels with best-effort masking.
 Review these and legacy captures before sharing or sending them to an external model.
 Canvas, images, video and unregistered ordinary text can contain credentials.

@@ -288,11 +288,12 @@ it("keeps cart contents visible to web.visual while masking the decoded cookie t
     await page.evaluate(
       ({ product, total }) => {
         localStorage.cart = JSON.stringify({ product, total });
+        localStorage.queryCache = JSON.stringify({ queryKey: ["products"] });
         const token = "fake+cookie/credential==";
-        document.cookie = "cartId=" + encodeURIComponent(JSON.stringify({ token }));
+        document.cookie = "cartId=" + encodeURIComponent(JSON.stringify({ token, product, total }));
         document.body.style.cssText =
           "margin:0;background:white;color:red;font:20px/32px monospace";
-        document.body.innerHTML = [product, total, token]
+        document.body.innerHTML = [product, total, token, "12 products in cart"]
           .map((s) => "<div>" + s + "</div>")
           .join("");
       },
@@ -332,6 +333,16 @@ it("keeps cart contents visible to web.visual while masking the decoded cookie t
   const baseline = { manifest, png: png.toString("base64") };
   expect(await check(condition, { attemptId: "same", key, baseline }, "cart")).toMatchObject({
     passed: true,
+  });
+  await page
+    .locator("body > div")
+    .last()
+    .evaluate((el) => {
+      el.textContent = "99 products in cart";
+    });
+  expect(await check(condition, { attemptId: "quantity", key, baseline }, "cart")).toMatchObject({
+    passed: false,
+    reason: "Visual difference exceeds threshold",
   });
   await render("Wireless trackpad", "NT$9,999.99");
   expect(await check(condition, { attemptId: "changed", key, baseline }, "cart")).toMatchObject({
