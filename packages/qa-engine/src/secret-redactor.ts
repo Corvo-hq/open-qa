@@ -107,7 +107,7 @@ export class SecretRedactor {
     // Only a proper prefix at the tail can continue in the next chunk. The body
     // uses the same bulk regex as text(), rather than checking every form per byte.
     const tailStart = (start: number): number => {
-      const keyTail = /(?:\bsk-[A-Za-z0-9_-]*|sk|s)$/.exec(value);
+      const keyTail = /\bs(?:k(?:-[A-Za-z0-9_-]*)?)?$/.exec(value);
       let end = keyTail && keyTail.index >= start ? keyTail.index : value.length;
       for (const form of this.forms) {
         let index = value.indexOf(form[0]!, Math.max(start, value.length - form.length + 1));
