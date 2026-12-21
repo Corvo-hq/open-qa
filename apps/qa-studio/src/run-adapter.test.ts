@@ -456,13 +456,40 @@ it("exposes finding replay positions and ends the run stream without a flow verd
   const root = await mkdtemp(join(process.cwd(), ".next-run-test-"));
   roots.push(root);
   await writeFile(join(root, "config.yaml"), "projectId: fixture\n");
-  const { directory } = await runFixture(root, "explore");
-  const file = join(directory, "run.json");
-  const raw = JSON.parse(await readFile(file, "utf8"));
-  delete raw.result;
-  raw.exploration = {
+  const directory = join(root, "runs", "explore");
+  await mkdir(directory, { recursive: true });
+  const events = [
+    {
+      seq: 1,
+      t: 44,
+      kind: "view_opened",
+      actor: "explorer",
+      by: "conductor",
+      type: "page",
+      url: "https://example.test",
+      view: "page",
+    },
+    {
+      seq: 2,
+      t: 71,
+      kind: "action",
+      actor: "explorer",
+      by: "agent",
+      view: "page",
+      tool: "report_finding",
+      args: {},
+      ok: true,
+      ms: 1,
+    },
+  ]
+    .map((e) => JSON.stringify(e) + "\n")
+    .join("");
+  await writeFile(join(directory, "events.ndjson"), events);
+  const run = { id: "explore", flow: "Form usability", startedAt: 1000 };
+  const eventIndex = { bytes: Buffer.byteLength(events), count: 2, lastSeq: 2, lastT: 71 };
+  const exploration = {
     stop: "steps",
-    finishedAt: raw.run.startedAt + 500,
+    finishedAt: run.startedAt + 500,
     findings: [
       {
         seq: 2,
@@ -479,7 +506,7 @@ it("exposes finding replay positions and ends the run stream without a flow verd
       },
     ],
   };
-  await writeFile(file, JSON.stringify(raw));
+  await writeFile(join(directory, "run.json"), JSON.stringify({ run, eventIndex, exploration }));
   const adapter = new RunAdapter(root, "fixture");
   const context = { principal: "local-owner", projectId: "fixture" } as const;
   expect(await adapter.detail(context, "explore")).toMatchObject({
@@ -489,7 +516,7 @@ it("exposes finding replay positions and ends the run stream without a flow verd
       exploration: { findings: [{ seq: 2, t: 71, view: "page", title: "Missing label" }] },
     },
   });
-  expect(await adapter.streamPage(context, "explore", String(raw.eventIndex.lastSeq))).toContain(
+  expect(await adapter.streamPage(context, "explore", String(eventIndex.lastSeq))).toContain(
     '"finished":true'
   );
 });
