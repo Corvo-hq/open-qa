@@ -95,9 +95,9 @@ beforeEach(async () => {
     }
     if (path === "/private") {
       res.end(`<script>
-        document.cookie='dynamic=dynamic-private-cookie';localStorage.setItem('dynamicToken','dynamic-private-storage');
+        document.cookie='dynamic=dynamic-private-cookie';localStorage.setItem('dynamic','dynamic-private-storage');
         console.error(${JSON.stringify([TEST_TOKENS.conductorToken, TEST_TOKENS.actorTokens.alice, secret].join(" "))});
-        console.error(document.cookie+' '+localStorage.getItem('auth')+' '+localStorage.getItem('dynamicToken'));
+        console.error(document.cookie+' '+localStorage.getItem('auth')+' '+localStorage.getItem('dynamic'));
         console.error('https://user:private-password@example.test/broken?token=query-private-value#fragment-private-value');
         console.error('Authorization: Bearer arbitrary-private-token');
         console.error('storageState='+JSON.stringify({cookies:document.cookie}));

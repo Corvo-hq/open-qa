@@ -281,7 +281,38 @@ it("compares an explicitly approved baseline and writes a failing pixel diff wit
 }, 15_000);
 
 it("keeps cart contents visible to web.visual while masking the decoded cookie token", async () => {
-  const opened = await open();
+  const opened = await pages.open(
+    {
+      actor: "alice",
+      view: "web",
+      type: "page",
+      url: origin,
+      device: { preset: "desktop", colorScheme: "dark", locale: "fr-CA" },
+      storageState: {
+        cookies: [],
+        origins: [
+          {
+            origin,
+            localStorage: [
+              {
+                name: "initialCart",
+                value: JSON.stringify({
+                  items: [{ name: "Wireless keyboard", quantity: 1 }],
+                  total: "NT$3,030.00",
+                  locale: "en",
+                  status: 200,
+                }),
+              },
+              { name: "item", value: "Wireless keyboard" },
+            ],
+          },
+        ],
+      },
+    },
+    context()
+  );
+  const evidence = "Expected 1 item. Status 200 at /en/cart http://127.0.0.1/";
+  expect(pages.redactEvidence(evidence)).toBe(evidence);
   await step("cart");
   const page = pages.entry("web").page;
   async function render(product: string, total: string) {

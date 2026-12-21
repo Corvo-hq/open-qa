@@ -1,3 +1,6 @@
+import { randomBytes, randomUUID } from "node:crypto";
+import { PageViews } from "./page-views";
+import { pageConfigSchema } from "./page-policy";
 import { storageRuleCases } from "./storage-rule-cases";
 import { pixelStateSecrets } from "./pixel-state-secrets";
 import { expect, it } from "vitest";
@@ -80,16 +83,87 @@ it("preserves full condition arrays, text and safe URL queries while masking cre
 
 it.each(
   storageRuleCases.filter((r) => ["storage", "configured", "cookie", "httpOnly"].includes(r.source))
-)(
-  "shares the $label rule between text and pixel evidence",
-  ({ name, value, shown, mask, source }) => {
-    const registered = pixelStateSecrets(
-      name,
-      value,
-      source === "cookie" || source === "httpOnly",
-      source === "configured"
-    );
-    expect(registered.includes(shown)).toBe(mask);
-    expect(redactExpectEvidence(shown, registered)).toBe(mask ? "***" : shown);
+)("applies the $label pixel registration rule", ({ name, value, shown, mask, source }) => {
+  const registered = pixelStateSecrets(
+    name,
+    value,
+    source === "cookie" || source === "httpOnly",
+    source === "configured"
+  );
+  expect(registered.includes(shown)).toBe(mask);
+});
+
+it.each([
+  ["24 hex", () => randomBytes(12).toString("hex")],
+  ["32 hex", () => randomBytes(16).toString("hex")],
+  ["compact UUID", () => randomUUID().replaceAll("-", "")],
+  ["24 base64url", () => randomBytes(18).toString("base64url")],
+] as const)("registers 20,000 unfiltered synthetic %s samples", (_, generate) => {
+  let missed = 0;
+  for (let i = 0; i < 20_000; i++) {
+    const value = generate();
+    if (!pixelStateSecrets("id", value).includes(value)) missed++;
   }
-);
+  expect(missed).toBe(0);
+});
+
+const legacyFields = [
+  "password_confirmation",
+  "password_digest",
+  "secret_key",
+  "session_key",
+  "PHPSESSID",
+  "laravel_session",
+  "user_session",
+];
+const sample = "synthetic regression value";
+it.each([
+  ...legacyFields.map((key) => ({ kind: "field", key, input: { [key]: sample } })),
+  ...["laravel_session", "my_sid", "user_session"].map((key) => ({
+    kind: "text",
+    key,
+    input: `${key}="${sample}"`,
+  })),
+  ...["token_hash", "session_state", "id_token_hint", "PHPSESSID"].map((key) => ({
+    kind: "URL",
+    key,
+    input: `https://example.test/cart?tab=cart&${key}=synthetic-value`,
+  })),
+])("preserves main text redaction for $kind $key", ({ kind, key, input }) => {
+  const safe = redactExpectEvidence(input, [], { condition: true });
+  if (kind === "field") expect(safe).toEqual({ [key]: "***" });
+  else if (kind === "text") expect(safe).toBe("[credentials omitted]");
+  else {
+    expect(safe).toContain("tab=cart");
+    expect(safe).not.toContain("synthetic-value");
+  }
+});
+
+it("combines historical storage text with decoded pixel registrations", () => {
+  const pages = new PageViews(
+    pageConfigSchema.parse({ target: "dev", allowedOrigins: ["https://example.test"] }),
+    ".",
+    []
+  );
+  pages.rememberState({
+    cookies: [],
+    origins: [
+      {
+        origin: "https://example.test",
+        localStorage: [
+          { name: "dynamic", value: "private readable note" },
+          {
+            name: "cart",
+            value: JSON.stringify({ item: "Wireless keyboard", count: 1, locale: "en" }),
+          },
+          { name: "accessToken", value: "fake%2Bcookie%2Fcredential" },
+        ],
+      },
+    ],
+  });
+  expect(
+    pages.redactEvidence(
+      "private readable note / Wireless keyboard / fake+cookie/credential / 1 item in en"
+    )
+  ).toBe("*** / *** / *** / 1 item in en");
+});

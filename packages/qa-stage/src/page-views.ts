@@ -31,7 +31,11 @@ import { screenTools, screenshotFallback } from "./screen-tools";
 import { webTools, type PixelFallback } from "./web-tools";
 import { PageDiagnostics, diagnosticUrl } from "./page-diagnostics";
 import { webExpect } from "./web-expect";
-import { redactExpectEvidence, type RedactionOptions } from "./expect-evidence";
+import {
+  browserStateSecrets,
+  redactExpectEvidence,
+  type RedactionOptions,
+} from "./expect-evidence";
 
 import { RENDERED_PATH, renderContent } from "./rendered";
 
@@ -86,6 +90,7 @@ export class PageViews implements ViewDriver {
   );
   private readonly launches = new Set<Promise<unknown>>();
   private readonly steps = new Map<string, string>();
+  private readonly textStorageValues = new Set<string>();
   private readonly stateValues = new Set<string>();
   private droppedViews = 0;
   private stopped = false;
@@ -165,6 +170,7 @@ export class PageViews implements ViewDriver {
   }
   private rememberEntries(entries: { name: string; value: string }[], cookie: boolean) {
     for (const item of entries) {
+      for (const value of browserStateSecrets(item.value)) this.textStorageValues.add(value);
       for (const value of pixelStateSecrets(item.name, item.value, cookie))
         this.stateValues.add(value);
     }
@@ -184,7 +190,11 @@ export class PageViews implements ViewDriver {
     secrets: Iterable<string> = [],
     options?: RedactionOptions
   ): JsonObject[string] {
-    return redactExpectEvidence(value, [...this.stateValues, ...secrets], options);
+    return redactExpectEvidence(
+      value,
+      [...this.textStorageValues, ...this.stateValues, ...secrets],
+      options
+    );
   }
   private retire(entry: PageView, reason?: BrowserCloseReason) {
     if (this.entries.get(entry.info.view) !== entry) return;

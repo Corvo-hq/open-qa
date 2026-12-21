@@ -1,4 +1,4 @@
-import { credentialKey, credentialLabel, pixelStateSecrets } from "./pixel-state-secrets";
+import { credentialKey, pixelStateSecrets } from "./pixel-state-secrets";
 import { providerKeyPattern } from "@corvo/qa-engine/model-settings";
 import type { JsonObject } from "@corvo/qa-engine/protocol";
 
@@ -7,13 +7,10 @@ export interface RedactionOptions {
   full?: boolean;
 }
 
-// Browser state also contains flags, locales and counters. Treat only longer
-// strings as opaque secrets, including string leaves inside serialized sessions.
-export function replayStorageSecrets(
-  { name, value }: { name: string; value: string },
-  cookie = false
-): string[] {
-  const values = new Set(pixelStateSecrets(name, value, cookie));
+// Text evidence keeps raw storage strings and JSON string leaves of eight or
+// more characters, even when they are ordinary application data in screenshots.
+export function browserStateSecrets(value: string): string[] {
+  const values = new Set<string>();
   if (value.length >= 8) values.add(value);
   const visit = (item: unknown, depth: number) => {
     if (typeof item === "string" && item.length >= 8) values.add(item);
@@ -28,15 +25,38 @@ export function replayStorageSecrets(
   return [...values];
 }
 
+export function replayStorageSecrets(item: { name: string; value: string }, cookie = false) {
+  return [...browserStateSecrets(item.value), ...pixelStateSecrets(item.name, item.value, cookie)];
+}
+
+const legacyTextKey =
+  /token|cookie|password|secret|authorization|storageState|api[_-]?key|session|jwt|sid|credential/i;
+const textKey = (name: string) => legacyTextKey.test(name) || credentialKey.test(name);
+
 // Compact JWTs with a JSON header, including the five-part encrypted form.
 const compactJwt =
   /\beyJ[A-Za-z0-9_-]+\.(?:[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*)/g;
 const redactJwt = (text: string) => text.replace(compactJwt, "[credentials omitted]");
 
-const labelledCredential = new RegExp(
-  String.raw`\b(?:bearer\s+\S+|${credentialLabel.source}["']?\s*[=:]\s*(?:bearer\s+)?(?:"[^"]*"|'[^']*'|[^\s,;}]+))`,
-  "gi"
-);
+function redactLabels(text: string) {
+  const labels = /\bbearer\s+\S+|\b([\w-]+)["']?\s*[=:]\s*/gi;
+  const value = /(?:bearer\s+)?(?:"[^"]*"|'[^']*'|[^\s,;}]+)/iy;
+  let output = "",
+    start = 0;
+  for (let match = labels.exec(text); match; match = labels.exec(text)) {
+    if (match[1]) {
+      // An ordinary label can introduce another label (for example, log=token=...).
+      // Consume its value only after classifying the entire name.
+      if (!textKey(match[1])) continue;
+      value.lastIndex = labels.lastIndex;
+      if (!value.test(text)) continue;
+      labels.lastIndex = value.lastIndex;
+    }
+    output += text.slice(start, match.index) + "[credentials omitted]";
+    start = labels.lastIndex;
+  }
+  return output + text.slice(start);
+}
 
 export function redactExpectEvidence(
   value: JsonObject[string],
@@ -63,7 +83,7 @@ export function redactExpectEvidence(
         url.password = "";
         if (options.condition) {
           for (const key of [...url.searchParams.keys()])
-            if (credentialKey.test(key)) url.searchParams.set(key, "***");
+            if (textKey(key)) url.searchParams.set(key, "***");
         } else {
           url.search = "";
           url.hash = "";
@@ -76,8 +96,8 @@ export function redactExpectEvidence(
     for (const secret of values) safe = safe.replaceAll(secret, "***");
     safe = redactJwt(safe)
       .replace(new RegExp(providerKeyPattern.source, "g"), "[credentials omitted]")
-      .replace(/\{\{secrets\.[^{}]+\}\}/g, "***")
-      .replace(labelledCredential, "[credentials omitted]");
+      .replace(/\{\{secrets\.[^{}]+\}\}/g, "***");
+    safe = redactLabels(safe);
     return options.condition || options.full ? safe : safe.slice(0, 1000);
   };
   const visit = (item: JsonObject[string]): JsonObject[string] => {
@@ -86,10 +106,7 @@ export function redactExpectEvidence(
       return (options.condition || options.full ? item : item.slice(0, 50)).map(visit);
     if (item !== null && typeof item === "object")
       return Object.fromEntries(
-        Object.entries(item).map(([key, child]) => [
-          text(key),
-          credentialKey.test(key) ? "***" : visit(child),
-        ])
+        Object.entries(item).map(([key, child]) => [text(key), textKey(key) ? "***" : visit(child)])
       );
     return item;
   };

@@ -824,7 +824,7 @@ class Attempt {
           );
         storageStates[view] = structuredClone(state);
         this.redactor.add(storageSecrets(state));
-        this.stageRedactor.add(storageSecrets(state));
+        // openView classifies storage by field and source inside the stage.
       }
     }
     const stage = this.stage!;

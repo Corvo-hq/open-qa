@@ -1563,11 +1563,29 @@ describe("runFlow agent actions", () => {
 });
 
 describe("runFlow secrets", () => {
-  it("sends only selected stage credentials, sessions and Telegram tokens before their use", async () => {
+  it("keeps setup storage in openView and sends only selected stage credentials and Telegram tokens", async () => {
     const remoteValues: string[][] = [];
     const hostSecret = "host-model-secret";
     const hookSecret = "host-hook-password";
     const session = "selected-session-cookie";
+    const cart = JSON.stringify({
+      items: [{ name: "Wireless keyboard", quantity: 1 }],
+      total: "NT$3,030.00",
+      locale: "en",
+      status: 200,
+    });
+    const state = {
+      cookies: [{ value: session }],
+      origins: [
+        {
+          origin: "https://example.test",
+          localStorage: [
+            { name: "cart", value: cart },
+            { name: "item", value: "Wireless keyboard" },
+          ],
+        },
+      ],
+    };
     const telegram = "selected-telegram-token";
     const f = setup({
       flow: {
@@ -1591,9 +1609,7 @@ describe("runFlow secrets", () => {
         },
         hooks: {
           run: async (_call, context) =>
-            context.phase === "setup"
-              ? { storageStates: { web: { cookies: [{ value: session }] } } }
-              : undefined,
+            context.phase === "setup" ? { storageStates: { web: state } } : undefined,
         },
       },
     });
@@ -1605,15 +1621,18 @@ describe("runFlow secrets", () => {
     });
     const open = stage.openView.bind(stage);
     stage.openView = async (request, signal) => {
-      expect(remoteValues.at(-1)).toContain(request.type === "page" ? session : telegram);
+      if (request.type === "page") expect(request.storageState).toEqual(state);
+      else expect(remoteValues.at(-1)).toContain(telegram);
       return open(request, signal);
     };
     f.deps.connectStage = () => stage;
     const result = await runFlow(f.plan, f.deps);
     expect(result.verdict, JSON.stringify(result)).toBe("passed");
     expect(remoteValues.at(-1)).toEqual(
-      expect.arrayContaining([session, telegram, "selected-system-secret"])
+      expect.arrayContaining([telegram, "selected-system-secret"])
     );
+    for (const value of [session, cart, "Wireless keyboard"])
+      expect(remoteValues.flat()).not.toContain(value);
     expect(JSON.stringify(remoteValues)).not.toContain(hostSecret);
     expect(JSON.stringify(remoteValues)).not.toContain(hookSecret);
     const stored = JSON.stringify(f.store.getRun("run-1"));

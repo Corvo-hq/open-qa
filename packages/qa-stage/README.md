@@ -255,7 +255,7 @@ Every condition accepts optional `view` (which must agree with the request) and 
 
 The stage returns its redacted `condition` alongside the result. `StageRecorder` uses it for the reconstructed event and strips it from the domain `ExpectResult`, so response/event copies still deduplicate even when a URL query or secret in the request was masked. Legacy/fake adapters may omit it; callers then use the request condition. This optional response-schema addition also requires coordinated clients because protocol objects reject unknown fields.
 
-Expectation evidence omits URL userinfo, query and fragment; masks configured secrets, stage bearer tokens, and registered browser credentials from the [screenshot privacy rules](#screenshot-privacy), including credential leaves in JSON; recognizes token, cookie, password, authorization, API-key, session, JWT, SID and credential labels; and bounds diagnostic output. Short browser flags/locales/counters are not treated as opaque secrets. Returned conditions preserve known type identifiers, full arrays and strings, and noncredential URL queries; secret values and credential fields still redact, with unsupported type identifiers replaced by `***`. Condition metadata is not subject to evidence truncation. Raw browser/request exceptions are never returned. Diagnostic buffers retain at most 1,000 failures per view/step, report at most 50, and fail conservatively on overflow. These rules apply to expect evidence; existing screenshot/replay and tool-output policies still apply.
+Expectation evidence omits URL userinfo, query and fragment; masks configured secrets, stage bearer tokens, and the union of registered screenshot values and browser-state strings of at least eight characters (raw storage values and JSON string leaves down to depth 16); recognizes token, cookie, password, authorization, API-key, session, JWT, SID and credential labels; and bounds diagnostic output. Short browser flags/locales/counters are not treated as opaque secrets. Returned conditions preserve known type identifiers, full arrays and strings, and noncredential URL queries; secret values and credential fields still redact, with unsupported type identifiers replaced by `***`. Condition metadata is not subject to evidence truncation. Raw browser/request exceptions are never returned. Diagnostic buffers retain at most 1,000 failures per view/step, report at most 50, and fail conservatively on overflow. These rules apply to expect evidence; existing screenshot/replay and tool-output policies still apply.
 
 ## Semantic tools
 
@@ -484,10 +484,10 @@ partitioned storage key, then falls back to the frame API. A frame denied
 storage with `SecurityError` contributes no entries. Other read failures leave
 coverage unverified. Previously registered values survive navigation. A login
 origin that stores a token and leaves before a read can be missed. sessionStorage
-and IndexedDB are outside the registry.
+and IndexedDB are outside the registry. Use `sensitiveSelectors` on elements that display values from these sources.
 
-Screenshot matching and expectation evidence use the same registered values.
-Configured secrets qualify directly. For browser storage, strings of eight
+The following rules govern pixel matching. Text evidence also redacts ordinary browser-state strings of eight characters or more and retains substring matching for credential labels, object keys and condition URL parameters.
+Configured secrets qualify directly. Storage supplied by a setup hook enters through `openView` and follows the browser-storage rules. For browser storage, strings of eight
 characters or longer qualify under the following rules. Raw, percent-decoded,
 unquoted and serialized JSON strings are unpacked through objects and arrays.
 
@@ -496,7 +496,8 @@ unquoted and serialized JSON strings are unpacked through objects and arrays.
 | Cookie | The entire scalar value and its forms. JSON object/array leaves follow the same rules as localStorage. |
 | Credential name | Its leaves, including descendants. `session` qualifies its own scalar only. A `{name,value}` pair uses `name` to classify `value`. |
 | Recognized names | Case insensitive. Suffixes include token(s), cookie(s), password(s), secret(s), credential(s), JWT, authorization, authentication, storageState, apiKey(s), privateKey, accessKey, signingKey, encryptionKey, seedPhrase, passphrase, passcode and sessionId. Compound names accept hyphens and underscores. Exact names include session, auth, oauth, pwd, otp, sid and bearer. |
-| Credential-shaped scalar | JWT, Bearer token, or at least 24 token-alphabet characters (including dot and colon) with high character entropy. UUIDs and delimited word/number identifiers are excluded. |
+| Credential-shaped scalar | Compact JWTs and Bearer tokens. At 24 characters or more, known `ya29.`, `v4.local.` and numeric bot-token prefixes accept base64url payloads (dot-separated segments for the first two). Unprefixed strings must use the base64url alphabet `[A-Za-z0-9_-]`: all 24-character strings qualify, including strings without digits. Longer strings qualify when all hexadecimal, or when they contain upper- and lowercase ASCII letters and a digit. Hyphenated UUIDs are excluded. |
+| URLs and paths | Browser-storage scalars starting with HTTP(S) or a slash are skipped, including decoded forms. An explicitly configured secret still qualifies. |
 | Ordinary data | Shopping cart values, conference sessions and values under generic key/queryKey/sortKey fields qualify only if their own content or another ancestor meets a rule above. |
 
 Verified coverage excludes host-only secrets and lease credentials

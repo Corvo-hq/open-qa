@@ -104,6 +104,16 @@ export const storageRuleCases = [
   row("JWT", "data", "eyJmb28iOjF9.YmFy.c2ln", "eyJmb28iOjF9.YmFy.c2ln", true),
   row("Bearer JWT", "data", "Bearer eyJmb28iOjJ9.YmFy.c2ln", "Bearer eyJmb28iOjJ9.YmFy.c2ln", true),
   row("long random", "data", random, random, true),
+  row("24 base64url without digits", "data", "Z".repeat(24), "Z".repeat(24), true),
+  row("unknown token prefix", "data", "other." + random, "other." + random, false),
+  row(
+    "encoded URL in credential field",
+    "token",
+    encodeURIComponent("https://example.test/public"),
+    "https://example.test/public",
+    false
+  ),
+  row("cookie path", "id", "/public/page", "/public/page", false, "cookie"),
   row(
     "opaque hex",
     "data",
@@ -112,11 +122,11 @@ export const storageRuleCases = [
     true
   ),
   row(
-    "low entropy despite diverse suffix",
+    "mixed case and digits despite repetitive prefix",
     "data",
     "x".repeat(60) + "Ab3Cd4Ef5Gh6",
     "x".repeat(60) + "Ab3Cd4Ef5Gh6",
-    false
+    true
   ),
   row("short high entropy identifier", "data", random.slice(0, 23), random.slice(0, 23), false),
   row("short browser flag", "token", "enabled", "enabled", false),
@@ -163,6 +173,10 @@ export const storageRuleCases = [
     "12345678-1234-4abc-9def-1234567890ab",
     "quarterly-report-2026-final",
     "ORD-372",
+    "https://shop.example.com/products/wireless-keyboard",
+    "https://example.com/account/orders",
+    "/images/products/keyboard-black.png",
+    "localhost:3000/dashboard/settings",
     "data:image/png;base64," + random,
   ].map((shown) => row(shown, "data", shown, shown, false)),
   row("field named key with opaque token", "key", random + "X", random + "X", true),
