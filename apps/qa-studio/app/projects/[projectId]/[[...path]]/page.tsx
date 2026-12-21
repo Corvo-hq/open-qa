@@ -12,7 +12,7 @@ import { CatalogScreen } from "../catalog-screen";
 import { RunScreen } from "../run-screen";
 import { RunAdapter } from "../../../../src/run-adapter";
 import { ResourcesAdapter } from "../../../../src/resources-adapter";
-import { resourcesDbReader } from "../../../../src/resources-db";
+import { databaseSecrets, resourcesDbReader } from "../../../../src/resources-db";
 import { ResourcesScreen } from "../resources-screen";
 export const dynamic = "force-dynamic";
 export default async function Page({
@@ -59,6 +59,7 @@ export default async function Page({
         result={await new ResourcesAdapter(config.qaRoot, projectId, {
           lockRoot: config.lockRoot,
           db: resourcesDbReader(),
+          secrets: databaseSecrets(),
         }).resources(context)}
       />
     );

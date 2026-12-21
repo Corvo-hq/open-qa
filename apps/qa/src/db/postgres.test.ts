@@ -24,6 +24,9 @@ import { importResources } from "./resources";
 import { PgQueries } from "./queries";
 import { PgCredentialStore } from "./credentials";
 import { PgServerRepository } from "../server/repository";
+// Studio's Resources page reads these tables with its own SQL; this keeps that SQL on the
+// real schema and on the same claims that DbLeasePool checks.
+import { PgResourcesReader } from "../../../qa-studio/src/resources-db";
 
 const fixture = await postgresFixture();
 const integrationSuite = fixture
@@ -61,6 +64,87 @@ describe.skipIf(!fixture)(integrationSuite, () => {
     await migrateQa(db!);
     store = new PgRunStore(db!, project, objects);
   });
+  it("shows Studio every name of a leased account as held, the way the pool refuses it", async () => {
+    await importResources(db!, project, [
+      resource("main", "account1"),
+      resource("alias", "account1"),
+      resource("spare", "account2"),
+    ]);
+    const reader = new PgResourcesReader((text, values) => db!.pool.query(text, values));
+    const claims = async () => {
+      const { resources } = await reader.inventory(project);
+      return Object.fromEntries(resources.map((item) => [item.id, item.claim]));
+    };
+    expect(await claims()).toEqual({ main: null, alias: null, spare: null });
+    const lease = await pool().acquire({ ...spec, resources: ["main"], requests: [] });
+    const held = {
+      runId: "r1",
+      state: "active",
+      expired: false,
+      actor: "alice",
+      heldAs: "main",
+      expiresAt: lease.expiresAt,
+    };
+    expect(await claims()).toEqual({ main: held, alias: held, spare: null });
+    await expect(pool().acquire({ ...spec, resources: ["alias"], requests: [] })).rejects.toThrow(
+      "leased"
+    );
+    // An expired lease keeps its claims until it is recovered, also after quarantine.
+    await db!.pool.query("UPDATE qa.leases SET expires_at=now()-interval '1 minute' WHERE id=$1", [
+      lease.id,
+    ]);
+    expect((await claims()).alias).toMatchObject({ state: "active", expired: true });
+    expect(await pool().quarantineExpired()).toBe(1);
+    expect(await claims()).toMatchObject({
+      main: { state: "quarantined", expired: true },
+      alias: { state: "quarantined", heldAs: "main", runId: "r1" },
+      spare: null,
+    });
+    await pool().recover(lease.id, async () => {});
+    expect(await claims()).toEqual({ main: null, alias: null, spare: null });
+    // The other project's inventory stays out.
+    expect((await reader.inventory(randomUUID())).resources).toEqual([]);
+  });
+
+  it("totals recorded spend for Studio once per run", async () => {
+    const usage = { inputTokens: 1, outputTokens: 1, actions: 10, minutes: 1.5 };
+    const finish = async (id: string, startedAt: number, extra: object) => {
+      await store.createRun({ id, flow: "f", startedAt });
+      await store.finishRun(id, { verdict: "passed", finishedAt: startedAt + 1, ...extra });
+    };
+    await finish("metered", 1000, { usage: { ...usage, costUsd: 0.25 } });
+    await finish("partial", 1001, {
+      verdict: "error",
+      usage: { ...usage, costUsd: 0.5, costUnknown: true },
+      errorReason: "budget",
+    });
+    await finish("subscription", 1002, { usage });
+    await finish("no-usage", 1003, {});
+    await finish("old", 999, { usage: { ...usage, costUsd: 100 } });
+    await store.createRun({ id: "unfinished", flow: "f", startedAt: 1004 });
+    const reader = new PgResourcesReader((text, values) => db!.pool.query(text, values));
+    expect(await reader.spend(project, 1000, { settled: [], unsettled: [] })).toEqual({
+      runs: 5,
+      meteredUsd: 0.75,
+      meteredRuns: 2,
+      costUnknownRuns: 1,
+      unmeteredRuns: 1,
+      noUsageRuns: 2,
+      stoppedAtBudget: 1,
+      actions: 30,
+      minutes: 4.5,
+      sharedUnsettled: 0,
+    });
+    // The local store already has a result for one run, and an unfinished copy of another.
+    expect(
+      await reader.spend(project, 1000, { settled: ["metered"], unsettled: ["partial", "here"] })
+    ).toMatchObject({ runs: 4, meteredUsd: 0.5, meteredRuns: 1, sharedUnsettled: 1 });
+    expect(await reader.spend(randomUUID(), 1000, { settled: [], unsettled: [] })).toMatchObject({
+      runs: 0,
+      meteredUsd: 0,
+    });
+  });
+
   it("persists measured usage, returns the latest five and sums batch costs without double counting", async () => {
     await db!.pool.query(
       "INSERT INTO qa.batches(project_id,id,trigger) VALUES($1,'cost-batch','developer')",

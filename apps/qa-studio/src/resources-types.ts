@@ -1,51 +1,59 @@
+import type { QA_STATUS } from "@corvo/qa-inspect/vocabulary";
+
 /**
  * The Resources page's read contract. It carries safe identifiers only: resource IDs,
  * kinds, run IDs and actors, each passed through the run's secret masking. Resource values
  * (passwords, tokens, OTP seeds, session state) and Secret Manager references never enter it.
  * Every state is decided on the server from recorded lease data and the reader's clock.
  */
-export type ResourceState =
+export const RESOURCE_STATES = [
   /** No lock or claim is held. */
-  | "available"
+  "available",
   /** Held by a run and not past its recorded expiry. */
-  | "leased"
+  "leased",
   /** Past its recorded expiry but still held: freed on the next local acquire, or quarantined. */
-  | "expired"
+  "expired",
   /** Held by a process on this machine that has exited without releasing it. */
-  | "orphaned"
+  "orphaned",
   /** A database lease that expired and was quarantined; it needs manual recovery. */
-  | "quarantined"
+  "quarantined",
   /** A lock exists, but its owner could not be read (an interrupted acquisition). */
-  | "unknown";
+  "unknown",
+] as const;
+export type ResourceState = (typeof RESOURCE_STATES)[number];
 
+/** Local locks only: whether the process that took the lock is still running. */
+export const HOLDER_PROCESSES = ["running", "exited", "other-host", "unknown"] as const;
+
+export type RunRef = {
+  /** Masked text for display. */
+  runId: string;
+  /** Set only when the run is recorded here and its ID needed no masking, so a link is safe. */
+  linkId: string | null;
+};
 export type ResourceHolder = {
-  runId: string | null;
-  /** The holder is a run recorded in this project, so Studio can link to it. */
-  inProject: boolean;
+  /** Null when the lock names no run. */
+  run: RunRef | null;
+  /** This machine's run store has a readable record of the run. */
+  recorded: boolean;
   actor: string | null;
-  leaseId: string | null;
-  acquiredAt: number | null;
   expiresAt: number | null;
-  /** Local locks only: whether the process that took the lock is still running. */
-  process: "running" | "exited" | "other-host" | "unknown" | null;
+  process: (typeof HOLDER_PROCESSES)[number] | null;
   /** Another name holds the same account, such as a second project on this machine. */
   heldAs: string | null;
 };
 
-export type RunMention = { runId: string; startedAt: number };
 export type ResourceHealth = {
   /** Recorded runs that leased this resource, among the scanned history. */
   runs: number;
-  last: (RunMention & { status: string; word: string; tone: string }) | null;
-  lastPassed: RunMention | null;
-  lastFailed: RunMention | null;
+  last: { run: RunRef; startedAt: number; status: keyof typeof QA_STATUS } | null;
+  lastPassedAt: number | null;
   /** Most recent runs with this resource that failed in a row. */
   failedInARow: number;
 };
 
 export type ResourceRow = {
   id: string;
-  kind: string;
   state: ResourceState;
   holder: ResourceHolder | null;
   health: ResourceHealth;
@@ -59,26 +67,64 @@ export type ResourcePool = {
   attention: number;
   resources: ResourceRow[];
 };
+export const INVENTORY_STATES = [
+  "available",
+  "not-configured",
+  "not-private",
+  "invalid",
+  "unavailable",
+  "locks-unreadable",
+] as const;
+/** The saved `doctor` check of the whole local pool; no check of a single account exists. */
+export const POOL_CHECK_STATES = ["passed", "failed", "not-checked", "unreadable"] as const;
+export type PoolCheck = {
+  status: (typeof POOL_CHECK_STATES)[number];
+  checkedAt: string | null;
+};
 export type Inventory = {
   source: "local" | "database";
-  state:
-    | "available"
-    | "not-configured"
-    | "not-private"
-    | "invalid"
-    | "unavailable"
-    | "locks-unreadable";
+  state: (typeof INVENTORY_STATES)[number];
   pools: ResourcePool[];
-  /** The clock that decided expiry: this machine, or the database. */
-  checkedAt: string;
+  /** The source has more resources than one read returns. */
+  truncated: boolean;
+  /** Null for a source that `doctor` does not check. */
+  check: PoolCheck | null;
 };
 
-export type WaitingRun = { runId: string; flow: string; startedAt: number };
-
-export type BudgetLimit = { label: string; value: string | null; source: string };
-export type Budget = {
-  days: number;
+export type WaitBlocker = {
+  /** Null when a lock names no run. */
+  run: RunRef | null;
+  recorded: boolean;
+  state: ResourceState;
+  resources: string[];
+  /** When the first of these resources expires. */
+  expiresAt: number | null;
+};
+/** What a waiting run asked for from one pool, or one named resource. */
+export type WaitNeed = {
+  kind: string;
+  resource: string | null;
+  count: number;
+  requests: { actor: string; step: string | null; count: number }[];
+  /** Null when the local pools could not be read. */
+  pool: { free: number; total: number } | null;
+  /** Runs that hold the pool while it has too few free resources, first expiry first. */
+  blockers: WaitBlocker[];
+  moreBlockers: number;
+};
+export type WaitingRun = {
+  run: RunRef;
+  flow: string;
   since: number;
+  /** Null for a log written before runs recorded what they wait for. */
+  needs: WaitNeed[] | null;
+};
+
+export const BUDGET_SCOPES = ["run", "T1", "T2", "T3", "T4", "batch"] as const;
+/** A configured cost limit; `usd` is null when it is not set. */
+export type BudgetLimit = { scope: (typeof BUDGET_SCOPES)[number]; usd: number | null };
+export const SPEND_DATABASE_STATES = ["not-configured", "available", "unavailable"] as const;
+export type Spend = {
   runs: number;
   /** Sum of metered cost recorded by finished runs. */
   meteredUsd: number;
@@ -93,6 +139,15 @@ export type Budget = {
   stoppedAtBudget: number;
   actions: number;
   minutes: number;
+};
+export type Budget = Spend & {
+  days: number;
+  since: number;
+  /** Where the counted runs come from; a run in both stores counts once. */
+  sources: {
+    local: number;
+    database: { state: (typeof SPEND_DATABASE_STATES)[number]; runs: number };
+  };
   limits: BudgetLimit[];
 };
 

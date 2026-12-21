@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -62,6 +63,44 @@ it("reports free, held and interrupted locks without following links", async () 
   expect(await readLocalLock(root, other)).toEqual({ state: "unreadable" });
   await expect(readLocalLock(root, "../escape")).rejects.toThrow("Invalid local lease key");
 });
+
+it.each(["", "leases"])("reports a linked %j lock directory as unreadable", async (linked) => {
+  const root = await lockRoot();
+  const { name } = localLeaseKeys("alice", "v");
+  const outside = join(root, "outside");
+  await mkdir(join(outside, "leases", name), { recursive: true });
+  await writeFile(
+    join(outside, "leases", name, OWNER),
+    JSON.stringify({ runId: "someone-elses-run", expiresAt: 5000 })
+  );
+  const locks = join(root, "locks");
+  if (linked) {
+    await mkdir(locks);
+    await symlink(join(outside, linked), join(locks, linked));
+  } else await symlink(outside, locks);
+  expect(await readLocalLock(locks, name)).toEqual({ state: "unreadable" });
+});
+
+it("does not wait on or read an owner that is not a small regular file", async () => {
+  const root = await lockRoot();
+  const held = { state: "held", holder: { leaseId: OWNER, runId: null, expiresAt: null } };
+  const pipe = localLeaseKeys("pipe", "v").name;
+  await mkdir(join(root, "leases", pipe), { recursive: true });
+  execFileSync("mkfifo", [join(root, "leases", pipe, OWNER)]);
+  expect(await readLocalLock(root, pipe)).toMatchObject(held);
+  const large = localLeaseKeys("large", "v").name;
+  await mkdir(join(root, "leases", large), { recursive: true });
+  await writeFile(
+    join(root, "leases", large, OWNER),
+    JSON.stringify({ runId: "run-1" }) + " ".repeat(5000)
+  );
+  expect(await readLocalLock(root, large)).toMatchObject(held);
+  const linked = localLeaseKeys("linked", "v").name;
+  await mkdir(join(root, "leases", linked), { recursive: true });
+  await writeFile(join(root, "owner.json"), JSON.stringify({ runId: "run-1" }));
+  await symlink(join(root, "owner.json"), join(root, "leases", linked, OWNER));
+  expect(await readLocalLock(root, linked)).toMatchObject(held);
+}, 5000);
 
 it("keeps a held lock when its owner file is corrupt", async () => {
   const root = await lockRoot();

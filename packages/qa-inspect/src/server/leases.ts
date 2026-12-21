@@ -53,59 +53,73 @@ export type LocalLock =
   | { state: "unreadable" };
 
 const OWNER = /^[a-f0-9-]{36}$/;
-/** Reads one lock directory without following links; a missing directory is a free lock. */
+const OWNER_BYTES = 4096;
+const NO_HOLDER: LocalLeaseHolder = {
+  leaseId: null,
+  runId: null,
+  resource: null,
+  startedAt: null,
+  expiresAt: null,
+  pid: null,
+  hostname: null,
+};
+// lockRoot is the trust boundary: it and every directory below it must be real directories.
+async function lockDirectory(lockRoot: string, key: string): Promise<string> {
+  let directory = lockRoot;
+  for (const part of ["", "leases", key]) {
+    directory = join(directory, part);
+    if (!(await lstat(directory)).isDirectory()) throw new Error("Unsafe lease lock directory");
+  }
+  return directory;
+}
+async function readOwner(file: string): Promise<z.infer<typeof ownerSchema> | null> {
+  // A FIFO or device in place of the owner file must neither block the read nor be read.
+  const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    if (!(await handle.stat()).isFile()) return null;
+    const buffer = Buffer.alloc(OWNER_BYTES + 1);
+    const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+    if (bytesRead > OWNER_BYTES) return null;
+    const value: unknown = JSON.parse(buffer.toString("utf8", 0, bytesRead));
+    return ownerSchema.safeParse(value).data ?? null;
+  } finally {
+    await handle.close();
+  }
+}
+/** Reads one lock without following links; a missing directory is a free lock. */
 export async function readLocalLock(lockRoot: string, key: string): Promise<LocalLock> {
   if (!/^(name|value)-[a-f0-9]{64}$/.test(key)) throw new Error("Invalid local lease key");
-  const directory = join(lockRoot, "leases", key);
+  let directory: string;
   let entries: string[];
   try {
-    const stat = await lstat(directory);
-    if (stat.isSymbolicLink() || !stat.isDirectory()) return { state: "unreadable" };
+    directory = await lockDirectory(lockRoot, key);
     entries = await readdir(directory);
   } catch (error) {
-    if (hasCode(error, "ENOENT")) return { state: "free" };
-    return { state: "unreadable" };
+    return { state: hasCode(error, "ENOENT") ? "free" : "unreadable" };
   }
   const owners = entries.filter((entry) => OWNER.test(entry));
   // An empty directory is an interrupted acquisition: the next acquire removes it.
-  const empty: LocalLeaseHolder = {
-    leaseId: null,
-    runId: null,
-    resource: null,
-    startedAt: null,
-    expiresAt: null,
-    pid: null,
-    hostname: null,
-  };
-  if (owners.length !== 1) return { state: "held", holder: empty };
-  const owner = owners[0]!;
+  if (owners.length !== 1) return { state: "held", holder: NO_HOLDER };
+  const leaseId = owners[0]!;
+  let owner: z.infer<typeof ownerSchema> | null;
   try {
-    const file = await open(join(directory, owner), constants.O_RDONLY | constants.O_NOFOLLOW);
-    try {
-      const stat = await file.stat();
-      if (!stat.isFile() || stat.size > 4096)
-        return { state: "held", holder: { ...empty, leaseId: owner } };
-      const parsed = ownerSchema.safeParse(JSON.parse(await file.readFile("utf8")));
-      const value = parsed.success ? parsed.data : {};
-      return {
-        state: "held",
-        holder: {
-          leaseId: owner,
-          runId: value.runId ?? null,
-          resource: value.resource ?? null,
-          startedAt: value.startedAt ?? null,
-          expiresAt: value.expiresAt ?? null,
-          pid: value.pid ?? null,
-          hostname: value.hostname ?? null,
-        },
-      };
-    } finally {
-      await file.close();
-    }
+    owner = await readOwner(join(directory, leaseId));
   } catch (error) {
     if (hasCode(error, "ENOENT")) return { state: "free" };
-    return { state: "held", holder: { ...empty, leaseId: owner } };
+    owner = null;
   }
+  return {
+    state: "held",
+    holder: {
+      leaseId,
+      runId: owner?.runId ?? null,
+      resource: owner?.resource ?? null,
+      startedAt: owner?.startedAt ?? null,
+      expiresAt: owner?.expiresAt ?? null,
+      pid: owner?.pid ?? null,
+      hostname: owner?.hostname ?? null,
+    },
+  };
 }
 
 /**

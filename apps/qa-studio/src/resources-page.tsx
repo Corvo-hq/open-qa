@@ -1,5 +1,5 @@
 "use client";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import {
   Check,
   Circle,
@@ -10,10 +10,13 @@ import {
   Clock,
   type LucideIcon,
 } from "lucide-react";
+import { QA_STATUS } from "@corvo/qa-inspect/vocabulary";
+import { Button } from "@/ui/components/button";
 import Link from "@/ui/link";
 import { PageHeader } from "@/ui/kit/page-header";
 import { StatusPill, type PillTone } from "@/ui/kit/status-pill";
 import { SectionLayout } from "@/ui/shell/section-layout";
+import { cn } from "@/ui/utils";
 import { formatTimeOrDateTime, formatZoned } from "@/ui/lib/format-time";
 import { ReadBoundary } from "./read-boundary";
 import { settingsItems } from "./settings-nav";
@@ -21,13 +24,19 @@ import { studioUrl } from "./urls";
 import type { ReadResult } from "./port";
 import type {
   Budget,
+  BudgetLimit,
   Inventory,
+  PoolCheck,
   ResourceHealth,
   ResourceHolder,
   ResourcePool,
   ResourceRow,
   ResourceState,
   Resources,
+  RunRef,
+  WaitBlocker,
+  WaitingRun,
+  WaitNeed,
 } from "./resources-types";
 
 const STATES: Record<
@@ -77,9 +86,11 @@ const RUN_ICONS: Record<string, LucideIcon | "dot"> = {
   error: CircleX,
   canceled: CircleStop,
 };
-const TONES = new Set<PillTone>(["info", "success", "warning", "danger", "neutral"]);
+/** Resources that need a look sort first, so one page answers most questions. */
+const PAGE_SIZE = 25;
+type Clock = { timeZone: string; now: Date };
 
-function When({ value, timeZone, now }: { value: number; timeZone: string; now: Date }) {
+function When({ value, timeZone, now }: { value: number | string } & Clock) {
   return (
     <time dateTime={new Date(value).toISOString()} title={formatZoned(value, { timeZone, now })}>
       {formatTimeOrDateTime(value, { timeZone, now })}
@@ -91,6 +102,13 @@ function kindLabel(kind: string) {
 }
 function plural(count: number, word: string) {
   return `${count} ${word}${count === 1 ? "" : "s"}`;
+}
+/** "under a minute", "12 min", "2 h 5 min". */
+function duration(ms: number) {
+  const minutes = Math.floor(Math.max(0, ms) / 60_000);
+  if (minutes < 1) return "under a minute";
+  if (minutes < 60) return `${minutes} min`;
+  return `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
 }
 function usd(value: number) {
   return `$${value.toFixed(value > 0 && value < 0.01 ? 4 : 2)}`;
@@ -171,28 +189,7 @@ function ResourcesContent({
         />
       ))}
       {data.waiting.length > 0 && (
-        <section className="border-hairline mt-8 border-t pt-6" aria-labelledby="waiting-heading">
-          <h2 id="waiting-heading" className="text-title-s mb-2 font-semibold">
-            Waiting for resources
-          </h2>
-          <p className="text-small text-fg-2 mb-3">
-            The last recorded phase of these runs is leasing. Studio can&apos;t tell whether their
-            process is still running.
-          </p>
-          <ul className="divide-hairline divide-y">
-            {data.waiting.map((run) => (
-              <li
-                key={run.runId}
-                className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-3"
-              >
-                <RunLink projectId={projectId} runId={run.runId} inProject label={run.flow} />
-                <span className="text-small text-fg-2">
-                  Started <When value={run.startedAt} {...clock} />
-                </span>
-              </li>
-            ))}
-          </ul>
-        </section>
+        <WaitingSection projectId={projectId} waiting={data.waiting} clock={clock} />
       )}
       <BudgetSection budget={data.budget} clock={clock} />
       <p className="text-caption text-fg-2 border-hairline mt-8 border-t pt-4">
@@ -205,6 +202,130 @@ function ResourcesContent({
         read only: it doesn&apos;t release, revoke or recover leases.
       </p>
     </>
+  );
+}
+
+function WaitingSection({
+  projectId,
+  waiting,
+  clock,
+}: {
+  projectId: string;
+  waiting: WaitingRun[];
+  clock: Clock;
+}) {
+  return (
+    <section className="border-hairline mt-8 border-t pt-6" aria-labelledby="waiting-heading">
+      <h2 id="waiting-heading" className="text-title-s mb-2 font-semibold">
+        Waiting for resources
+      </h2>
+      <p className="text-small text-fg-2 mb-3">
+        These runs asked for resources and have not recorded an answer. Studio can&apos;t tell
+        whether their process is still running.
+      </p>
+      <ul className="divide-hairline divide-y">
+        {waiting.map((run, index) => (
+          <li key={`${run.run.runId}-${index}`} className="py-3">
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+              <RunLink projectId={projectId} run={run.run} label={run.flow} />
+              <span className="text-small text-fg-2">
+                Waiting {duration(clock.now.getTime() - run.since)}, since{" "}
+                <When value={run.since} {...clock} />
+              </span>
+            </div>
+            {run.needs ? (
+              <ul className="mt-2 space-y-3">
+                {run.needs.map((need, position) => (
+                  <Need key={position} projectId={projectId} need={need} clock={clock} />
+                ))}
+              </ul>
+            ) : (
+              <p className="text-small text-fg-2 mt-1">
+                What it needs was not recorded. Runs from older CLI versions don&apos;t record it.
+              </p>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function Need({ projectId, need, clock }: { projectId: string; need: WaitNeed; clock: Clock }) {
+  const requested = need.requests.map(({ actor, step, count }) =>
+    [
+      actor === "$flow" ? "the whole flow" : `actor ${actor}`,
+      need.requests.length > 1 && need.resource === null && ` (${count})`,
+      step && `, first step ${step}`,
+    ]
+      .filter(Boolean)
+      .join("")
+  );
+  return (
+    <li className="text-small min-w-0 wrap-anywhere">
+      <p>
+        Needs{" "}
+        {need.resource === null ? (
+          <>
+            {need.count} <span className="font-mono">{need.kind}</span>
+          </>
+        ) : (
+          <span className="font-mono">{need.resource}</span>
+        )}{" "}
+        for {requested.join("; ")}.{" "}
+        <span className="text-fg-2">
+          {need.pool === null
+            ? "The local pools couldn't be read."
+            : need.pool.total === 0
+              ? "It is not in the local pools."
+              : `${need.pool.free} of ${need.pool.total} free now.`}
+        </span>
+      </p>
+      {need.blockers.length > 0 && (
+        <ul className="border-hairline mt-1 space-y-1 border-l pl-3" aria-label="Blocked by">
+          {need.blockers.map((blocker, index) => (
+            <Blocker key={index} projectId={projectId} blocker={blocker} clock={clock} />
+          ))}
+          {need.moreBlockers > 0 && (
+            <li className="text-fg-2">and {plural(need.moreBlockers, "more run")}</li>
+          )}
+        </ul>
+      )}
+    </li>
+  );
+}
+
+function Blocker({
+  projectId,
+  blocker,
+  clock,
+}: {
+  projectId: string;
+  blocker: WaitBlocker;
+  clock: Clock;
+}) {
+  const shown = blocker.resources.slice(0, 3).join(", ");
+  const more = blocker.resources.length - 3;
+  return (
+    <li>
+      Blocked by{" "}
+      {blocker.run ? (
+        <RunLink projectId={projectId} run={blocker.run} />
+      ) : (
+        <span className="font-medium">a lock without a readable owner</span>
+      )}{" "}
+      <span className="text-fg-2">
+        holding <span className="font-mono">{shown}</span>
+        {more > 0 && ` and ${more} more`}
+        {blocker.expiresAt !== null && (
+          <>
+            , expires <When value={blocker.expiresAt} {...clock} />
+          </>
+        )}
+        {blocker.state === "orphaned" && ", process exited"}
+        {blocker.run && !blocker.recorded && ", no local record of this run"}
+      </span>
+    </li>
   );
 }
 
@@ -251,7 +372,7 @@ function InventorySection({
 }: {
   projectId: string;
   inventory: Inventory;
-  clock: { timeZone: string; now: Date };
+  clock: Clock;
 }) {
   const source = SOURCES[inventory.source];
   const state = INVENTORY_STATES[inventory.state];
@@ -261,7 +382,8 @@ function InventorySection({
       <h2 id={id} className="text-title-s mb-1 font-semibold">
         {source.title}
       </h2>
-      <p className="text-small text-fg-2 mb-4">{source.detail}</p>
+      <p className="text-small text-fg-2">{source.detail}</p>
+      <PoolCheckNote check={inventory.check} clock={clock} />
       {state ? (
         <div
           className={
@@ -285,14 +407,23 @@ function InventorySection({
               owner unknown.
             </p>
           )}
+          {inventory.truncated && (
+            <p
+              className="border-hairline bg-surface-1 text-small mb-4 rounded-md border px-4 py-3"
+              role="status"
+            >
+              This source has more resources than Studio reads at once. The counts below are not
+              complete.
+            </p>
+          )}
           {inventory.pools.length === 0 ? (
             <p className="text-body border-hairline border-y py-4">No resources in this source.</p>
           ) : (
-            inventory.pools.map((pool) => (
+            inventory.pools.map((pool, index) => (
               <PoolSection
-                key={pool.kind}
+                key={`${pool.kind}-${index}`}
+                id={`${inventory.source}-pool-${index}`}
                 projectId={projectId}
-                source={inventory.source}
                 pool={pool}
                 clock={clock}
               />
@@ -304,18 +435,73 @@ function InventorySection({
   );
 }
 
+function PoolCheckNote({ check, clock }: { check: PoolCheck | null; clock: Clock }) {
+  const words = {
+    passed: "passed",
+    failed: "failed",
+    "not-checked": "not recorded. Run open-qa doctor --save to record it",
+    unreadable: "unreadable. Run open-qa doctor --save to replace it",
+  } as const;
+  return (
+    <p className="text-small text-fg-2 mt-1 mb-4">
+      {check ? (
+        <>
+          Account pool check:{" "}
+          <span className={check.status === "failed" ? "text-danger font-medium" : "text-fg"}>
+            {words[check.status]}
+          </span>
+          {check.checkedAt && (
+            <>
+              , <When value={check.checkedAt} {...clock} />
+            </>
+          )}
+          . It checks the pool configuration; sign-in checks for each account are not recorded.
+        </>
+      ) : (
+        "Checks for these accounts are not recorded."
+      )}
+    </p>
+  );
+}
+
+// One table serves both widths: below 768 its rows stack, and each cell shows its own label.
+// The explicit roles keep the table's semantics when CSS changes the display.
+const CELL = "py-1 md:table-cell md:py-3 md:pr-3 max-md:grid max-md:grid-cols-[88px_minmax(0,1fr)]";
+function Cell({
+  label,
+  className,
+  children,
+}: {
+  label: string;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <td role="cell" className={cn(CELL, "max-md:gap-x-3", className)}>
+      <span className="text-small text-fg-2 md:hidden" aria-hidden="true">
+        {label}
+      </span>
+      <div className="min-w-0">{children}</div>
+    </td>
+  );
+}
 function PoolSection({
+  id,
   projectId,
-  source,
   pool,
   clock,
 }: {
+  id: string;
   projectId: string;
-  source: Inventory["source"];
   pool: ResourcePool;
-  clock: { timeZone: string; now: Date };
+  clock: Clock;
 }) {
-  const id = `${source}-pool-${pool.kind}`;
+  const [page, setPage] = useState(0);
+  const pages = Math.max(1, Math.ceil(pool.resources.length / PAGE_SIZE));
+  // A refresh can shrink the pool under the page being shown.
+  const current = Math.min(page, pages - 1);
+  const first = current * PAGE_SIZE;
+  const rows = pool.resources.slice(first, first + PAGE_SIZE);
   return (
     <section className="mt-6 first:mt-0" aria-labelledby={id}>
       <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
@@ -332,80 +518,89 @@ function PoolSection({
           )}
         </p>
       </div>
-      <div className="hidden md:block">
-        <table className="text-body w-full table-fixed text-left">
-          <caption className="sr-only">
-            {kindLabel(pool.kind)}: lease state, holder, expiry and recent results
-          </caption>
-          <thead className="text-small text-fg-3 border-hairline border-b">
-            <tr>
-              <th scope="col" className="w-[20%] py-2 pr-3 font-medium">
-                Resource
-              </th>
-              <th scope="col" className="w-[17%] pr-3 font-medium">
-                State
-              </th>
-              <th scope="col" className="w-[26%] pr-3 font-medium">
-                Held by
-              </th>
-              <th scope="col" className="w-[13%] pr-3 font-medium">
-                Expires
-              </th>
-              <th scope="col" className="font-medium">
-                Recent results
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {pool.resources.map((row, index) => (
-              <tr key={`${row.id}-${index}`} className="border-hairline border-b align-top">
-                <th scope="row" className="py-3 pr-3 font-mono font-normal wrap-anywhere">
-                  {row.id}
-                </th>
-                <td className="py-3 pr-3">
-                  <State state={row.state} />
-                </td>
-                <td className="py-3 pr-3">
-                  <Holder projectId={projectId} holder={row.holder} />
-                </td>
-                <td className="text-small text-fg-2 py-3 pr-3">
-                  <Expiry row={row} clock={clock} />
-                </td>
-                <td className="py-3">
-                  <Health projectId={projectId} health={row.health} clock={clock} />
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <ul
-        className="divide-hairline border-hairline divide-y border-y md:hidden"
-        aria-label={kindLabel(pool.kind)}
+      <table
+        role="table"
+        className="text-body w-full text-left max-md:block md:table-fixed"
+        aria-labelledby={id}
       >
-        {pool.resources.map((row, index) => (
-          <li key={`${row.id}-${index}`} className="py-3">
-            <div className="flex items-start justify-between gap-3">
-              <p className="min-w-0 font-mono wrap-anywhere">{row.id}</p>
-              <State state={row.state} />
-            </div>
-            <dl className="text-small mt-2 grid grid-cols-[88px_minmax(0,1fr)] gap-x-3 gap-y-2">
-              <dt className="text-fg-2">Held by</dt>
-              <dd className="min-w-0">
+        <thead
+          role="rowgroup"
+          className="text-small text-fg-3 border-hairline border-b max-md:sr-only"
+        >
+          <tr role="row">
+            <th role="columnheader" scope="col" className="w-[20%] py-2 pr-3 font-medium">
+              Resource
+            </th>
+            <th role="columnheader" scope="col" className="w-[17%] pr-3 font-medium">
+              State
+            </th>
+            <th role="columnheader" scope="col" className="w-[26%] pr-3 font-medium">
+              Held by
+            </th>
+            <th role="columnheader" scope="col" className="w-[13%] pr-3 font-medium">
+              Expires
+            </th>
+            <th role="columnheader" scope="col" className="font-medium">
+              Recent results
+            </th>
+          </tr>
+        </thead>
+        <tbody role="rowgroup" className="max-md:border-hairline max-md:block max-md:border-t">
+          {rows.map((row, index) => (
+            <tr
+              key={`${row.id}-${first + index}`}
+              role="row"
+              className="border-hairline border-b align-top max-md:block max-md:py-3"
+            >
+              <th
+                role="rowheader"
+                scope="row"
+                className="font-mono font-normal wrap-anywhere max-md:block max-md:pb-1 md:py-3 md:pr-3"
+              >
+                {row.id}
+              </th>
+              <Cell label="State">
+                <State state={row.state} />
+              </Cell>
+              <Cell label="Held by">
                 <Holder projectId={projectId} holder={row.holder} />
-              </dd>
-              <dt className="text-fg-2">Expires</dt>
-              <dd className="text-fg-2 min-w-0">
+              </Cell>
+              <Cell label="Expires" className="text-small text-fg-2">
                 <Expiry row={row} clock={clock} />
-              </dd>
-              <dt className="text-fg-2">Recent</dt>
-              <dd className="min-w-0">
+              </Cell>
+              <Cell label="Recent" className="md:pr-0">
                 <Health projectId={projectId} health={row.health} clock={clock} />
-              </dd>
-            </dl>
-          </li>
-        ))}
-      </ul>
+              </Cell>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {pages > 1 && (
+        <nav
+          className="text-small text-fg-2 mt-3 flex flex-wrap items-center gap-3"
+          aria-label={`${kindLabel(pool.kind)} pages`}
+        >
+          <span className="tabular-nums" role="status">
+            {first + 1} to {first + rows.length} of {pool.total}
+          </span>
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={current === 0}
+            onClick={() => setPage(current - 1)}
+          >
+            Previous
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={current === pages - 1}
+            onClick={() => setPage(current + 1)}
+          >
+            Next
+          </Button>
+        </nav>
+      )}
     </section>
   );
 }
@@ -415,42 +610,35 @@ function State({ state }: { state: ResourceState }) {
   return <StatusPill tone={item.tone} icon={item.icon} label={item.word} tooltip={item.hint} />;
 }
 
-function RunLink({
-  projectId,
-  runId,
-  inProject,
-  label,
-}: {
-  projectId: string;
-  runId: string;
-  inProject: boolean;
-  label?: string;
-}) {
-  return inProject ? (
+/** Links only when the server says the ID is safe; a masked ID would not be a valid URL. */
+function RunLink({ projectId, run, label }: { projectId: string; run: RunRef; label?: string }) {
+  return run.linkId === null ? (
+    <span className={cn("wrap-anywhere", label === undefined && "font-mono")}>
+      {label ?? run.runId}
+    </span>
+  ) : (
     <Link
-      href={studioUrl(projectId, "runs", runId)}
+      href={studioUrl(projectId, "runs", run.linkId)}
       className="text-fg inline-flex min-h-6 items-center font-medium wrap-anywhere hover:underline"
     >
-      {label ?? runId}
+      {label ?? run.runId}
     </Link>
-  ) : (
-    <span className="font-mono wrap-anywhere">{label ?? runId}</span>
   );
 }
 
 function Holder({ projectId, holder }: { projectId: string; holder: ResourceHolder | null }) {
   if (!holder) return <span className="text-fg-2">Not held</span>;
-  if (!holder.runId) return <span className="text-fg-2">Owner not recorded</span>;
+  if (!holder.run) return <span className="text-fg-2">Owner not recorded</span>;
   const notes = [
     holder.actor && `as ${holder.actor}`,
-    !holder.inProject && "run not in this project",
+    !holder.recorded && "no local record of this run",
     holder.heldAs && `held as ${holder.heldAs}`,
     holder.process === "exited" && "process exited",
     holder.process === "other-host" && "on another machine",
   ].filter(Boolean);
   return (
     <div className="min-w-0">
-      <RunLink projectId={projectId} runId={holder.runId} inProject={holder.inProject} />
+      <RunLink projectId={projectId} run={holder.run} />
       {notes.length > 0 && (
         <p className="text-caption text-fg-2 flex flex-wrap gap-x-3 wrap-anywhere">
           {notes.map((note) => (
@@ -462,7 +650,7 @@ function Holder({ projectId, holder }: { projectId: string; holder: ResourceHold
   );
 }
 
-function Expiry({ row, clock }: { row: ResourceRow; clock: { timeZone: string; now: Date } }) {
+function Expiry({ row, clock }: { row: ResourceRow; clock: Clock }) {
   const at = row.holder?.expiresAt;
   if (at === null || at === undefined) return <>{row.holder ? "Not recorded" : "Not held"}</>;
   return (
@@ -482,22 +670,25 @@ function Health({
 }: {
   projectId: string;
   health: ResourceHealth;
-  clock: { timeZone: string; now: Date };
+  clock: Clock;
 }) {
   if (!health.last) return <span className="text-small text-fg-2">No recorded runs</span>;
-  const tone = TONES.has(health.last.tone as PillTone) ? (health.last.tone as PillTone) : "neutral";
+  const { last } = health;
+  const status = QA_STATUS[last.status];
   return (
     <div className="min-w-0">
       <div className="flex flex-wrap items-center gap-x-2">
         <StatusPill
-          tone={tone}
-          icon={RUN_ICONS[health.last.status] ?? CircleHelp}
-          label={health.last.word}
-          tooltip={`Latest run with this resource, ${formatZoned(health.last.startedAt, clock)}`}
-          href={studioUrl(projectId, "runs", health.last.runId)}
+          tone={status.tone}
+          icon={RUN_ICONS[last.status] ?? CircleHelp}
+          label={status.word}
+          tooltip={`Latest run with this resource, ${formatZoned(last.startedAt, clock)}`}
+          href={
+            last.run.linkId === null ? undefined : studioUrl(projectId, "runs", last.run.linkId)
+          }
         />
         <span className="text-caption text-fg-2">
-          <When value={health.last.startedAt} {...clock} />
+          <When value={last.startedAt} {...clock} />
         </span>
       </div>
       <p className="text-caption text-fg-2 mt-1 flex flex-wrap gap-x-3">
@@ -505,9 +696,9 @@ function Health({
           <span className="text-fg font-medium">{health.failedInARow} failed in a row</span>
         )}
         <span>
-          {health.lastPassed ? (
+          {health.lastPassedAt !== null ? (
             <>
-              Last passed <When value={health.lastPassed.startedAt} {...clock} />
+              Last passed <When value={health.lastPassedAt} {...clock} />
             </>
           ) : (
             "No passed run recorded"
@@ -519,23 +710,52 @@ function Health({
   );
 }
 
-function BudgetSection({
-  budget,
-  clock,
-}: {
-  budget: Budget;
-  clock: { timeZone: string; now: Date };
-}) {
+function limitText({ scope }: BudgetLimit): { label: string; source: string } {
+  if (scope === "run")
+    return {
+      label: "Cost limit per run",
+      source: "config.yaml at defaults.budget.usd; suites and flows can override it",
+    };
+  if (scope === "batch")
+    return {
+      label: "Ask before batches above",
+      source:
+        "config.yaml at confirmAbove.usd; when unset, the CLI uses its built-in confirmation threshold",
+    };
+  return {
+    label: `Cost limit per ${scope} run`,
+    source: `config.yaml at budgets.${scope}.usd`,
+  };
+}
+function SpendSources({ sources }: { sources: Budget["sources"] }) {
+  const { database, local } = sources;
+  if (database.state === "not-configured") return <>From the run store on this machine.</>;
+  if (database.state === "unavailable")
+    return (
+      <span className="text-fg" role="status">
+        Couldn&apos;t read spend from the shared database. These totals only count the run store on
+        this machine.
+      </span>
+    );
+  return (
+    <>
+      {plural(local, "run")} from this machine and {database.runs} from the shared database. A run
+      in both counts once.
+    </>
+  );
+}
+
+function BudgetSection({ budget, clock }: { budget: Budget; clock: Clock }) {
   const rows: { label: string; value: ReactNode; source: string }[] = [
     {
-      label: "Metered cost",
+      label: budget.costUnknownRuns > 0 ? "Metered cost, priced part" : "Metered cost",
       value: (
         <>
           {usd(budget.meteredUsd)} across {plural(budget.meteredRuns, "run")}
           {budget.costUnknownRuns > 0 && (
             <span className="text-fg-2 block">
-              {plural(budget.costUnknownRuns, "run")} could only be partly priced, so the real cost
-              is higher.
+              {plural(budget.costUnknownRuns, "run")} had usage without a known price, so the total
+              may be higher.
             </span>
           )}
         </>
@@ -563,9 +783,8 @@ function BudgetSection({
       source: "Recorded actions and run minutes",
     },
     ...budget.limits.map((limit) => ({
-      label: limit.label,
-      value: limit.value ?? "Not set",
-      source: limit.source,
+      ...limitText(limit),
+      value: limit.usd === null ? "Not set" : usd(limit.usd),
     })),
   ];
   return (
@@ -577,6 +796,9 @@ function BudgetSection({
         {plural(budget.runs, "run")} started since <When value={budget.since} {...clock} /> (
         {budget.days} days). open-qa records cost per run; provider balances and team budgets
         aren&apos;t available here. A limit that is not set is not treated as unlimited.
+      </p>
+      <p className="text-small text-fg-2 mb-2">
+        <SpendSources sources={budget.sources} />
       </p>
       <dl className="divide-hairline divide-y">
         {rows.map((row) => (

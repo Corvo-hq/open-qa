@@ -58,6 +58,7 @@ function pageLimit(limit: number) {
   if (!Number.isInteger(limit) || limit < 1 || limit > 1000)
     throw new Error("Page limit must be between 1 and 1000");
 }
+export type RunMetadata = Awaited<ReturnType<FileRunReader["readMetadata"]>>;
 export class FileRunReader {
   private readonly files: ArtifactReader;
   constructor(
@@ -183,7 +184,7 @@ export class FileRunReader {
       }),
     };
   }
-  async readAcceptance(current: Awaited<ReturnType<FileRunReader["readMetadata"]>>) {
+  async readAcceptance(current: RunMetadata) {
     if (current.resultTrace.status !== "recorded") return [];
     const { batchId, projectId, acceptance } = current.resultTrace.trace;
     if (!acceptance) return [];
@@ -214,30 +215,41 @@ export class FileRunReader {
     );
   }
   private async collectRunMetadata() {
+    const rows: RunMetadata[] = [];
+    const { skipped } = await this.scanRuns((row) => rows.push(row));
+    return { rows, skipped };
+  }
+  /**
+   * Visits every readable run once, in no particular order. Use it to total a whole store:
+   * each `listRuns` page reads and sorts every run again.
+   */
+  async scanRuns(visit: (row: RunMetadata) => void): Promise<{ skipped: number }> {
     let entries;
     try {
       const directory = join(await this.files.canonicalRoot(), "runs");
       if (!(await lstat(directory)).isDirectory()) throw new RunReadError();
       entries = await readdir(directory, { withFileTypes: true });
     } catch (error) {
-      if (hasCode(error, "ENOENT")) return { rows: [], skipped: 0 };
+      if (hasCode(error, "ENOENT")) return { skipped: 0 };
       throw new RunReadError();
     }
-    const rows: Awaited<ReturnType<FileRunReader["readMetadata"]>>[] = [];
     let skipped = 0;
     for (const entry of entries) {
       if (!entry.isDirectory() || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(entry.name)) {
         skipped++;
         continue;
       }
+      let row: RunMetadata;
       try {
-        rows.push(await this.readMetadata(entry.name));
+        row = await this.readMetadata(entry.name);
       } catch (error) {
         if (!(error instanceof RunReadError)) throw error;
         skipped++;
+        continue;
       }
+      visit(row);
     }
-    return { rows, skipped };
+    return { skipped };
   }
   async listRuns(options: { limit?: number; cursor?: { startedAt: number; id: string } } = {}) {
     const limit = options.limit ?? 20;

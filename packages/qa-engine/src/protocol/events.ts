@@ -25,6 +25,10 @@ const context = {
 };
 const recording = { view: idSchema, format: z.literal("rrweb"), index: idSchema };
 
+/** Why a wait for resources ended without a lease. */
+export const leaseFailureSchema = z.enum(["timeout", "budget", "canceled", "error"]);
+export type LeaseFailure = z.infer<typeof leaseFailureSchema>;
+
 export const runEventSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     ...context,
@@ -97,6 +101,30 @@ export const runEventSchema = z.discriminatedUnion("kind", [
     modelAccess: z.enum(["login", "env"]).optional(),
     agentAt: z.enum(["host", "stage"]).optional(),
     marker: idSchema.optional(),
+  }),
+  // The run starts waiting for resources: names and counts only, never a resource value.
+  // The wait ends with lease_acquired or lease_failed; older logs have no request.
+  z.strictObject({
+    ...context,
+    kind: z.literal("lease_requested"),
+    resources: z
+      .array(
+        z.strictObject({
+          actor: idSchema,
+          kind: idSchema,
+          count: z.number().int().positive(),
+          /** Named (`kind: "named"`) leases only: the exclusive resource asked for. */
+          resource: idSchema.optional(),
+          /** The actor's first step, which cannot start until the lease is granted. */
+          step: idSchema.optional(),
+        })
+      )
+      .min(1),
+  }),
+  z.strictObject({
+    ...context,
+    kind: z.literal("lease_failed"),
+    reason: leaseFailureSchema,
   }),
   z.strictObject({
     ...context,
