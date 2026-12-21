@@ -160,6 +160,25 @@ it("keeps leftmost-then-longest matching when forms are split across patterns", 
   );
 });
 
+it("masks once across pushes and follows a mid-stream add when forms are split across patterns", () => {
+  const inner = "fake-inner-token-0123";
+  const outer = `${inner}-${"and-a-much-longer-tail-".repeat(30)}`;
+  const redactor = new SecretRedactor();
+  redactor.add([...sessionValues(200), inner, outer]);
+  const stream = redactor.stream();
+  expect(stream.push(`a ${inner}`)).toBe("a ");
+  expect(stream.push(`${outer.slice(inner.length)} b`)).toBe("[redacted] b");
+  expect(stream.finish()).toBe("");
+
+  const late = "fake-late-added-secret";
+  const open = redactor.stream();
+  expect(open.push("c ")).toBe("c ");
+  redactor.add([late]);
+  expect(open.push(late.slice(0, 10))).toBe("");
+  expect(open.push(`${late.slice(10)} d`)).toBe("[redacted] d");
+  expect(open.finish()).toBe("");
+});
+
 it("preserves keys and protocol values while masking free text, including short secrets", () => {
   const redactor = new SecretRedactor();
   redactor.add([

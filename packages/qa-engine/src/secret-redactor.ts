@@ -107,6 +107,7 @@ export class SecretRedactor {
           pattern.lastIndex = from;
           match = next[i] = pattern.exec(value);
         }
+        // Strictly earlier only: on a tie the earlier pattern wins, and it holds the longer forms.
         if (match && (!best || match.index < best.index)) best = match;
       }
       if (!best) return;
