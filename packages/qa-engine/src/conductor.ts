@@ -81,6 +81,7 @@ import { DeadlockError, LaneScheduler } from "./lane-scheduler";
 import { RunLog, SecretRedactor, StageEventPump } from "./run-log";
 import {
   createRunState,
+  failEventLog,
   transitionRun,
   type CleanupAction,
   type CleanupFailure,
@@ -2612,29 +2613,42 @@ class Attempt {
         }),
     };
     await this.finishCacheWrites(external);
-    const reason =
-      this.redactor.text(
-        [
-          ...(this.reason === undefined || result.verdict === "passed" ? [] : [this.reason]),
-          ...cleanupErrors.map((failure) => `${failure.action} failed: ${failure.message}`),
-        ].join("; ")
-      ) || undefined;
+    const reasons = [
+      ...(this.reason === undefined || result.verdict === "passed" ? [] : [this.reason]),
+      ...cleanupErrors.map((failure) => `${failure.action} failed: ${failure.message}`),
+    ];
+    const finishedReason = this.redactor.text(reasons.join("; ")) || undefined;
     this.log.conductor({
       kind: "run_finished",
       by: "conductor",
       verdict: result.verdict,
-      ...(reason !== undefined && { reason }),
+      ...(finishedReason !== undefined && { reason: finishedReason }),
     });
-    await this.log.flush();
+    // The log keeps no write after a failed one, so a stored run_finished means a complete log.
+    // Without one the run still finishes, as an error, so readers never see it running forever.
+    let verdict = result.verdict;
+    let reason = finishedReason;
+    let logFailed = false;
+    try {
+      await this.log.flush();
+    } catch (error) {
+      logFailed = true;
+      this.state = failEventLog(this.state);
+      verdict = this.state.verdict;
+      reason = this.redactor.text(
+        [...reasons, `Event log incomplete: ${message(error)}`].join("; ")
+      );
+    }
     await this.deps.store.finishRun(this.runId, {
       usage,
       ...(this.budgetExceeded && { errorReason: "budget" as const }),
       ...(this.blockedStep &&
-        result.verdict === "error" &&
+        verdict === "error" &&
         cleanupErrors.length === 0 &&
+        !logFailed &&
         !this.budgetExceeded && { outcome: "blocked" as const }),
       ...(this.resultEvidence.size && { evidence: [...this.resultEvidence.values()] }),
-      verdict: result.verdict,
+      verdict,
       finishedAt: this.deps.clock.now(),
       findings: this.reviewResults.flatMap((result) =>
         result.status === "completed" ? result.findings : []
@@ -2646,7 +2660,7 @@ class Attempt {
       attempt: this.attempt,
       usage,
       ...(this.budgetExceeded && { errorReason: "budget" as const }),
-      verdict: result.verdict,
+      verdict,
       ...(this.retryOf !== undefined && { retryOf: this.retryOf }),
       ...(reason !== undefined && { reason }),
       cleanupErrors,

@@ -113,6 +113,9 @@ one execution can pass related records as `relatedAttempts` for identity lookup.
 Each CTRF test represents one execution. The last attempt determines its CTRF status.
 The CLI and worker allow up to one automatic retry per execution, with attempt ordinals 1
 and 2 under the same execution ID. Each `--repeat` trial starts a new execution.
+An attempt whose events could not all be stored still finishes, as an error whose reason
+ends with `Event log incomplete: <store error>`, and is not retried. Its stored events stop
+before the failed write.
 The case component lets consumers identify one trial group using its ID alone.
 Older results with `trial:<batchId>` stay readable.
 A recovered execution preserves the earlier raw verdict, reason, recorded timing and evidence
