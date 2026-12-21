@@ -320,3 +320,36 @@ it("does not classify a runtime turn limit as dollar exhaustion without a dollar
   ).rejects.toThrow("Exploration agent stopped: budget");
   expect((await new FileRunStore(root).listRuns())[0]?.exploration?.stop).toBe("error");
 });
+
+it("uses project model defaults and project env credentials for the exploration actor", async () => {
+  await writeFile(
+    join(root, "config.yaml"),
+    JSON.stringify({
+      defaults: {
+        modelSettings: {
+          provider: "openai",
+          auth: "api-key",
+          model: "gpt-fixture",
+          keyEnv: "TEST_PROJECT_KEY",
+        },
+      },
+      targets: { local: { url: "https://example.test", allow: ["example.test"] } },
+    })
+  );
+  await writeFile(join(root, ".env"), "TEST_PROJECT_KEY=sk-fake-project-key\n", { mode: 0o600 });
+  const start = vi.fn(async () => ({
+    close: async () => {},
+    async *turn() {
+      yield { kind: "turn_end" as const, reason: "done" as const };
+    },
+  }));
+  const report = await explore(undefined, { ...options(), runtime: { id: "mock", start } });
+  expect(report.stop).toBe("completed");
+  expect(start).toHaveBeenCalledWith(
+    expect.objectContaining({
+      model: "gpt-fixture",
+      access: { mode: "env", env: { OPENAI_API_KEY: "sk-fake-project-key" } },
+    }),
+    expect.any(AbortSignal)
+  );
+});

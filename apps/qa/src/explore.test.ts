@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { promisify } from "node:util";
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
@@ -398,7 +399,12 @@ it.each([true, false])(
         expect.objectContaining({
           kind: "action",
           tool: "web_click",
-          data: expect.objectContaining({ pagePath: "/workshop-help/[omitted]" }),
+          data: expect.objectContaining({
+            pagePath: "/workshop-help/[omitted]",
+            pagePathHash: createHash("sha256")
+              .update("/workshop-help/syntheticlongpathsegment")
+              .digest("hex"),
+          }),
         })
       );
 

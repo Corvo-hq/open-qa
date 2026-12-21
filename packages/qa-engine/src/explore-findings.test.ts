@@ -108,3 +108,21 @@ it("stores a fixed-size digest even for long paths and titles", () => {
   expect(finding?.fingerprint).toMatch(/^[a-f0-9]{64}$/);
   expect(finding?.fingerprint).toBe(expected);
 });
+
+it("distinguishes pages that have the same redacted diagnostic path", () => {
+  const event = (path: string) => ({
+    ...click,
+    data: {
+      pagePath: "/settings/[omitted]",
+      pagePathHash: createHash("sha256").update(path).digest("hex"),
+    },
+  });
+  expect(
+    exploreFindings([
+      event("/settings/notification-preferences"),
+      report,
+      event("/settings/connected-applications"),
+      report,
+    ])
+  ).toHaveLength(2);
+});
