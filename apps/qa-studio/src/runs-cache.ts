@@ -71,6 +71,7 @@ const schema = z.object({
       skipped: z.number().int().nonnegative(),
       flows: z.array(z.string()),
       targets: z.array(z.string()),
+      hasMissingTarget: z.boolean().optional(),
       timeZone: zone,
       timeZoneFallback: z.boolean(),
     }),
