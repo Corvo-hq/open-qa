@@ -484,7 +484,7 @@ it("exports a selected failed step through the authorized Studio adapter", async
   ];
   await writeFile(path, JSON.stringify(stored));
   expect(await adapter.detail(context, "checkout")).toMatchObject({
-    data: { findings: [{ index: 1, description: "Checkout — Receipt is missing" }] },
+    data: { findings: [{ index: 1, description: "Checkout. Receipt is missing" }] },
   });
   stored.run.metadata.artifactScan = { status: "secret-leak", files: {}, findings: [] };
   await writeFile(path, JSON.stringify(stored));
