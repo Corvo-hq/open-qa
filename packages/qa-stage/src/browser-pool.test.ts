@@ -81,7 +81,6 @@ it("shares a pending launch within one actor and isolates view storage and permi
   expect(one.browser).toBe(two.browser);
   await one.page.evaluate(() => {
     localStorage.setItem("marker", "alice");
-
     document.cookie = "marker=alice";
   });
   await one.context.grantPermissions(["geolocation"], { origin });
@@ -94,7 +93,6 @@ it("shares a pending launch within one actor and isolates view storage and permi
     await two.page.evaluate(async () => [
       document.cookie,
       localStorage.getItem("marker"),
-
       (await navigator.permissions.query({ name: "geolocation" })).state,
     ])
   ).toEqual(["", null, "prompt"]);
@@ -188,6 +186,7 @@ it("partitions IndexedDB by context and blocks service worker registration", asy
 
 it.each(["canceled", "timeout"] as const)("interrupts only the %s view", async (reason) => {
   await Promise.all([open("one"), open("two")]);
+  const started = await recording.drivers.recordStart({ views: ["one", "two"] }, driver());
   const controller = new AbortController();
   pages.config.timeoutMs = 100;
   const operation = pages.run("one", { actor: "alice", signal: controller.signal }, (page) =>
@@ -198,6 +197,21 @@ it.each(["canceled", "timeout"] as const)("interrupts only the %s view", async (
   await rejected;
   expect(pages.list().map((v) => v.view)).toEqual(["two"]);
   expect(await pages.entry("two").page.title()).toBe("");
+  const stops = () =>
+    log
+      .after(0)
+      .filter((e) => e.kind === "record_stopped")
+      .map((e) => e.view);
+  expect(stops()).toEqual(["one"]);
+  // A hook can still collect the interrupted index once, without a second stop event.
+  const named = await recording.drivers.recordStop({ views: ["one"] }, driver());
+  expect(named.recordings).toEqual([started.recordings[0]]);
+  await expect(recording.drivers.recordStop({ views: ["one"] }, driver())).rejects.toMatchObject({
+    status: 409,
+    code: "not_recording",
+  });
+  await recording.drivers.recordStop({ views: "all" }, driver());
+  expect(stops()).toEqual(["one", "two"]);
 });
 
 it.each(["browser_disconnected", "context_close_timeout"] as const)(
@@ -218,19 +232,25 @@ it.each(["browser_disconnected", "context_close_timeout"] as const)(
       process.kill(main.id, "SIGKILL");
     }
     await expect.poll(() => pages.list().map((v) => v.view)).toEqual(["other"]);
-    if (reason === "context_close_timeout") {
+    const manifest = replayManifestSchema.parse(
+      JSON.parse(await readFile(join(dir, "manifest.json"), "utf8"))
+    );
+    for (const name of ["one", "two"]) {
       const events = log
         .after(0)
-        .filter((e) => e.view === "two")
+        .filter((e) => e.view === name)
         .map((e) => e.kind);
-      expect(events.filter((kind) => kind === "record_stopped")).toHaveLength(1);
-      expect(events.indexOf("record_stopped")).toBeLessThan(events.indexOf("view_closed"));
-      const manifest = replayManifestSchema.parse(
-        JSON.parse(await readFile(join(dir, "manifest.json"), "utf8"))
-      );
-      const segments = manifest.views.find((v) => v.view === "two")!.segments;
+      expect(
+        events.filter((kind) => kind === "record_started" || kind === "record_stopped")
+      ).toEqual(["record_started", "record_stopped"]);
+      const segments = manifest.views.find((v) => v.view === name)!.segments;
       expect(segments.length).toBeGreaterThan(0);
-      expect(segments.flatMap((s) => s.missing)).not.toContain("unflushed-tail");
+      if (reason === "browser_disconnected") {
+        expect(segments.at(-1)!.missing).toContain("unflushed-tail");
+      } else {
+        expect(events.indexOf("record_stopped")).toBeLessThan(events.indexOf("view_closed"));
+        expect(segments.flatMap((s) => s.missing)).not.toContain("unflushed-tail");
+      }
     }
     expect(
       log
@@ -246,6 +266,36 @@ it.each(["browser_disconnected", "context_close_timeout"] as const)(
     expect(pages.entry("one").browser).not.toBe(browser);
   }
 );
+
+it("rejects an in-flight open while its browser is flushing peers for eviction", async () => {
+  await Promise.all([open("one"), open("two")]);
+  pages.config.contextCloseTimeoutMs = 50;
+  vi.spyOn(pages.entry("one").context, "close").mockImplementationOnce(() => new Promise(() => {}));
+  let releasePeer!: () => void;
+  const flushing = new Promise<void>((resolve) => {
+    releasePeer = resolve;
+  });
+  const closing = vi.spyOn(recording, "closing").mockImplementation(async (view) => {
+    if (view === "two") await flushing;
+  });
+  let eviction: Promise<unknown> | undefined;
+  const prepare = recording.prepare.bind(recording);
+  vi.spyOn(recording, "prepare").mockImplementationOnce(async (entry, storage) => {
+    await prepare(entry, storage);
+    eviction = pages.drivers.closeView({ view: "one" }, driver());
+    await vi.waitUntil(() => closing.mock.calls.some(([view]) => view === "two"));
+  });
+  try {
+    await expect(open("three")).rejects.toMatchObject({ status: 410, code: "browser_closed" });
+    expect(log.after(0).filter((e) => e.view === "three" && e.kind === "view_opened")).toHaveLength(
+      0
+    );
+  } finally {
+    releasePeer();
+    await eviction;
+  }
+  await open("three");
+});
 
 it("cancels idle eviction on reuse and closes the last idle browser", async () => {
   pages.config.browserIdleMs = 150;

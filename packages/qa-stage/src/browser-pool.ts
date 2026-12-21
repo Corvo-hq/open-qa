@@ -18,6 +18,7 @@ export const BROWSER_ENVIRONMENT_KEYS = [
 export type BrowserCloseReason = "browser_disconnected" | "context_close_timeout";
 export interface BrowserLease {
   browser: Browser;
+  isAvailable(): boolean;
   release(): Promise<void>;
   closeContext(context: BrowserContext, timeoutMs: number): Promise<void>;
 }
@@ -72,6 +73,7 @@ export class BrowserPool {
     const browser = await slot.launch;
     return {
       browser,
+      isAvailable: () => this.slots.get(key) === slot && browser.isConnected(),
       release: async () => {
         slot.leases--;
         if (slot.leases > 0 || this.slots.get(key) !== slot) return;

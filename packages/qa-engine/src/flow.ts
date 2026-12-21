@@ -368,7 +368,12 @@ export function createFlowSchema(
     };
     for (const [name, view] of Object.entries(flow.views)) {
       const surface = checkCapability("surface", view.surface, ["views", name, "surface"]);
-      if (view.isolation && surface && surface.provider !== "open-qa")
+      if (
+        view.isolation &&
+        surface &&
+        (surface.provider !== "open-qa" ||
+          !["web", "telegram", "discord", "email"].includes(surface.id))
+      )
         ctx.addIssue({
           code: "custom",
           path: ["views", name, "isolation"],

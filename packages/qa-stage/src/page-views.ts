@@ -411,7 +411,8 @@ export class PageViews implements ViewDriver {
         viewport,
         ...(browserSettings && { browserSettings }),
       };
-      if (!browser.isConnected()) throw new Error("Browser disconnected during open");
+      if (!lease.isAvailable())
+        throw new StageError(410, "browser_closed", "Browser closed during view open");
       const eventUrl = new URL(info.url!);
       eventUrl.search = "";
       eventUrl.hash = "";

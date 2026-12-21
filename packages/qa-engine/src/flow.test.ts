@@ -31,6 +31,8 @@ describe("flow schema v1", () => {
     [{ story: undefined }, "story"],
     [{ steps: [{ do: "看頁面", expect: [{ "web.urll": { matches: "/" } }] }] }, "steps.0.expect.0"],
     [{ views: { web: { surface: "sample-weeb" } } }, "views.web.surface"],
+    [{ views: { web: { surface: "desktop", isolation: "process" } } }, "views.web.isolation"],
+    [{ views: { web: { surface: "testapp", isolation: "context" } } }, "views.web.isolation"],
     [{ record: ["trace"] }, "record.0"],
     [
       { steps: [{ do: "看頁面", expect: [{ "web.url": {} }] }] },
