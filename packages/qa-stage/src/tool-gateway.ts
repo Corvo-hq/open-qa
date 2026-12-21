@@ -99,6 +99,7 @@ const outputSchema = z.strictObject({
   error: z.strictObject({ code: idSchema, message: z.string() }).optional(),
 });
 const observationSchema = z.object({
+  navigationNotice: z.string().optional(),
   shot: idSchema.max(1024),
   thumbnail: z.instanceof(Uint8Array),
   fingerprint: z.string(),
@@ -500,6 +501,8 @@ export class ToolGateway {
           }
         }
       }
+      const notice = after?.navigationNotice ?? before?.navigationNotice;
+      if (notice && output) output.data.navigationNotice = notice;
       if (output?.error) throw new ToolFailure(output.error.code, output.error.message);
       result = {
         ok: true,

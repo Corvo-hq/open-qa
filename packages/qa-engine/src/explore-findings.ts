@@ -30,7 +30,7 @@ export function exploreFindings(events: readonly RunEvent[]): Finding[] {
       [target.role, target.name, target.label].filter(Boolean).join(" ");
 
     const identity = JSON.stringify([
-      action?.data?.pagePath ?? paths.get(view) ?? "/",
+      action?.data?.pagePathHash ?? action?.data?.pagePath ?? paths.get(view) ?? "/",
       normalize(element || ""),
       normalize(input.title),
     ]);

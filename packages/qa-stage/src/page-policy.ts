@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { BrowserContext, Page } from "playwright";
+import type { BrowserContext, CDPSession, Page } from "playwright";
 import { browserIsolationSchema, accessHeadersSchema, idSchema } from "@corvo/qa-engine/protocol";
 import { targetSchema, targetAllowsUrl } from "@corvo/qa-engine";
 import { StageError } from "./drivers";
@@ -83,29 +83,21 @@ export function assertWindowOrigin(url: string, origins?: readonly string[]) {
 }
 
 // Wait for a blocked main-resource navigation to settle before operating on the page.
-const restoring = new WeakMap<Page, Promise<void>>();
-export const restoredNavigation = (page: Page) => restoring.get(page);
+const sessions = new WeakMap<Page, CDPSession>();
 const denied = new WeakMap<Page, number>();
 export const deniedNavigations = (page: Page) => denied.get(page) ?? 0;
-
-const pendingDenials = new WeakSet<Page>();
-const observations = new WeakMap<Page, AbortController>();
-export function navigationSignal(page: Page) {
-  let controller = observations.get(page);
-  if (!controller) observations.set(page, (controller = new AbortController()));
-  return controller.signal;
+const notices = new WeakMap<Page, string>();
+export function notePopup(page: Page) {
+  notices.set(page, "QA blocked an unmanaged popup.");
 }
 function denyNavigation(page: Page) {
   denied.set(page, deniedNavigations(page) + 1);
-  pendingDenials.add(page);
-  observations.get(page)?.abort();
-  observations.delete(page);
+  notices.set(page, "url_forbidden: QA blocked a navigation.");
 }
-export async function checkNavigation(page: Page) {
-  await restoredNavigation(page);
-  if (pendingDenials.delete(page)) {
-    throw new StageError(403, "url_forbidden", "Navigation was blocked by the QA target policy");
-  }
+export function takeNavigationNotice(page: Page) {
+  const notice = notices.get(page);
+  notices.delete(page);
+  return notice;
 }
 
 export async function installPagePolicy(
@@ -139,20 +131,10 @@ export async function installPagePolicy(
     } catch {
       if (mainDocument) {
         denyNavigation(page);
-        const previous = page.url();
-        if (/^https?:/.test(previous) && !restoring.has(page)) {
-          // Supersede the paused navigation before aborting it so Chromium never
-          // commits its error document. The replacement GET uses the same policy.
-          const restore = page.goto(previous, { waitUntil: "domcontentloaded" }).then(() => {});
-          restoring.set(page, restore);
-          try {
-            await restore;
-          } catch {
-            /* Closing the view also cancels the navigation. */
-          } finally {
-            restoring.delete(page);
-          }
-        }
+        await sessions
+          .get(page)
+          ?.send("Page.stopLoading")
+          .catch(() => {});
         await route.abort("aborted").catch(() => {});
       } else await route.abort("blockedbyclient").catch(() => {});
     }
@@ -198,6 +180,7 @@ export async function installRedirectPolicy(
   windowOrigins?: readonly string[]
 ) {
   const session = await page.context().newCDPSession(page);
+  sessions.set(page, session);
   const { frameTree } = await session.send("Page.getFrameTree");
   // Playwright's routes only see the first URL of a redirect chain. Chromium's
   // response interception sees every hop before the next request is sent.

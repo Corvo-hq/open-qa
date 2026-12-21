@@ -89,6 +89,7 @@ async function runActor(
   stage: HttpStageClient,
   mission: string,
   steps: number,
+  usd: number | undefined,
   signal: AbortSignal,
   persist: (event: RunEvent) => Promise<void>,
   recover: (signal: AbortSignal) => Promise<void>,
@@ -121,7 +122,7 @@ async function runActor(
     for await (const e of session.turn(mission, active)) {
       if (e.kind === "usage" && usage(e)) return "usd";
       if (e.kind === "turn_end") {
-        if (e.reason === "budget") return "usd";
+        if (e.reason === "budget" && usd !== undefined) return "usd";
         if (e.reason !== "done") throw new Error("Exploration agent stopped: " + e.reason);
         return "completed";
       }
@@ -240,7 +241,9 @@ export async function explore(path: string | undefined, options: ExploreOptions 
   let stop: Exploration["stop"] = "error";
   let error: unknown;
   const warnings: string[] = [];
-  function warn(message: string) {
+  function warn(summary: string, cause: unknown) {
+    const message =
+      summary + " " + redactor.text(cause instanceof Error ? cause.message : "Unknown error");
     warnings.push(message);
     console.warn(message);
   }
@@ -308,6 +311,7 @@ export async function explore(path: string | undefined, options: ExploreOptions 
       stage,
       charter.mission,
       charter.steps,
+      charter.usd,
       signal,
       persist,
       async (s) => {
@@ -346,7 +350,7 @@ export async function explore(path: string | undefined, options: ExploreOptions 
       await untilAbort(session?.close() ?? Promise.resolve(), AbortSignal.timeout(8000)).catch(
         (cause) => {
           if (stop === "error") error ??= cause;
-          warn("Exploration agent cleanup did not finish.");
+          warn("Exploration agent cleanup did not finish.", cause);
         }
       );
       if (stage) {
@@ -384,7 +388,8 @@ export async function explore(path: string | undefined, options: ExploreOptions 
   )
     error = new Error("Page crashed without recovery");
   if (stop === "time" || stop === "canceled") {
-    if (error) warn("Exploration cleanup was incomplete. Recent artifacts may be unavailable.");
+    if (error)
+      warn("Exploration cleanup was incomplete. Recent artifacts may be unavailable.", error);
     error = undefined;
   }
   if (error) stop = "error";

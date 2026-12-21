@@ -124,8 +124,8 @@ it("preserves live findings after cancellation even if the stage disappears and 
     ),
   });
   expect(report.stop).toBe("canceled");
-  expect((await store.getRun(report.runId))?.exploration?.warnings).toContain(
-    "Exploration cleanup was incomplete. Recent artifacts may be unavailable."
+  expect((await store.getRun(report.runId))?.exploration?.warnings).toEqual(
+    expect.arrayContaining([expect.stringContaining("Stage disappeared")])
   );
   expect(report.findings[0]?.title).toBe("Missing label");
   expect((await store.getRun(report.runId))?.run.metadata?.artifactScan).toMatchObject({
@@ -284,7 +284,9 @@ it("retains completed when a custom runtime never finishes closing", async () =>
     ),
   });
   expect(report.stop).toBe("completed");
-  expect(report.warnings).toContain("Exploration agent cleanup did not finish.");
+  expect(report.warnings).toEqual(
+    expect.arrayContaining([expect.stringContaining("Exploration agent cleanup did not finish.")])
+  );
 }, 15000);
 
 it("preserves the agent failure when an artifact also fails its scan", async () => {
@@ -305,4 +307,16 @@ it("preserves the agent failure when an artifact also fails its scan", async () 
   expect((await new FileRunStore(root).listRuns())[0]?.run.metadata?.artifactScan).toMatchObject({
     status: "secret-leak",
   });
+});
+
+it("does not classify a runtime turn limit as dollar exhaustion without a dollar cap", async () => {
+  await expect(
+    explore(undefined, {
+      ...options(),
+      runtime: runtime(async function* () {
+        yield { kind: "turn_end", reason: "budget" };
+      }),
+    })
+  ).rejects.toThrow("Exploration agent stopped: budget");
+  expect((await new FileRunStore(root).listRuns())[0]?.exploration?.stop).toBe("error");
 });

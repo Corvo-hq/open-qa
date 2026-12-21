@@ -343,7 +343,12 @@ it.each([true, false])(
                   "Frame",
                 ]) {
                   const result = await click(label);
-                  if (!["Popup", "Frame"].includes(label))
+                  if (label === "Popup" || (label === "Delayed" && result.ok))
+                    expect(result).toMatchObject({
+                      ok: true,
+                      data: { navigationNotice: expect.stringContaining("QA blocked") },
+                    });
+                  else if (label !== "Frame")
                     expect(result, label).toMatchObject({
                       ok: false,
                       error: { code: "url_forbidden" },
@@ -450,3 +455,63 @@ it("preserves findings and the replay when SIGINT reaches the terminal process g
     await app.close();
   }
 }, 30000);
+
+it("keeps a finding after an automatic blocked navigation without reloading", async () => {
+  let gets = 0;
+  let release!: () => void;
+  const server = createServer((req, res) => {
+    if (req.url === "/gate") {
+      release = () => res.end("go");
+      return;
+    }
+    if (req.url === "/") gets++;
+    res.setHeader("content-type", "text/html");
+    res.end(
+      '<h1>Login</h1><script>fetch("/gate").then(()=>location.href="http://outside.invalid/")</script>'
+    );
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const url = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
+    await writeFile(
+      join(root, "config.yaml"),
+      JSON.stringify({ targets: { local: { url, allow: ["127.0.0.1"] } } })
+    );
+    const report = await explore(undefined, {
+      root,
+      charter: "Inspect login",
+      runtime: {
+        id: "fake",
+        async start({ mcp }) {
+          return {
+            async close() {},
+            async *turn() {
+              await vi.waitFor(() => expect(release).toBeTypeOf("function"));
+              release();
+              await new Promise((resolve) => setTimeout(resolve, 200));
+              expect(
+                await mcpCall(mcp, "report_finding", {
+                  title: "Login unavailable",
+                  description: "Login cannot finish",
+                  expected: "Login opens",
+                  reproductionSteps: ["Open login"],
+                  severity: "low",
+                  category: "functional",
+                })
+              ).toMatchObject({
+                ok: true,
+                data: { navigationNotice: expect.stringContaining("url_forbidden") },
+              });
+              yield { kind: "turn_end", reason: "done" };
+            },
+          };
+        },
+      },
+    });
+    expect(gets).toBe(1);
+    expect(report.findings[0]?.title).toBe("Login unavailable");
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+}, 20000);

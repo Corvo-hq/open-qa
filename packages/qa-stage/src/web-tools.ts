@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { replayLocator, verifyReplayCrop } from "./page-replay";
 import { pixelCoordinates, movePointer, pixelTarget, saveTargetCrop } from "./page-pixels";
@@ -13,7 +13,7 @@ import type { PageViews } from "./page-views";
 import { StageError } from "./drivers";
 import { boundedToolText } from "./tool-limits";
 import { diagnosticUrl } from "./page-diagnostics";
-import { deniedNavigations, restoredNavigation, assertPageUrl } from "./page-policy";
+import { deniedNavigations, assertPageUrl } from "./page-policy";
 import type { ToolCommand, ToolContext, ToolOutput } from "./surface-adapter";
 
 export interface PixelFallback {
@@ -195,7 +195,7 @@ export function webTools(views: PageViews, fallback?: PixelFallback): ToolComman
       const operationId = randomUUID();
       const startedMs = diagnostics.elapsed();
       const page = views.entry(context.view!, context.actor).page;
-      await restoredNavigation(page);
+      const pagePathHash = createHash("sha256").update(new URL(page.url()).pathname).digest("hex");
       const safeUrl = diagnosticUrl(page.url());
       const pagePath = URL.canParse(safeUrl) ? new URL(safeUrl).pathname : "/";
       const deniedBefore = deniedNavigations(page);
@@ -421,7 +421,6 @@ export function webTools(views: PageViews, fallback?: PixelFallback): ToolComman
           }
         })
         .catch((error): ToolOutput => ({ data: {}, error: actionError(error) }));
-      await restoredNavigation(page);
       if (deniedNavigations(page) > deniedBefore)
         result.error = { code: "url_forbidden", message: browserErrors.url_forbidden! };
       diagnostics.recordOperation({
@@ -442,7 +441,7 @@ export function webTools(views: PageViews, fallback?: PixelFallback): ToolComman
       });
       return {
         ...result,
-        evidence: { ...result.evidence, browserOperationId: operationId, pagePath },
+        evidence: { ...result.evidence, browserOperationId: operationId, pagePathHash, pagePath },
       };
     },
   }));

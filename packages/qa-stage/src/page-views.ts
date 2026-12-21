@@ -16,8 +16,8 @@ import type {
 import { StageError, type DriverContext, type StageDrivers } from "./drivers";
 import {
   deniedNavigations,
-  checkNavigation,
-  navigationSignal,
+  notePopup,
+  takeNavigationNotice,
   assertPageUrl,
   assertWindowOrigin,
   installPagePolicy,
@@ -348,6 +348,7 @@ export class PageViews implements ViewDriver {
       }
       // Unmanaged popups cannot become hidden extra views; agents use web_open_window.
       context.on("page", (popup) => {
+        notePopup(page);
         void popup.close().catch(() => {});
       });
       const browserSettings =
@@ -401,7 +402,7 @@ export class PageViews implements ViewDriver {
         .catch((error) => {
           if (deniedNavigations(page) === deniedBefore) throw error;
         });
-      if (deniedNavigations(page) > deniedBefore)
+      if (deniedNavigations(page) > deniedBefore && !/^https?:/.test(page.url()))
         throw new StageError(403, "url_forbidden", "Navigation blocked by QA");
       if (request.type === "page")
         this.rememberState(
@@ -572,23 +573,20 @@ export class PageViews implements ViewDriver {
   }
   async observe(view: string, context: ToolContext): Promise<ViewObservation> {
     const page = this.entry(view, context.actor).page;
-    await checkNavigation(page);
-    const signal = context.signal
-      ? AbortSignal.any([navigationSignal(page), context.signal])
-      : navigationSignal(page);
-    let fingerprint: string, buffer: Buffer;
-    try {
-      fingerprint = await this.snapshot(view, { ...context, signal });
-      buffer = await page.screenshot({ type: "png", signal });
-    } finally {
-      await checkNavigation(page);
-    }
+    const fingerprint = await this.snapshot(view, context);
+    const buffer = await page.screenshot({ type: "png", signal: context.signal });
     const shot = `shots/${randomUUID()}.png`;
     await mkdir(join(this.dir, "shots"), { recursive: true });
     await writeFile(join(this.dir, shot), buffer);
     const thumbnail = new Uint8Array(
       await sharp(buffer).resize(32, 20, { fit: "fill" }).greyscale().raw().toBuffer()
     );
-    return { shot, fingerprint, thumbnail, pixels: buffer };
+    return {
+      shot,
+      fingerprint,
+      thumbnail,
+      pixels: buffer,
+      navigationNotice: takeNavigationNotice(page),
+    };
   }
 }
