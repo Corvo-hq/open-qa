@@ -570,13 +570,13 @@ Divide each per-million-token price by 1,000,000. For example, Sonnet input at $
 is $0.000003 per token. Verify the prices for your account and gateway before using them.
 
 ```dotenv
-QA_BUDGET_PRICES='[{"provider":"anthropic","model":"claude-sonnet-4-6","max_image_tokens":1568,"max_input_tokens":200000,"max_output_tokens":64000,"input_cost_per_token":0.000003,"output_cost_per_token":0.000015,"cache_read_input_token_cost":0.0000003,"cache_creation_input_token_cost":0.00000375},{"provider":"openai","model":"gpt-5.4","max_image_tokens":12001,"max_input_tokens":200000,"max_output_tokens":8192,"input_cost_per_token":0.0000025,"output_cost_per_token":0.000015,"cache_read_input_token_cost":0.00000025,"cache_creation_input_token_cost":0}]'
+QA_BUDGET_PRICES='[{"provider":"anthropic","model":"claude-sonnet-4-6","max_image_tokens":1568,"max_input_tokens":200000,"max_output_tokens":64000,"input_cost_per_token":0.000003,"output_cost_per_token":0.000015,"cache_read_input_token_cost":0.0000003,"cache_creation_input_token_cost":0.00000375},{"provider":"openai","model":"gpt-5.4","max_image_tokens":3001,"max_input_tokens":200000,"max_output_tokens":8192,"input_cost_per_token":0.0000025,"output_cost_per_token":0.000015,"cache_read_input_token_cost":0.00000025,"cache_creation_input_token_cost":0}]'
 ```
 
 These examples restrict the accepted input to 200,000 tokens and exclude long-context
 premiums, one-hour cache writes and non-standard service tiers. For image requests, also
 configure `max_image_tokens` to a verified upper bound per image at every supported detail
-level on that deployment. Claude 4.7 and later use up to 4,784 visual tokens per image; earlier models use up to 1,568. [Anthropic vision limits](https://platform.claude.com/docs/en/build-with-claude/vision). GPT-5.4 allows up to 10,000 patches at original detail; the example applies the 1.2 multiplier and allows one extra token for billing rounding. [OpenAI image token calculation](https://developers.openai.com/api/docs/guides/images-vision).
+level on that deployment. Claude 4.7 and later use up to 4,784 visual tokens per image; earlier models use up to 1,568. [Anthropic vision limits](https://platform.claude.com/docs/en/build-with-claude/vision). The GPT-5.4 example reserves 3,001 tokens per screenshot at the default `high` detail (2,500 patches × 1.2 plus one token for rounding). Use 12,001 only for screenshots sent at `original` detail. [OpenAI image token calculation](https://developers.openai.com/api/docs/guides/images-vision).
 
 For an OpenAI-compatible gateway with `model/info`, replace the four
 rates with `"pricing":"gateway"`. The plan snapshots the gateway prices before execution and
