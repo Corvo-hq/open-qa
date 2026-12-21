@@ -1,0 +1,2 @@
+ALTER TABLE "qa"."runs" ADD COLUMN "lease_wait" jsonb;--> statement-breakpoint
+CREATE INDEX "runs_lease_wait" ON "qa"."runs" USING btree ("project_id","started_at" DESC NULLS LAST) WHERE "qa"."runs"."lease_wait" IS NOT NULL;
