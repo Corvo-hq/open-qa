@@ -188,7 +188,7 @@ export function webTools(views: PageViews, fallback?: PixelFallback): ToolComman
           views.dir,
           context
         );
-        return { ...target, point, viewport: page.viewportSize()!, crop };
+        return { ...target, point, viewport: page.viewportSize()!, ...crop };
       }),
     execute: async (args, context) => {
       const diagnostics = views.entry(context.view!, context.actor).diagnostics;
@@ -281,11 +281,18 @@ export function webTools(views: PageViews, fallback?: PixelFallback): ToolComman
               if (tool !== "web_wait_for") {
                 try {
                   const coordinates = pixelCoordinates(page);
-                  target.crop = await saveTargetCrop(
-                    page,
-                    pixelTarget(page, point.x * coordinates.scale.x, point.y * coordinates.scale.y),
-                    views.dir,
-                    context
+                  Object.assign(
+                    target,
+                    await saveTargetCrop(
+                      page,
+                      pixelTarget(
+                        page,
+                        point.x * coordinates.scale.x,
+                        point.y * coordinates.scale.y
+                      ),
+                      views.dir,
+                      context
+                    )
                   );
                 } catch {
                   /* Missing visual evidence disables later pixel fallback. */

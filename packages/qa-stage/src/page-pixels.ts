@@ -1,3 +1,4 @@
+import { maskedScreenshot } from "./screenshot-mask";
 import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -32,13 +33,17 @@ export function pixelCoordinates(page: Page): PixelCoordinates {
 }
 export async function pixelScreenshot(page: Page, context: ToolContext) {
   const coordinates = pixelCoordinates(page);
-  const buffer = await page.screenshot({ type: "png", scale: "css", signal: context.signal });
+  const { buffer, masked } = await maskedScreenshot(page, {
+    type: "png",
+    scale: "css",
+    signal: context.signal,
+  });
   const data = await sharp(buffer)
     .resize(coordinates.image.width, coordinates.image.height)
     .png()
     .toBuffer();
   screenshots.set(page, coordinates);
-  return { data: data.toString("base64"), mimeType: "image/png" as const, coordinates };
+  return { data: data.toString("base64"), mimeType: "image/png" as const, masked, coordinates };
 }
 export function pixelTarget(page: Page, x: number, y: number): PixelTarget {
   const current = pixelCoordinates(page);
@@ -70,7 +75,7 @@ export async function saveTargetCrop(
   const { x, y } = target.point;
   const left = Math.max(0, Math.min(target.viewport.width - 1, Math.floor(x) - 48));
   const top = Math.max(0, Math.min(target.viewport.height - 1, Math.floor(y) - 48));
-  const buffer = await page.screenshot({
+  const { buffer, masked, available } = await maskedScreenshot(page, {
     type: "png",
     scale: "css",
     clip: {
@@ -81,8 +86,9 @@ export async function saveTargetCrop(
     },
     signal: context.signal,
   });
+  if (!available) throw new Error("Target crop mask unavailable");
   const crop = `shots/${randomUUID()}-target.png`;
   await mkdir(join(dir, "shots"), { recursive: true });
   await writeFile(join(dir, crop), buffer);
-  return crop;
+  return { crop, cropMasked: masked };
 }

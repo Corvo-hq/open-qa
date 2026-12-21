@@ -1,3 +1,4 @@
+import { maskedScreenshot } from "./screenshot-mask";
 import type { Locator, Page } from "playwright";
 import sharp from "sharp";
 import type { ActionTarget } from "@corvo/qa-engine/protocol";
@@ -67,17 +68,14 @@ export async function verifyReplayCrop(page: Page, context: ToolContext): Promis
   if (metadata.format !== "png" || metadata.width !== width || metadata.height !== height)
     return unsafe("Replay crop dimensions changed");
   const expected = await source.removeAlpha().raw().toBuffer();
-  const actual = await sharp(
-    await page.screenshot({
-      type: "png",
-      scale: "css",
-      clip: { x: left, y: top, width, height },
-      signal: context.signal,
-    })
-  )
-    .removeAlpha()
-    .raw()
-    .toBuffer();
+  const capture = await maskedScreenshot(page, {
+    type: "png",
+    scale: "css",
+    clip: { x: left, y: top, width, height },
+    signal: context.signal,
+  });
+  if (!capture.available) return unsafe("Replay mask unavailable");
+  const actual = await sharp(capture.buffer).removeAlpha().raw().toBuffer();
   // Exact comparison deliberately rejects changed text, canvas contents and overlays.
   if (!expected.equals(actual)) return unsafe("Replay target image changed");
   return pixel;

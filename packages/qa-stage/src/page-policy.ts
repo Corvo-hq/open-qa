@@ -14,6 +14,7 @@ export const pageConfigSchema = z
     target: z.enum(["dev", "staging", "prod"]),
     allowedOrigins: z.array(originSchema).default([]),
     allowedHosts: targetSchema.shape.allow.optional(),
+    sensitiveSelectors: targetSchema.shape.sensitiveSelectors,
     targetOrigin: originSchema.optional(),
     access: z
       .strictObject({

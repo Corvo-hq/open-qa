@@ -600,6 +600,7 @@ export async function runCommand(
           page: {
             target: stageTarget,
             allowedOrigins: [],
+            sensitiveSelectors: target.sensitiveSelectors,
             allowedHosts: target.allow,
             targetOrigin: new URL(target.url).origin,
             access,

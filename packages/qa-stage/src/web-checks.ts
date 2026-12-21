@@ -1,3 +1,4 @@
+import { maskedScreenshot } from "./screenshot-mask";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -94,15 +95,20 @@ export async function visualCheck(
     await entry.page
       .locator("html")
       .evaluate(() => document.fonts.ready.then(() => undefined), undefined, { signal });
-    const actual = await entry.page.screenshot({
+    const {
+      buffer: actual,
+      masked,
+      available,
+    } = await maskedScreenshot(entry.page, {
       type: "png",
       animations: "disabled",
-      caret: "hide",
       scale: "device",
-      mask: capture.mask.map((selector) => entry.page.locator(selector)),
+      mask: capture.mask,
       maskColor: "#777777",
       signal,
     });
+    evidence.shotMasked = masked;
+    if (!available) throw new Error("Visual mask unavailable");
     const actualImage = await decodePng(actual);
     evidence.actualSha256 = sha256(actual);
     artifactPaths.push(await saveEvidence(pages, `${prefix}-actual.png`, actual));

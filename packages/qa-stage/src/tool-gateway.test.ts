@@ -75,7 +75,7 @@ function gate() {
 }
 
 describe("tool gateway", () => {
-  it("resizes the exact saved raster, keeps pixels unmasked, and records missing images", async () => {
+  it("resizes the saved raster, preserves mask status, and records missing images", async () => {
     const { gateway, adapter, events } = fixture();
     const pixels = await sharp({
       create: { width: 1800, height: 900, channels: 3, background: "red" },
@@ -85,7 +85,7 @@ describe("tool gateway", () => {
     adapter.views.observe = vi.fn(async (view) => ({
       ...observation(),
       shot: `shots/${view}.png`,
-      ...(view === "a" && { pixels }),
+      ...(view === "a" && { pixels, shotMasked: true }),
     }));
     gateway.setStep({ actor: "alice", step: "login", level: "pixel" });
     const result = await gateway.captureEvidence(
@@ -100,6 +100,7 @@ describe("tool gateway", () => {
       view: "a",
       phase: "before",
       shot: "shots/a.png",
+      shotMasked: true,
       image: { mimeType: "image/jpeg", width: 1280, height: 640 },
     });
     const bytes = Buffer.from(result.screenshots![0]!.image!.data, "base64");

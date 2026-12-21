@@ -10,8 +10,13 @@ Remove credentials and private recordings. Response times and supported release
 windows remain owner decisions; no SLA is promised by this candidate.
 
 Local Studio is loopback and read-only. Its session URL is a credential. Reports
-are portable documents with no login, revocation or expiration. Registered-secret
-masking cannot guarantee removal of unknown secrets, ordinary text or pixels.
+are portable documents with no login, revocation or expiration. The built-in Chromium stage masks form controls, configured elements, iframe
+rectangles and registered secret text before persisting or transmitting
+screenshots. Set target `sensitiveSelectors` for application-specific regions.
+Legacy captures and screenshots with incomplete coverage require review.
+Canvas, images, video and unregistered ordinary text can contain credentials.
+See the [stage screenshot policy](packages/qa-stage/README.md#screenshot-privacy)
+for coverage, fallbacks and rrweb behavior.
 Keep artifacts private until reviewed. TypeScript/program flows execute code;
 review them before running. Linux seccomp and Node permissions are defense in
 depth, not a hostile-code service boundary. Optional remote services require

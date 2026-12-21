@@ -347,8 +347,8 @@ class Attempt {
       sourceVersion: number;
       mode: "auto" | "review";
       prefix?: ReplayCommand[];
-      beforeShot?: string;
-      shot?: string;
+      beforeShot?: { shot: string; shotMasked?: boolean };
+      shot?: { shot: string; shotMasked?: boolean };
       passed?: boolean;
       entry?: ReplayCacheEntry;
     }
@@ -1127,8 +1127,13 @@ class Attempt {
           cacheId: `${replayCacheKey(heal.entry.key)}:${heal.entry.version}`,
           version: heal.entry.version,
         }),
-        ...(heal.beforeShot && { beforeShot: heal.beforeShot }),
-        ...(heal.shot && { shot: heal.shot }),
+        ...(heal.beforeShot && {
+          beforeShot: heal.beforeShot.shot,
+          ...(heal.beforeShot.shotMasked !== undefined && {
+            beforeShotMasked: heal.beforeShot.shotMasked,
+          }),
+        }),
+        ...(heal.shot && heal.shot),
       });
     }
     this.heals.clear();
@@ -1378,7 +1383,7 @@ class Attempt {
     return this.plan.heal ?? (this.plan.tier === "T1" ? "review" : "auto");
   }
 
-  private async healShot(lane: ExecutionLane, signal: AbortSignal): Promise<string | undefined> {
+  private async healShot(lane: ExecutionLane, signal: AbortSignal) {
     if (!this.stage?.executeTools || !lane.views[0]) return;
     try {
       const result = await race(
@@ -1400,7 +1405,10 @@ class Attempt {
       );
       this.laneActions.set(lane.actor, (this.laneActions.get(lane.actor) ?? 0) + 1);
       this.pump?.nudge();
-      return result.results[0]?.shot;
+      const shot = result.results[0];
+      return shot?.shot
+        ? { shot: shot.shot, ...(shot.shotMasked !== undefined && { shotMasked: shot.shotMasked }) }
+        : undefined;
     } catch {
       signal.throwIfAborted();
       return undefined;

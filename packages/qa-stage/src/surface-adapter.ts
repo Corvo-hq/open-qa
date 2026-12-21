@@ -17,6 +17,7 @@ export interface ToolImage {
 }
 export interface ViewObservation {
   shot: string;
+  shotMasked?: boolean;
   // The exact raster saved at shot, for conductor-only model evidence.
   pixels?: Uint8Array;
   // Fixed-size grayscale samples, not compressed image bytes.
@@ -58,7 +59,7 @@ export interface ViewDriver {
   screenshot(
     view: string,
     context: ToolContext
-  ): Promise<ToolImage & { coordinates?: PixelCoordinates }>;
+  ): Promise<ToolImage & { masked?: boolean; coordinates?: PixelCoordinates }>;
   text(view: string, context: ToolContext): Promise<string>;
 }
 export interface SurfaceAdapter {

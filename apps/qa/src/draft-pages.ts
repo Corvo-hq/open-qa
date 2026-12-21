@@ -63,6 +63,7 @@ const localStage: StageFactory = async (target, signal) => {
       target: "dev",
       allowedOrigins: [new URL(target.url).origin],
       targetOrigin: new URL(target.url).origin,
+      sensitiveSelectors: target.sensitiveSelectors,
       permissions: { draft: ["page"] },
     },
   });

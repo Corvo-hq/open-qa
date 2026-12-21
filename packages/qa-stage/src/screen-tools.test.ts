@@ -92,6 +92,7 @@ it("clicks a canvas in image coordinates, records the mapping and saves a target
     c.onclick=e=>{if(e.clientX>=600&&e.clientX<700&&e.clientY>=400&&e.clientY<480)window.hits++};
   </script>`);
   const shot = await call("view_screenshot");
+  expect(events.at(-1)).toMatchObject({ beforeShotMasked: false, shotMasked: false });
   expect(shot).toMatchObject({
     ok: true,
     data: {

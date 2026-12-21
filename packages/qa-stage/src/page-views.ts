@@ -1,3 +1,4 @@
+import { maskedScreenshot, setScreenshotPolicy } from "./screenshot-mask";
 import { BrowserPool, type BrowserLease, type BrowserCloseReason } from "./browser-pool";
 import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -310,6 +311,7 @@ export class PageViews implements ViewDriver {
       context.setDefaultTimeout(this.config.timeoutMs);
       context.setDefaultNavigationTimeout(this.config.timeoutMs);
       const page = await context.newPage();
+      setScreenshotPolicy(page, this.stateValues, this.config.sensitiveSelectors ?? []);
       const diagnostics = new PageDiagnostics(page, this.steps.get(request.actor));
       const callbackOrigin = owner?.popup?.callbackOrigin;
       if (callbackOrigin)
@@ -563,13 +565,16 @@ export class PageViews implements ViewDriver {
   async observe(view: string, context: ToolContext): Promise<ViewObservation> {
     const page = this.entry(view, context.actor).page;
     const fingerprint = await this.snapshot(view, context);
-    const buffer = await page.screenshot({ type: "png", signal: context.signal });
+    const { buffer, masked } = await maskedScreenshot(page, {
+      type: "png",
+      signal: context.signal,
+    });
     const shot = `shots/${randomUUID()}.png`;
     await mkdir(join(this.dir, "shots"), { recursive: true });
     await writeFile(join(this.dir, shot), buffer);
     const thumbnail = new Uint8Array(
       await sharp(buffer).resize(32, 20, { fit: "fill" }).greyscale().raw().toBuffer()
     );
-    return { shot, fingerprint, thumbnail, pixels: buffer };
+    return { shot, shotMasked: masked, fingerprint, thumbnail, pixels: buffer };
   }
 }
