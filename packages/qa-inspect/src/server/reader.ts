@@ -1,9 +1,11 @@
+import { createHash } from "node:crypto";
 import { lstat, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import {
   explorationSchema,
   findingSchema,
+  artifactScanSchema,
   readExecutionSnapshot,
   readResultTrace,
   runEventSchema,
@@ -18,7 +20,7 @@ import { hasCode, ArtifactReader, MAX_ARTIFACT_BYTES } from "./files";
 const number = z.number().safe().nonnegative();
 const metadataSchema = z.object({
   exploration: explorationSchema.optional(),
-  findings: z.array(findingSchema).default([]),
+  findings: z.array(findingSchema.nullable().catch(null)).catch([]),
   classification: z.unknown().optional(),
   classificationLabels: z.unknown().optional(),
   run: z.object({
@@ -29,6 +31,7 @@ const metadataSchema = z.object({
       .object({
         mode: z.unknown().optional(),
         target: z.unknown().optional(),
+        artifactScan: z.unknown().optional(),
         executionSnapshot: z.unknown().optional(),
         resultTrace: z.unknown().optional(),
       })
@@ -59,6 +62,13 @@ export class RunReadError extends Error {
 function decode(bytes: Buffer): unknown {
   return JSON.parse(bytes.toString("utf8")) as unknown;
 }
+// Hash the stored finding values before schema parsing can strip fields or substitute nulls.
+export function findingsDigest(record: unknown) {
+  const { findings } = z.object({ findings: z.unknown().optional() }).parse(record);
+  return createHash("sha256")
+    .update(JSON.stringify(findings ?? []))
+    .digest("hex");
+}
 function pageLimit(limit: number) {
   if (!Number.isInteger(limit) || limit < 1 || limit > 1000)
     throw new Error("Page limit must be between 1 and 1000");
@@ -76,12 +86,11 @@ export class FileRunReader {
     if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(id)) throw new Error("Invalid run ID");
     return `runs/${id}`;
   }
-  async readMetadata(id: string) {
+  async readMetadata(id: string, verifyFindings = false) {
     const directory = this.directory(id);
     try {
-      const stored = metadataSchema.parse(
-        decode(await this.files.read(`${directory}/run.json`, 8 * 1024 * 1024))
-      );
+      const raw = decode(await this.files.read(`${directory}/run.json`, 8 * 1024 * 1024));
+      const stored = metadataSchema.parse(raw);
       if (stored.run.id !== id) throw new RunReadError();
       const { metadata, ...run } = stored.run;
       const executionSnapshot = readExecutionSnapshot(metadata?.executionSnapshot);
@@ -95,10 +104,23 @@ export class FileRunReader {
               /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(legacyTarget)
             ? legacyTarget
             : null;
+      const scan = artifactScanSchema.safeParse(metadata?.artifactScan);
       return {
+        findings: stored.findings,
+        verifiedFindingsSha256:
+          verifyFindings &&
+          scan.success &&
+          scan.data.findingsSha256 &&
+          findingsDigest(raw) === scan.data.findingsSha256
+            ? scan.data.findingsSha256
+            : undefined,
+        scannedFiles: scan.success ? scan.data.files : undefined,
+        shareable: scan.success && scan.data.status === "passed" && !scan.data.findings.length,
+        secretScanFailed: z
+          .object({ status: z.literal("secret-leak") })
+          .safeParse(metadata?.artifactScan).success,
         target,
         ...(metadata?.mode === "explore" && { mode: "explore" as const }),
-        findings: stored.findings,
         ...(stored.exploration && { exploration: stored.exploration }),
         run,
         eventIndex: stored.eventIndex,
@@ -129,7 +151,8 @@ export class FileRunReader {
     id: string,
     index: z.infer<typeof metadataSchema>["eventIndex"],
     after: number,
-    limit: number
+    limit: number,
+    hashEvents = false
   ) {
     let handle;
     try {
@@ -137,6 +160,7 @@ export class FileRunReader {
       handle = await this.files.open(`${this.directory(id)}/events.ndjson`);
       const { bytes, count, lastSeq, lastT } = index;
       if ((await handle.stat()).size < bytes) throw new RunReadError();
+      const digest = hashEvents ? createHash("sha256") : undefined;
       const events: RunEvent[] = [];
       let position = 0,
         pending = Buffer.alloc(0),
@@ -149,6 +173,7 @@ export class FileRunReader {
         const { bytesRead } = await handle.read(chunk, 0, chunk.length, position);
         if (!bytesRead) throw new RunReadError();
         position += bytesRead;
+        digest?.update(chunk.subarray(0, bytesRead));
         pending = Buffer.concat([pending, chunk.subarray(0, bytesRead)]);
         let newline: number;
         while ((newline = pending.indexOf(10)) >= 0) {
@@ -168,22 +193,29 @@ export class FileRunReader {
       }
       if (pending.length || seen !== count || seq !== lastSeq || time !== lastT)
         throw new RunReadError();
-      return { events, nextCursor: more ? events.at(-1)!.seq : null };
+      return {
+        events,
+        ...(digest && { sha256: digest.digest("hex") }),
+        nextCursor: more ? events.at(-1)!.seq : null,
+      };
     } catch {
       throw new RunReadError();
     } finally {
       await handle?.close();
     }
   }
-  async readRun(id: string) {
-    const metadata = await this.readMetadata(id);
+  async readRun(id: string, verifyReceipt = false) {
+    const metadata = await this.readMetadata(id, verifyReceipt);
     // One metadata snapshot defines the committed prefix, even during a live append.
-    const { events } = await this.readCommitted(
+    const { events, sha256 } = await this.readCommitted(
       id,
       metadata.eventIndex,
       0,
-      Number.MAX_SAFE_INTEGER
+      Number.MAX_SAFE_INTEGER,
+      verifyReceipt && metadata.shareable
     );
+    if (verifyReceipt && metadata.shareable && sha256 !== metadata.scannedFiles?.["events.ndjson"])
+      throw new Error("Artifact scan no longer matches run files");
     return {
       ...metadata,
       projection: projectRun(events, {

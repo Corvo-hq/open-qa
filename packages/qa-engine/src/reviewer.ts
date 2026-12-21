@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import {
   REVIEW_ITEMS,
   reviewCheckSchema,
-  findingSchema,
+  reviewerFindingSchema,
   type JsonObject,
   type ReviewEvidence,
   type ReviewerResult,
@@ -32,13 +32,10 @@ const outputSchema = z.strictObject({
     .max(160),
   findings: z
     .array(
-      findingSchema
-        .pick({ severity: true, description: true, eventSeqs: true, shots: true })
-        .extend({
-          actor: reviewCheckSchema.shape.actor,
-          step: reviewCheckSchema.shape.step,
-          category: z.enum(["scope", "other"]),
-        })
+      reviewerFindingSchema.extend({
+        expected: reviewerFindingSchema.shape.expected.nullish(),
+        reproductionSteps: reviewerFindingSchema.shape.reproductionSteps.nullish(),
+      })
     )
     .max(32),
 });
@@ -176,7 +173,14 @@ export class ModelReviewer implements Reviewer {
       evidence: assessment.calibration,
     });
     if (!assessment.ok) return incomplete(assessment.reason);
-    const { findings, reason } = assessment.parsed;
+    const { reason } = assessment.parsed;
+    const findings = assessment.parsed.findings.map(
+      ({ expected, reproductionSteps, ...finding }) => ({
+        ...finding,
+        ...(expected != null && { expected }),
+        ...(reproductionSteps != null && { reproductionSteps }),
+      })
+    );
     const checks = assessment.parsed.checks.map(({ failureCause, ...check }) => ({
       ...check,
       ...(failureCause != null && { failureCause }),

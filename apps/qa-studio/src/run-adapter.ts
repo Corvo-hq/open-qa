@@ -14,6 +14,7 @@ import { errorMarkers, MISSING_LABELS } from "./run-markers";
 import { createHash } from "node:crypto";
 import {
   FileRunReader,
+  findingDraft,
   readHealShot,
   ReplayReader,
   ArtifactReader,
@@ -161,6 +162,27 @@ export class RunAdapter {
       throw new Error("Run is not accessible");
     if ((await readProject(this.root, false)).projectId !== context.projectId)
       throw new Error("Project changed");
+  }
+  async draft(context: ReadContext, id: string, query: URLSearchParams) {
+    await this.authorize(context, id);
+    const format = query.get("format");
+    if (format !== "flow" && format !== "pr" && format !== "issue")
+      throw new Error("Invalid draft format");
+    const index = query.get("finding"),
+      step = query.get("step");
+    if (Boolean(index) === Boolean(step) || (index && !/^[1-9]\d*$/.test(index)))
+      throw new Error("Invalid selection");
+    const run = await new FileRunReader(this.root, this.projectId).readRun(id);
+    const draft = findingDraft(
+      run,
+      index ? { finding: Number(index) } : { step: step!, actor: query.get("actor") ?? undefined },
+      format,
+      { screenshots: query.get("screenshots") === "1" }
+    );
+    return {
+      content: format === "flow" ? draft.body : "# " + draft.markdownTitle + "\n\n" + draft.body,
+      filename: format === "flow" ? "regression.flow.yaml" : format + ".md",
+    };
   }
   private async stageEvents(id: string) {
     const bytes = await new ArtifactReader(this.root)
@@ -334,6 +356,18 @@ export class RunAdapter {
         data: {
           id,
           title: text(run.flow),
+          findings: stored.findings.flatMap((f, i) =>
+            f
+              ? [
+                  {
+                    index: i + 1,
+                    description: f.title
+                      ? text(f.title) + ". " + text(f.description)
+                      : text(f.description),
+                  },
+                ]
+              : []
+          ),
           ...(acceptance.length > 0 && { acceptance }),
           testCase: flow
             ? {
@@ -351,7 +385,7 @@ export class RunAdapter {
             exploration: {
               stop: stored.exploration.stop,
               findings: stored.findings.flatMap((f) =>
-                f.replay
+                f?.replay
                   ? [
                       {
                         seq: f.eventSeqs.at(-1)!,
@@ -438,7 +472,7 @@ export class RunAdapter {
       throw new Error("Screenshot unavailable");
     const { projection, findings } = await new FileRunReader(this.root).readRun(id);
     const finding =
-      side === "after" && findings.find((f) => f.replay && f.eventSeqs.at(-1) === Number(seq));
+      side === "after" && findings.find((f) => f?.replay && f.eventSeqs.at(-1) === Number(seq));
     if (finding && finding.shots[0]) return readHealShot(this.root, id, finding.shots[0]);
     const heal = projection.heals.find((h) => h.seq === Number(seq));
     const action = heal

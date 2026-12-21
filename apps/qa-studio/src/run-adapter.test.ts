@@ -528,6 +528,50 @@ it("exposes finding replay positions and ends the run stream without a flow verd
   );
 });
 
+it("exports a selected failed step through the authorized Studio adapter", async () => {
+  const root = await mkdtemp(join(process.cwd(), ".next-run-test-"));
+  roots.push(root);
+  await writeFile(join(root, "config.yaml"), "projectId: fixture\n");
+  await runFixture(root);
+  const adapter = new RunAdapter(root, "fixture");
+  const context = { principal: "local-owner" as const, projectId: "fixture" };
+  const query = new URLSearchParams({ format: "issue", step: "checkout", actor: "visitor" });
+  const draft = await adapter.draft(context, "checkout", query);
+  expect(draft.filename).toBe("issue.md");
+  expect(draft.content).toContain("click Reserve");
+  expect(draft.content).toContain("no passing artifact scan");
+  expect(draft.content).not.toContain("ACTION_SENTINEL");
+  query.set("format", "flow");
+  expect((await adapter.draft(context, "checkout", query)).content).toContain("web.visible");
+  await expect(
+    adapter.draft({ ...context, projectId: "other" }, "checkout", query)
+  ).rejects.toThrow("accessible");
+  const path = join(root, "runs/checkout/run.json");
+  const stored = JSON.parse(await readFile(path, "utf8"));
+  stored.findings = [
+    {
+      category: "functional",
+      severity: "high",
+      title: "Checkout",
+      description: "Receipt is missing",
+      eventSeqs: [],
+      shots: [],
+    },
+  ];
+  await writeFile(path, JSON.stringify(stored));
+  expect(await adapter.detail(context, "checkout")).toMatchObject({
+    data: { findings: [{ index: 1, description: "Checkout. Receipt is missing" }] },
+  });
+  stored.run.metadata.artifactScan = { status: "secret-leak", files: {}, findings: [] };
+  await writeFile(path, JSON.stringify(stored));
+  await expect(adapter.draft(context, "checkout", query)).rejects.toMatchObject({
+    constructor: (await import("@corvo/qa-inspect/server")).DraftUnavailable,
+    message: expect.stringContaining("secret scan"),
+  });
+  query.set("finding", "1");
+  await expect(adapter.draft(context, "checkout", query)).rejects.toThrow("selection");
+});
+
 it("checks idle time and typed text against what the recording shows", async () => {
   const root = await mkdtemp(join(process.cwd(), ".next-run-test-"));
   roots.push(root);

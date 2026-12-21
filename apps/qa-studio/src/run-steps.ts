@@ -96,9 +96,16 @@ export function projectSteps(
       },
     ])
   );
+  const judgeFailures = new Set<string>();
   for (const e of projection.events) {
     const row = e.step && evidence.get(e.step);
     if (!row) continue;
+    if (
+      e.kind === "judge_result" &&
+      e.result.verdict === "failed" &&
+      e.result.evidence.source !== "deterministic"
+    )
+      judgeFailures.add(JSON.stringify([e.actor, e.step]));
     if (e.kind === "expect_result") row.checks.add(describeCheck(e.condition));
     if (e.kind === "judge_result") row.checks.add(runText(e.condition));
     const label = cue(e);
@@ -131,6 +138,7 @@ export function projectSteps(
       seek: step.seek,
       end: step.end,
       status: step.status,
+      judgeFailed: judgeFailures.has(JSON.stringify([step.actor, step.id])),
       failure: step.failure,
       name: runText(name),
       actor: runText(step.actor),

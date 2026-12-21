@@ -389,3 +389,5 @@ function draftReview(input: DraftInput, result: DraftResult) {
       .replace(/\r?\n/g, "<br>");
   return `# Draft: ${cell(input.issue.title)}\n\nIssue #${input.issue.number}. Human review required; this draft is excluded from suite runs.\n\n## Journeys\n\n${result.plan.journeys.map((journey) => `- ${cell(journey.actor)} wants ${cell(journey.goal)}; success: ${cell(journey.success)} (${journey.ac.join(", ")}).`).join("\n")}\n\n## AC coverage\n\n| AC | Requirement | Checks / human decision |\n| --- | --- | --- |\n${result.coverage.map((row) => `| ${row.ac} | ${cell(input.acceptanceCriteria.find((ac) => ac.id === row.ac)!.text)} | ${row.checks.length ? row.checks.map((check) => `${cell(check.step)}.${check.kind}${check.index === undefined ? "" : `[${check.index}]`}`).join(", ") : `UNMAPPED: ${cell(row.reason!)}`} |`).join("\n")}\n`;
 }
+
+export { findingCommand, githubProvider, type IssueProvider } from "./finding-command";

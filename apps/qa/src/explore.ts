@@ -199,18 +199,31 @@ export async function explore(path: string | undefined, options: ExploreOptions 
     view = "page";
   const readOnly = charter.readOnly || isProtectedTarget(charter.target, target);
   const env = { ...(await readModelEnv(root)), ...process.env };
-  const selection = resolveRunModel(config.defaults?.modelSettings, env, {
-    model: charter.model, modelAccess: z.enum(["env","login"]).optional().parse(options.modelAccess),
-  }, !!options.runtime, join(root,".env"));
-  const {runtimeId, modelAccess, model} = selection;
+  const selection = resolveRunModel(
+    config.defaults?.modelSettings,
+    env,
+    {
+      model: charter.model,
+      modelAccess: z.enum(["env", "login"]).optional().parse(options.modelAccess),
+    },
+    !!options.runtime,
+    join(root, ".env")
+  );
+  const { runtimeId, modelAccess, model } = selection;
   if (!options.runtime && runtimeId === "codex" && modelAccess === "login" && model)
     await validateCodexSubscriptionModels(new Map([[model, "Exploration actor"]]));
-  const modelCredentials = selection.modelCredentials ?? (
-    runtimeId === "claude-code" && modelAccess === "login" && process.env.CLAUDE_CODE_OAUTH_TOKEN
-      ? {mode:"env" as const, env:{CLAUDE_CODE_OAUTH_TOKEN:process.env.CLAUDE_CODE_OAUTH_TOKEN}} : undefined
-  );
+  const modelCredentials =
+    selection.modelCredentials ??
+    (runtimeId === "claude-code" && modelAccess === "login" && process.env.CLAUDE_CODE_OAUTH_TOKEN
+      ? {
+          mode: "env" as const,
+          env: { CLAUDE_CODE_OAUTH_TOKEN: process.env.CLAUDE_CODE_OAUTH_TOKEN },
+        }
+      : undefined);
   if (charter.usd && runtimeId === "codex" && !options.runtime)
-    console.warn("Codex does not enforce a per-session dollar cap. Only reported usage can be checked.");
+    console.warn(
+      "Codex does not enforce a per-session dollar cap. Only reported usage can be checked."
+    );
   if (charter.usd && modelAccess !== "env")
     throw new Error("A dollar budget requires --model-access env");
   const redactor = new SecretRedactor();
@@ -278,7 +291,9 @@ export async function explore(path: string | undefined, options: ExploreOptions 
     await stage.recordStart({ views: [view] }, signal);
     const starting = (
       options.runtime ??
-      new (runtimeId === "codex" ? CodexRuntime : ClaudeCodeRuntime)({ minLoginValidityMs: Math.max(15, charter.minutes) * 60000 })
+      new (runtimeId === "codex" ? CodexRuntime : ClaudeCodeRuntime)({
+        minLoginValidityMs: Math.max(15, charter.minutes) * 60000,
+      })
     ).start(
       {
         actor,

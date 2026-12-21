@@ -1,4 +1,5 @@
-import { spawn } from "node:child_process";
+import { promisify } from "node:util";
+import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -145,6 +146,25 @@ it.each(["steps", "time", "completed"] as const)(
       expect(run.projection.verdict).toBeNull();
       expect(run.projection.status.status).toBe("explored");
       expect(run.findings).toEqual(result.findings);
+      if (ending === "completed") {
+        const { stdout } = await promisify(execFile)(process.execPath, [
+          "--import",
+          "tsx",
+          fileURLToPath(new URL("./cli.ts", import.meta.url)),
+          "finding",
+          result.runId,
+          "--root",
+          root,
+          "--finding",
+          "2",
+          "--format",
+          "issue",
+        ]);
+        expect(stdout).toContain("Help guide is missing");
+        expect(stdout).toContain("The guide opens");
+        expect(stdout).toContain(result.runId);
+      }
+
       const evidence = run.projection.events.filter((e) => finding!.eventSeqs.includes(e.seq));
       expect(evidence.some((e) => e.kind === "action" && e.tool === "web_click")).toBe(true);
       expect(evidence.some((e) => e.kind === "network")).toBe(true);

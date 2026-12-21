@@ -118,7 +118,12 @@ await writeFile(
 );
 const blocked = { message: "Artifact publication check failed; upload blocked" };
 await assert.rejects(assertPublishableRuns(publicationRoot, []), blocked);
-const receipt = { status: "passed", files: {}, findings: [] };
+const receipt = {
+  status: "passed",
+  files: {},
+  findings: [],
+  findingsSha256: createHash("sha256").update("[]").digest("hex"),
+};
 for (const file of ["events.ndjson", "report.html"])
   receipt.files[file] = createHash("sha256")
     .update(await readFile(path.join(publicationDirectory, file)))
