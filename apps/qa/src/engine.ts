@@ -199,15 +199,13 @@ export function createEngine(options: EngineOptions) {
     (options.runtimeId === "codex" ? new CodexRuntime() : new ClaudeCodeRuntime());
   const provider = (options.runtimeId ?? runtime.id) === "codex" ? "openai" : "anthropic";
   type Proxy = Awaited<ReturnType<typeof startBudgetProxy>>;
-  const account = new AsyncLocalStorage<Proxy>();
-  const accounts = new Map<string, Proxy>();
-  const createdBudgetRuns = new Set<string>();
-  let hardBudget = false;
+  type Accounts = Map<string, { proxy: Proxy; created: boolean }>;
+  const account = new AsyncLocalStorage<{ attempts: Accounts; current?: Proxy } | undefined>();
   const localAccess = (heal = false) => {
-    if (!hardBudget) return (heal && options.healCredentials) || options.modelCredentials;
-    const proxy = account.getStore();
-    if (!proxy) throw new Error("Attempt budget is unavailable");
-    return (heal && proxy.access[1]) || proxy.access[0];
+    const scope = account.getStore();
+    if (!scope) return (heal && options.healCredentials) || options.modelCredentials;
+    if (!scope.current) throw new Error("Attempt budget is unavailable");
+    return (heal && scope.current.access[1]) || scope.current.access[0];
   };
   const credentials = options.credentials ?? new LocalCredentialResolver();
   const observation: ExecutionObservation = {
@@ -303,7 +301,8 @@ export function createEngine(options: EngineOptions) {
       observation.credentialSource = null;
       observation.modelAccess = null;
       await physicalStore.createRun(run);
-      if (accounts.has(run.id)) createdBudgetRuns.add(run.id);
+      const entry = account.getStore()?.attempts.get(run.id);
+      if (entry) entry.created = true;
       captures.set(run.id, new AttemptAuditCapture());
       views.set(run.id, []);
     },
@@ -360,13 +359,15 @@ export function createEngine(options: EngineOptions) {
         scope,
         redactor,
         classifierForAttempt: (id, classifier) => {
-          const proxy = accounts.get(id);
-          return proxy
-            ? {
-                version: classifier.version,
-                classify: (...args) => account.run(proxy, () => classifier.classify(...args)),
-              }
-            : classifier;
+          const scope = account.getStore();
+          if (!scope) return classifier;
+          const current = scope.attempts.get(id)?.proxy;
+          if (!current) throw new Error("Classifier attempt budget is unavailable");
+          return {
+            version: classifier.version,
+            classify: (...args) =>
+              account.run({ ...scope, current }, () => classifier.classify(...args)),
+          };
         },
         classifier:
           options.classifier ??
@@ -453,14 +454,16 @@ export function createEngine(options: EngineOptions) {
       const heal = options.healCredentials;
       if (heal && heal.mode !== "env")
         throw new Error("Hard budgets require explicit API keys for heal");
+      const scope = account.getStore();
+      if (!scope) throw new Error("Attempt budget is unavailable");
       const proxy = await startBudgetProxy(
         usd,
         tariffs(options.budgetPrices),
         heal ? [primary, heal] : [primary]
       );
-      accounts.set(id, proxy);
+      scope.attempts.set(id, { proxy, created: false });
       for (const access of proxy.access) redactor.add(modelSecrets(access));
-      return account.run(proxy, run);
+      return account.run({ ...scope, current: proxy }, run);
     },
     healBilling: healRuntime.id === "pi" ? "metered" : undefined,
     executor: {
@@ -577,22 +580,21 @@ export function createEngine(options: EngineOptions) {
   return {
     observation,
     run: async (plan: ExecutionPlan, signal?: AbortSignal) => {
-      hardBudget = plan.budget?.enforcement === "hard";
+      const attempts: Accounts = new Map();
+      const scope = plan.budget?.enforcement === "hard" ? { attempts } : undefined;
       let result: Awaited<ReturnType<typeof runFlow>>;
       try {
-        result = await runFlow(plan, deps, signal);
-        await classifying?.finish(plan.key, result, signal);
+        result = await account.run(scope, async () => {
+          const execution = await runFlow(plan, deps, signal);
+          await classifying?.finish(plan.key, execution, signal);
+          return execution;
+        });
       } finally {
-        try {
-          await Promise.all([...accounts.values()].map((proxy) => proxy.close()));
-          for (const [id, proxy] of accounts) {
-            const summary = proxy.ledger.snapshot();
-            options.onBudget?.(id, summary);
-            if (createdBudgetRuns.has(id)) await physicalStore.recordBudget?.(id, summary);
-          }
-        } finally {
-          accounts.clear();
-          createdBudgetRuns.clear();
+        await Promise.all([...attempts.values()].map(({ proxy }) => proxy.close()));
+        for (const [id, { proxy, created }] of attempts) {
+          const summary = proxy.ledger.snapshot();
+          options.onBudget?.(id, summary);
+          if (created) await physicalStore.recordBudget?.(id, summary);
         }
       }
       const records = await Promise.all(

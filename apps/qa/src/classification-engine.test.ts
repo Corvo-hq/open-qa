@@ -1,3 +1,5 @@
+import { createServer } from "node:http";
+import { once } from "node:events";
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -20,6 +22,7 @@ import { captureExecutionSnapshot } from "./execution-snapshot";
 import { ClassificationNotifier } from "./classification-notifier";
 
 it.each([
+  "budget-retry",
   "product-result",
   "all-pass",
   "cli-history",
@@ -29,7 +32,7 @@ it.each([
   "no-scope",
   "revision-mismatch",
 ])(
-  "uses remote-only history with fake E2B and preserves classification safeguards (%s)",
+  "uses scoped run history and attributes classification to the original attempt for local and remote runs (%s)",
   async (mode) => {
     const root = await mkdtemp(join(tmpdir(), "qa-remote-classification-"));
     try {
@@ -133,27 +136,29 @@ it.each([
         },
       };
       const failedExpect = mode !== "product-result";
-      const stage = Object.assign(
-        new FakeStage(undefined, [
+      const makeStage = () =>
+        Object.assign(
+          new FakeStage(undefined, [
+            {
+              passed: !failedExpect,
+              evidence: {},
+              ...(failedExpect && { reason: "Expected Hello; observed Internal server error" }),
+            },
+          ]),
           {
-            passed: !failedExpect,
-            evidence: {},
-            ...(failedExpect && { reason: "Expected Hello; observed Internal server error" }),
-          },
-        ]),
-        {
-          captureEvidence: async () => ({
-            views: [
-              {
-                view: "visitor.web",
-                text: "Internal server error",
-                truncated: false,
-                unavailable: false,
-              },
-            ],
-          }),
-        }
-      );
+            captureEvidence: async () => ({
+              views: [
+                {
+                  view: "visitor.web",
+                  text: "Internal server error",
+                  truncated: false,
+                  unavailable: false,
+                },
+              ],
+            }),
+          }
+        );
+      let stage = makeStage();
       const complete = vi.fn(
         async ({ input }: import("@corvo/qa-engine").IndependentModelRequest) => {
           const { steps } = input.evidence as unknown as ReviewEvidence;
@@ -257,6 +262,8 @@ it.each([
         notifier: new ClassificationNotifier({ send }, "infra"),
         classificationOwners: { flowOwner: "flow-owner", areaOwner: "feature-owner" },
       };
+      if (mode === "budget-retry")
+        return await verifyClassifierBudget(engineOptions, plan, () => (stage = makeStage()));
       const result =
         mode === "cli-history"
           ? await (async () => {
@@ -325,3 +332,93 @@ it.each([
     }
   }
 );
+
+async function verifyClassifierBudget(
+  engineOptions: EngineOptions,
+  plan: ReturnType<typeof compile>,
+  connectStage: EngineOptions["connectStage"]
+) {
+  const key = "synthetic-classifier-budget-key";
+  let forwards = 0;
+  const server = createServer((req, res) => {
+    expect(req.headers["x-api-key"]).toBe(key);
+    forwards++;
+    res.end(
+      JSON.stringify({
+        usage: { input_tokens: forwards === 1 ? 8 : 1, output_tokens: forwards === 1 ? 2 : 0 },
+      })
+    );
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const budget = vi.fn();
+  const calls: { actor: string; token: string; status: number }[] = [];
+  const actor = engineOptions.runtime!;
+  try {
+    const result = await createEngine({
+      ...engineOptions,
+      connectStage,
+      placement: "local-host",
+      modelAccess: "env",
+      credentials: undefined,
+      classifier: undefined,
+      model: "sonnet",
+      modelCredentials: { mode: "env", env: { ANTHROPIC_API_KEY: key, ANTHROPIC_BASE_URL: base } },
+      budgetPrices: JSON.stringify([
+        {
+          provider: "anthropic",
+          model: "sonnet",
+          max_input_tokens: 8,
+          max_output_tokens: 8,
+          input_cost_per_token: 0.001,
+          output_cost_per_token: 0.001,
+          cache_read_input_token_cost: 0,
+          cache_creation_input_token_cost: 0,
+        },
+      ]),
+      retries: 1,
+      onBudget: budget,
+      runtime: {
+        id: "claude-code",
+        async start(start, signal) {
+          if (start.access?.mode !== "env") throw new Error("Missing model access");
+          const env = start.access.env;
+          const response = await fetch(env.ANTHROPIC_BASE_URL + "/v1/messages", {
+            method: "POST",
+            headers: { "x-api-key": env.ANTHROPIC_API_KEY },
+            body: JSON.stringify({ model: "sonnet", messages: [] }),
+            signal,
+          });
+          calls.push({ actor: start.actor, token: env.ANTHROPIC_API_KEY, status: response.status });
+          if (!response.ok || start.actor === "classifier")
+            throw new Error("Synthetic classification unavailable");
+          return actor.start(start, signal);
+        },
+      },
+    }).run({ ...plan, budget: { usd: 0.01, enforcement: "hard" } });
+    expect(result.runs.map((run) => run.verdict)).toEqual(["failed", "failed"]);
+    expect(calls.map(({ actor, status }) => [actor, status])).toEqual([
+      ["visitor", 200],
+      ["visitor", 200],
+      ["classifier", 402],
+      ["classifier", 200],
+    ]);
+    expect(calls[0].token).not.toBe(calls[1].token);
+    expect(calls[2].token).toBe(calls[0].token);
+    expect(calls[3].token).toBe(calls[1].token);
+    expect(budget.mock.calls).toEqual([
+      [
+        result.runs[0].runId,
+        { limitUsd: 0.01, spentUsd: 0.01, reservedUsd: 0, blockedRequests: 1 },
+      ],
+      [
+        result.runs[1].runId,
+        { limitUsd: 0.01, spentUsd: 0.002, reservedUsd: 0, blockedRequests: 0 },
+      ],
+    ]);
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+}

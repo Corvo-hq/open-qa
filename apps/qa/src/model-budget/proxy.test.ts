@@ -324,3 +324,55 @@ it.each(["header", "usage"])(
     expect((await post()).status).toBe(402);
   }
 );
+
+it("bills a native Pi heal call to the same ledger as the actor", async () => {
+  const { PiRuntime } = await import("@corvo/qa-agents");
+  const { proxy, calls, post } = await setup((_, res) => {
+    res.setHeader("content-type", "text/event-stream");
+    res.end(
+      'data: {"choices":[{"index":0,"delta":{"content":"fixed"},"finish_reason":null}]}\n\ndata: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":2,"completion_tokens":1}}\n\ndata: [DONE]\n\n'
+    );
+  });
+  const session = await new PiRuntime().start({
+    actor: "heal",
+    system: "Fix the step",
+    model: "fixture",
+    toolMode: "none",
+    mcp: { url: "", token: "" },
+    access: proxy.access[0],
+  });
+  closes.push(() => session.close());
+  const events = [];
+  for await (const event of session.turn("Repair", AbortSignal.timeout(10000))) events.push(event);
+  expect(events.at(-1)).toMatchObject({ reason: "done" });
+  expect(calls).toHaveLength(1);
+  expect(proxy.ledger.snapshot().spentUsd).toBe(0.003);
+  expect((await post()).status).toBe(402);
+});
+
+it("rejects a foreign token and never follows an upstream redirect", async () => {
+  const secondHop = createServer((_req, res) => {
+    secondHop.emit("forwarded");
+    res.end();
+  });
+  const forwarded = vi.fn();
+  secondHop.on("forwarded", forwarded);
+  secondHop.listen(0, "127.0.0.1");
+  await once(secondHop, "listening");
+  closes.push(() => new Promise((resolve) => secondHop.close(() => resolve())));
+  const { post, proxy, calls } = await setup((_, res) => {
+    res
+      .writeHead(307, {
+        location: `http://127.0.0.1:${(secondHop.address() as { port: number }).port}/responses`,
+      })
+      .end();
+  });
+  const endpoint = proxy.access[0]!.env.OPENAI_BASE_URL + "/responses";
+  expect(
+    (await fetch(endpoint, { method: "POST", headers: { authorization: "Bearer foreign" } })).status
+  ).toBe(401);
+  expect(calls).toHaveLength(0);
+  expect((await post()).status).toBe(502);
+  expect(forwarded).not.toHaveBeenCalled();
+  expect(proxy.ledger.snapshot().reservedUsd).toBe(0.01);
+});

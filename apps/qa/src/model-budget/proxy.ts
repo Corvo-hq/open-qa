@@ -86,6 +86,7 @@ const fields = {
     "reasoning_effort",
     "parallel_tool_calls",
     "stream_options",
+    "store",
     "stop",
   ],
 };
@@ -108,6 +109,8 @@ function validate(body: Record<string, unknown>, route: Route) {
       body.input.some((item) => item?.type === "additional_tools" && !clientTools(item.tools)))
   )
     throw new RequestError("Hard budget mode supports only client-side function tools");
+  if (body.store !== undefined && body.store !== false)
+    throw new RequestError("Persistent model responses are unsupported in hard budget mode");
   const serialized = JSON.stringify(body);
   if (/"(?:type|ttl)"\s*:\s*"(?:input_audio|audio|video|1h)"/.test(serialized))
     throw new RequestError("Unsupported billing mode");
