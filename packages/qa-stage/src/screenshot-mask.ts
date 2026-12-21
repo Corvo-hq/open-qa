@@ -5,6 +5,9 @@ import sharp from "sharp";
 
 const opaqueTags = new Set(["CANVAS", "IMG", "IMAGE", "SVG", "VIDEO", "OBJECT", "EMBED"]);
 const privateTags = new Set(["INPUT", "TEXTAREA", "SELECT", "IFRAME", "FRAME"]);
+function localTag(name: string) {
+  return name.slice(name.lastIndexOf(":") + 1).toUpperCase();
+}
 const policies = new WeakMap<Page, { values: ReadonlySet<string>; selectors: readonly string[] }>();
 export function setScreenshotPolicy(
   page: Page,
@@ -152,7 +155,7 @@ async function layout(session: CDPSession, values: ReadonlySet<string>, selected
     if (
       selected.has(doc.nodes.backendNodeId![i]!) ||
       hidden.has(doc.nodes.parentIndex![i]!) ||
-      privateTags.has(strings[name]!.toUpperCase()) ||
+      privateTags.has(localTag(strings[name]!)) ||
       doc.nodes.attributes?.[i]?.some(
         (key, j) =>
           j % 2 === 0 && ["contenteditable", "data-open-qa-redact"].includes(strings[key]!)
@@ -181,7 +184,7 @@ async function layout(session: CDPSession, values: ReadonlySet<string>, selected
       if (pad && transformed.has(node)) uncertain = true;
       rects.push([bounds[0]! - pad, bounds[1]! - pad, bounds[2]! + 2 * pad, bounds[3]! + 2 * pad]);
     } else if (
-      opaqueTags.has(strings[doc.nodes.nodeName![node]!]!.toUpperCase()) ||
+      opaqueTags.has(localTag(strings[doc.nodes.nodeName![node]!]!)) ||
       [style[0], ...style.slice(4, 8)].some((value) => value?.includes("url("))
     )
       opaque.push(bounds);

@@ -92,14 +92,14 @@ it("masks XHTML form controls and the complete frame", async () => {
     await page.route("http://synthetic.test/", (route) =>
       route.fulfill({
         contentType: "application/xhtml+xml",
-        body: '<html xmlns="http://www.w3.org/1999/xhtml"><head><style>*{margin:0}input,textarea,select,iframe{display:block;width:100px;height:30px;background:lime;border:0;box-sizing:border-box}</style></head><body><input value="fixture"/><textarea>fixture</textarea><select><option>fixture</option></select><iframe src="about:blank"></iframe></body></html>',
+        body: '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:h="http://www.w3.org/1999/xhtml"><head><style>*{margin:0}input,textarea,select,iframe{display:block;width:100px;height:30px;background:lime;border:0;box-sizing:border-box}</style></head><body><input value="fixture"/><textarea>fixture</textarea><select><option>fixture</option></select><iframe src="about:blank"></iframe><h:input value="fixture"/></body></html>',
       })
     );
     await page.goto("http://synthetic.test/");
     setScreenshotPolicy(page, new Set(), []);
     const shot = await maskedScreenshot(page);
     expect(shot.masked).toBe(true);
-    for (const y of [10, 40, 70, 100]) expect(await sample(shot.buffer, 40, y)).toEqual([0, 0, 0]);
+    for (const y of [10, 40, 70, 100, 130]) expect(await sample(shot.buffer, 40, y)).toEqual([0, 0, 0]);
     expect(await sample(shot.buffer, 180, 40)).toEqual([255, 255, 255]);
   } finally {
     await browser.close();
