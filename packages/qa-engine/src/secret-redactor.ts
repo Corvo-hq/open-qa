@@ -41,12 +41,15 @@ const PROTOCOL_FIELDS = new Map<string, ReadonlySet<string>>([
 // and keep-alive deadlines. Patterns stay well below that.
 const MAX_PATTERN_LENGTH = 16_000;
 
+type Match = { index: number; length: number };
+type Search = (value: string, from: number) => Match | undefined;
+
 // Replaces known secret values in everything the conductor persists. Adapters keep their own
 // masking; this is the last boundary before the run store.
 export class SecretRedactor {
   private secrets: string[] = [];
   private forms: string[] = [];
-  private patterns: RegExp[] = [];
+  private searches: Search[] = [];
   constructor(private readonly replacement = REDACTED) {}
 
   add(values: Iterable<string>): void {
@@ -66,20 +69,38 @@ export class SecretRedactor {
     this.forms = [...new Set(this.secrets.flatMap(secretForms))].sort(
       (a, b) => b.length - a.length
     );
-    this.patterns = [];
+    const searches: Search[] = [];
     let sources: string[] = [];
     let length = 0;
+    const flush = () => {
+      if (!sources.length) return;
+      const pattern = new RegExp(sources.join("|"), "g");
+      searches.push((value, from) => {
+        pattern.lastIndex = from;
+        const match = pattern.exec(value);
+        return match ? { index: match.index, length: match[0].length } : undefined;
+      });
+      sources = [];
+      length = 0;
+    };
     for (const form of this.forms) {
       const source = form.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      if (sources.length && length + source.length > MAX_PATTERN_LENGTH) {
-        this.patterns.push(new RegExp(sources.join("|"), "g"));
-        sources = [];
-        length = 0;
+      if (source.length > MAX_PATTERN_LENGTH) {
+        // V8 rejects a compiled pattern with an alternative above roughly 32,000 characters,
+        // so a form this long is searched as plain text. It keeps its place in the order.
+        flush();
+        searches.push((value, from) => {
+          const index = value.indexOf(form, from);
+          return index < 0 ? undefined : { index, length: form.length };
+        });
+        continue;
       }
+      if (length + source.length > MAX_PATTERN_LENGTH) flush();
       sources.push(source);
       length += source.length + 1;
     }
-    if (sources.length) this.patterns.push(new RegExp(sources.join("|"), "g"));
+    flush();
+    this.searches = searches;
   }
   values(): readonly string[] {
     return this.secrets;
@@ -97,23 +118,21 @@ export class SecretRedactor {
     return end ? result + value.slice(end) : value;
   }
   // Matches as one alternation of every form would: leftmost first, then the longest form.
-  private *matches(value: string): Generator<{ index: number; length: number }> {
-    const next: (RegExpExecArray | null | undefined)[] = this.patterns.map(() => undefined);
+  private *matches(value: string): Generator<Match> {
+    const next: (Match | null | undefined)[] = this.searches.map(() => undefined);
     let from = 0;
     for (;;) {
-      let best: RegExpExecArray | undefined;
-      for (const [i, pattern] of this.patterns.entries()) {
+      let best: Match | undefined;
+      for (const [i, search] of this.searches.entries()) {
         let match = next[i];
-        if (match === undefined || (match && match.index < from)) {
-          pattern.lastIndex = from;
-          match = next[i] = pattern.exec(value);
-        }
-        // Strictly earlier only: on a tie the earlier pattern wins, and it holds the longer forms.
+        if (match === undefined || (match && match.index < from))
+          match = next[i] = search(value, from) ?? null;
+        // Strictly earlier only: on a tie the earlier search wins, and it holds the longer forms.
         if (match && (!best || match.index < best.index)) best = match;
       }
       if (!best) return;
-      yield { index: best.index, length: best[0].length };
-      from = best.index + best[0].length;
+      yield best;
+      from = best.index + best.length;
     }
   }
   stream() {

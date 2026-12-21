@@ -179,6 +179,18 @@ it("masks once across pushes and follows a mid-stream add when forms are split a
   expect(open.finish()).toBe("");
 });
 
+it("masks values too long for a compiled pattern", () => {
+  const repeated = "q".repeat(60_000);
+  const long = `AAAAAAAA${"fake-long-value-".repeat(3000)}`;
+  const redactor = new SecretRedactor();
+  redactor.add([...sessionValues(50), repeated, long]);
+  expect(redactor.text(`a ${long} b ${repeated} c`)).toBe("a [redacted] b [redacted] c");
+  expect(redactor.text(`a ${btoa(repeated)} b`)).toBe("a [redacted] b");
+  const stream = redactor.stream();
+  expect(stream.push(`a ${long.slice(0, 20_000)}`)).toBe("a ");
+  expect(stream.push(`${long.slice(20_000)} b`) + stream.finish()).toBe("[redacted] b");
+});
+
 it("preserves keys and protocol values while masking free text, including short secrets", () => {
   const redactor = new SecretRedactor();
   redactor.add([
