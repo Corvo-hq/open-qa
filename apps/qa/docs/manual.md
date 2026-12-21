@@ -30,4 +30,4 @@ steps:
 ## 秘密遮罩與分享阻擋
 
 已註冊秘密與密碼欄位會遮罩；未知秘密、頁面文字與像素仍需人工審查。
-有 secret-leak 的 run 不可分享；不要修改掃描收據。詳見 [素材政策](public-fixtures.md)。
+掃描未通過（secret-leak、缺少或未完成）的 run 不可分享，`open` 也不會開啟其 `report.html`，只能在本機檢查 run 目錄；不要修改掃描收據。詳見 [素材政策](public-fixtures.md)。

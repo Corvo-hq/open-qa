@@ -141,11 +141,53 @@ it("opens the run directory until report.html exists and rejects traversal", asy
   expect(command.mock.calls[0][1]).toEqual([join(root, "runs/run1")]);
   expect(lines[0]).toContain("Report not generated yet");
   await writeFile(join(root, "runs/run1/report.html"), "<h1>Report</h1>");
+  await new FileRunStore(root).recordArtifactScan("run1", passedScan);
   await openCommand("run1", { root }, command, () => {});
   expect(command.mock.calls[1][1]).toEqual([join(root, "runs/run1/report.html")]);
   await expect(openCommand("../secret", { root }, command)).rejects.toThrow();
   await expect(openCommand("missing", { root }, command)).rejects.toThrow("Run not found: missing");
   expect(command.mock.calls).toHaveLength(2);
+});
+
+const passedScan = { status: "passed" as const, files: {}, findings: [] };
+
+it.each([
+  ["no recorded scan", undefined],
+  ["an unknown scan status", { status: "pending", files: {}, findings: [] }],
+  ["a malformed scan", { status: "passed" }],
+])("refuses to open report.html with %s", async (_name, scan) => {
+  const root = await fixture();
+  const command = vi.fn(async (_command: string, _args: string[]) => {});
+  await new FileRunStore(root).createRun({ id: "run1", flow: "smoke", startedAt: Date.now() });
+  if (scan) {
+    const file = join(root, "runs/run1/run.json");
+    const stored = JSON.parse(await readFile(file, "utf8"));
+    stored.run.metadata = { ...stored.run.metadata, artifactScan: scan };
+    await writeFile(file, JSON.stringify(stored));
+  }
+  await writeFile(join(root, "runs/run1/report.html"), "<h1>Report</h1>");
+  const lines: string[] = [];
+  await expect(openCommand("run1", { root }, command, (line) => lines.push(line))).rejects.toThrow(
+    `Report opening blocked: artifact scan did not pass; inspect the run directory locally: ${join(root, "runs/run1")}`
+  );
+  expect(command).not.toHaveBeenCalled();
+  expect(lines).toEqual([]);
+});
+
+it("keeps the secret-leak message when the scan found a leak", async () => {
+  const root = await fixture();
+  const command = vi.fn(async (_command: string, _args: string[]) => {});
+  const store = new FileRunStore(root);
+  await store.createRun({ id: "run1", flow: "smoke", startedAt: Date.now() });
+  await store.recordArtifactScan("run1", {
+    status: "secret-leak",
+    files: {},
+    findings: [{ file: "report.html", reason: "known-secret" }],
+  });
+  await expect(openCommand("run1", { root }, command, () => {})).rejects.toThrow(
+    "Report opening blocked: secret-leak; inspect the run locally and rerun after fixing the leak"
+  );
+  expect(command).not.toHaveBeenCalled();
 });
 
 it.each(["permissions", "schema", "target"] as const)(
