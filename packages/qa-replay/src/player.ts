@@ -84,11 +84,10 @@ export class ViewPlayer {
     this.actions = viewActions(view);
     const native = nativePointer(view);
     this.focus = native.focus;
-    this.track = cursorTrack(
-      previousCursor ? [previousCursor, ...native.points] : native.points,
-      this.actions,
-      native.presses
-    );
+    // The previous window's cursor only seeds a window with no pointer data of its own yet.
+    const seed =
+      previousCursor && !native.points.some((p) => p.t <= previousCursor.t) ? [previousCursor] : [];
+    this.track = cursorTrack([...seed, ...native.points], this.actions, native.presses);
     this.checkpoints = onViewport ? checkpointTimes(view) : [];
     if (!onViewport) {
       this.resize = new ResizeObserver(() => this.fit());

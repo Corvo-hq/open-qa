@@ -272,6 +272,8 @@ export function PlayerSurface({
             max={duration}
             step={1}
             value={Math.round(value)}
+            // The value is display time; this is the matching run time for links and tests.
+            data-run-time={Math.round(timeline.toRun(value))}
             disabled={!duration}
             aria-valuetext={
               timeLabel(timeline.toRun(value), true) +
