@@ -18,6 +18,12 @@ export const SETTINGS_PAGES = [
     title: "Runtime & stage",
     description: "CLI defaults, supported capabilities and saved checks",
   },
+  {
+    id: "resources",
+    label: "Resources",
+    title: "Resources",
+    description: "Test account pools, lease holders, account health and spend",
+  },
 ] as const;
 export function settingsItems(projectId: string, active?: string) {
   return SETTINGS_PAGES.map((page) => ({

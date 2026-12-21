@@ -1,5 +1,5 @@
 {
-  "id": "bfcf5a97-52d2-4755-8988-55996c7e7dc0",
+  "id": "46535aba-de26-4f77-ae14-382472a4f0e9",
   "prevId": "5e1cf653-7a3e-4280-a61c-215d2c2ea534",
   "version": "7",
   "dialect": "postgresql",
@@ -625,13 +625,13 @@
           "name": "actor",
           "type": "text",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
         "step": {
           "name": "step",
           "type": "text",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
         "category": {
           "name": "category",
@@ -662,13 +662,6 @@
           "type": "jsonb",
           "primaryKey": false,
           "notNull": true
-        },
-        "details": {
-          "name": "details",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'{}'::jsonb"
         },
         "created_at": {
           "name": "created_at",
@@ -710,7 +703,7 @@
         },
         "finding_category": {
           "name": "finding_category",
-          "value": "\"qa\".\"findings\".\"category\" IN ('scope','functional','usability','accessibility','performance','content','other')"
+          "value": "\"qa\".\"findings\".\"category\" IN ('scope','other')"
         }
       },
       "isRLSEnabled": false
@@ -1725,6 +1718,12 @@
           "notNull": true,
           "default": "'queued'"
         },
+        "lease_wait": {
+          "name": "lease_wait",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
         "verdict": {
           "name": "verdict",
           "type": "text",
@@ -1833,6 +1832,28 @@
             }
           ],
           "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "runs_lease_wait": {
+          "name": "runs_lease_wait",
+          "columns": [
+            {
+              "expression": "project_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "started_at",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"qa\".\"runs\".\"lease_wait\" IS NOT NULL",
           "concurrently": false,
           "method": "btree",
           "with": {}
