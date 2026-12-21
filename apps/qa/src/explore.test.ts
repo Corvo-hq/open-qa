@@ -624,9 +624,13 @@ it("blocks every draft and GitHub publication when a finding quotes a private pr
 }, 30000);
 
 it("uses the report-time page after navigation and preserves it across scrolling", async () => {
-  const server = createServer((_, res) => {
+  const server = createServer((req, res) => {
+    if (req.url === "/redirect") {
+      res.writeHead(302, { location: "http://outside.invalid/" }).end();
+      return;
+    }
     res.setHeader("content-type", "text/html");
-    res.end('<a href="http://outside.invalid/">Outside</a><div style="height:2400px"></div>');
+    res.end('<!doctype html><main style="height:2400px">Scroll this page</main>');
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   try {
@@ -667,13 +671,12 @@ it("uses the report-time page after navigation and preserves it across scrolling
                   message: expect.stringContaining("current page has not changed"),
                 },
               });
-              const snapshot = await call("view_snapshot", {});
-              const ref =
-                snapshot.ok && String(snapshot.data.text).match(/"Outside".*?ref=(e\d+)/)?.[1];
-              expect(ref).toBeTruthy();
-              expect(await call("web_click", { ref })).toMatchObject({
+              expect(await call("web_goto", { url: url + "/redirect" })).toMatchObject({
                 ok: false,
-                error: { code: "url_forbidden" },
+                error: {
+                  code: "url_forbidden",
+                  message: expect.stringContaining("page may be incomplete"),
+                },
               });
               const reopened = await call("web_goto", { url: url + "/other" });
               expect(reopened).toMatchObject({ ok: true });
