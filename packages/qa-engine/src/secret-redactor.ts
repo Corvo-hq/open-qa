@@ -1,7 +1,7 @@
 import { providerKeyPattern } from "./model-settings";
 import { actionTargetSchema, runPhaseSchema, verdictSchema } from "./protocol/common";
 import { browserCloseReasonSchema, browserIsolationSchema } from "./protocol/web";
-import { runEventSchema } from "./protocol/events";
+import { leaseFailureSchema, runEventSchema } from "./protocol/events";
 
 const providerKeys = new RegExp(providerKeyPattern.source, "g");
 const REDACTED = "[redacted]";
@@ -166,6 +166,12 @@ export class SecretRedactor {
       event.kind === "view_closed" &&
       "reason" in event &&
       browserCloseReasonSchema.safeParse(event.reason).success
+    )
+      return { ...masked, reason: event.reason };
+    if (
+      event.kind === "lease_failed" &&
+      "reason" in event &&
+      leaseFailureSchema.safeParse(event.reason).success
     )
       return { ...masked, reason: event.reason };
     return masked;

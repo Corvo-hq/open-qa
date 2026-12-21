@@ -129,6 +129,7 @@ it("gates every route, exchanges the nonce once and strips forged identity", asy
       "/projects/test-project/settings/config",
       "/projects/test-project/settings/environment",
       "/projects/test-project/settings/runtime",
+      "/projects/test-project/settings/resources",
     ]) {
       expect((await proxy(request(route, { headers }))).status).toBe(200);
       expect((await proxy(request(route, { headers, method: "POST" }))).status).toBe(405);
@@ -147,6 +148,7 @@ it("gates every route, exchanges the nonce once and strips forged identity", asy
       "/projects/other/runs",
       "/projects/other/settings/environment",
       "/projects/test-project/settings/runtime/extra",
+      "/projects/test-project/settings/resources/extra",
     ]) {
       const unavailable = await proxy(
         request(route, {
