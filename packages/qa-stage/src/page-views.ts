@@ -254,7 +254,10 @@ export class PageViews implements ViewDriver {
     if (parsed?.data) this.rememberState(parsed.data);
     this.opening.set(request.view, request.actor);
     const isolation =
-      request.isolation ?? owner?.info.isolation ?? this.config.isolation ?? "process";
+      request.isolation ??
+      owner?.info.isolation ??
+      this.config.isolation ??
+      (this.config.headed ? "process" : "context");
     let lease: BrowserLease | undefined;
     let context: BrowserContext | undefined;
     let entry: PageView | undefined;

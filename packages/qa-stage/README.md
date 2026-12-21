@@ -8,8 +8,8 @@ Set `page.isolation` in stage configuration or `views.<name>.isolation` in a flo
 
 | Mode | Browser lifetime | When to use it |
 | --- | --- | --- |
-| `process` (default, headed and headless) | One Chromium per view. Closing the view terminates its browser. | Independent headed windows, separate crash boundaries, or the strongest isolation offered by the stage. |
-| `context` | Views with matching launch settings use one Chromium. Each gets its own context, routes, recorder, diagnostics and screenshots. | Multi-actor headless runs where process startup or memory limits the number of views. |
+| `process` (headed default) | One Chromium per view. Closing the view terminates its browser. | Independent headed windows, separate crash boundaries, or the strongest isolation offered by the stage. |
+| `context` (headless default) | Views with matching launch settings use one Chromium. Each gets its own context, routes, recorder, diagnostics and screenshots. | Multi-actor headless runs where process startup or memory limits the number of views. |
 
 ```json
 {
@@ -31,7 +31,7 @@ Each context has private cookies, local/session storage and permission grants. P
 
 ### Isolation measurements
 
-The default remains `process`. With six views on 2 vCPU, context isolation reduced median view-open time by 37% and peak summed RSS by 54%. With six views on 8 vCPU, median screenshot time rose from 33.6 to 46.7 ms (+39%). At one view both modes require a cold launch.
+Headless runs default to `context` because six views on 2 vCPU used 54% less peak summed RSS and opened 37% faster by median latency. The trade-off on 8 vCPU with six views was a 13.1 ms increase in median screenshot time (33.6 to 46.7 ms). Select `process` for the strongest isolation. At one view both modes require a cold launch.
 
 | vCPU / GiB | Views | Mode | Open p50 ms | Open p95 ms | Peak RSS MiB | Mean CPU % | Screenshot p50 ms | rrweb p95 ms |
 | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |

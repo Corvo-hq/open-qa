@@ -32,7 +32,7 @@ beforeEach(async () => {
   log = new EventLog(join(dir, "events.ndjson"), clock);
   recording = new PageRecording(dir, clock);
   pages = new PageViews(
-    pageConfigSchema.parse({ target: "dev", allowedOrigins: [origin], isolation: "context" }),
+    pageConfigSchema.parse({ target: "dev", allowedOrigins: [origin] }),
     dir,
     ["alice", "bob"],
     undefined,
@@ -51,6 +51,19 @@ afterEach(async () => {
 const driver = () => ({ emit: log.append.bind(log), signal: new AbortController().signal });
 const open = (view: string, actor = "alice") =>
   pages.open({ actor, view, type: "page", url: origin }, driver());
+
+it.each([
+  { headed: false, launches: 1 },
+  { headed: true, launches: 2 },
+])("selects the default isolation for headed=$headed", async ({ headed, launches }) => {
+  pages.config.headed = headed;
+  // Observe launch reservations without requiring a display server in CI.
+  const launch = vi.spyOn(chromium, "launch").mockRejectedValue(new Error("Fixture launch"));
+  const results = await Promise.allSettled([open("one"), open("two")]);
+  expect(results.map((result) => result.status)).toEqual(["rejected", "rejected"]);
+  expect(launch).toHaveBeenCalledTimes(launches);
+  expect(launch).toHaveBeenCalledWith(expect.objectContaining({ headless: !headed }));
+});
 
 it("shares a pending launch and keeps same-origin actor data, grants, cache and downloads separate", async () => {
   const launch = vi.spyOn(chromium, "launch");
