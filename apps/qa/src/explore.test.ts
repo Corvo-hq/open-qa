@@ -4,10 +4,12 @@ import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { mkdtemp, readFile, rm, writeFile, stat } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { gunzipSync } from "node:zlib";
+import { chromium } from "playwright";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { type AgentRuntime } from "@corvo/qa-engine";
 import { toolResultSchema } from "@corvo/qa-engine/protocol";
@@ -196,6 +198,92 @@ it.each(["steps", "time", "completed"] as const)(
   },
   60000
 );
+
+it("applies the target's sensitive selectors to exploration screenshots and recordings", async () => {
+  const fixtureText = "Example private banner";
+  const server = createServer((_request, response) => {
+    response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    response.end(
+      '<!doctype html><p style="margin:0">Public workshop heading</p>' +
+        '<div class="private-banner" style="position:absolute; left:20px; top:20px;' +
+        'width:160px; height:80px; background:#f00">' +
+        fixtureText +
+        "</div>"
+    );
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    await writeFile(
+      join(root, "config.yaml"),
+      JSON.stringify({
+        projectId: "exploration-mask",
+        targets: {
+          local: {
+            url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+            allow: ["127.0.0.1"],
+            sensitiveSelectors: [".private-banner"],
+          },
+        },
+      })
+    );
+    const runtime: AgentRuntime = {
+      id: "fake",
+      async start({ mcp }) {
+        return {
+          close: async () => {},
+          async *turn() {
+            expect(
+              await mcpCall(mcp, "report_finding", {
+                title: "Workshop details unavailable",
+                category: "functional",
+                severity: "medium",
+                reproductionSteps: ["Open the workshop"],
+                expected: "Schedule is visible",
+                description: "Schedule is missing",
+              })
+            ).toMatchObject({ ok: true, shotMasked: true });
+            yield { kind: "turn_end", reason: "done" };
+          },
+        };
+      },
+    };
+    const result = await explore(charter, { root, runtime });
+    expect(result.findings).toHaveLength(1);
+    const stage = join(root, "runs", result.runId, "stage");
+    const screenshot = join(stage, result.findings[0]!.shots[0]!);
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage();
+      const [masked, background] = await page.evaluate(
+        async (png) => {
+          const img = new Image();
+          img.src = "data:image/png;base64," + png;
+          await img.decode();
+          const ctx = document.createElement("canvas").getContext("2d")!;
+          ctx.drawImage(img, 0, 0);
+          return [100, 220].map((x) => [...ctx.getImageData(x, 60, 1, 1).data]);
+        },
+        await readFile(screenshot, "base64")
+      );
+      expect(masked).toEqual([0, 0, 0, 255]);
+      expect(background).toEqual([255, 255, 255, 255]);
+    } finally {
+      await browser.close();
+    }
+
+    const recordingDir = join(stage, "views", "page");
+    const blocks = (await readdir(recordingDir)).filter((name) => name.endsWith(".ndjson.gz"));
+    const recording = (
+      await Promise.all(
+        blocks.map(async (name) => gunzipSync(await readFile(join(recordingDir, name))).toString())
+      )
+    ).join("\n");
+    expect(recording).toContain("Public workshop heading");
+    expect(recording).not.toContain(fixtureText);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+}, 60000);
 
 it("validates both budgets and target allow list before starting a stage", async () => {
   await writeFile(

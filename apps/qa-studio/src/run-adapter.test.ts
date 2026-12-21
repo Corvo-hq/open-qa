@@ -484,6 +484,8 @@ it("exposes finding replay positions and ends the run stream without a flow verd
       args: {},
       ok: true,
       ms: 1,
+      shot: "shots/finding.png",
+      shotMasked: true,
     },
   ]
     .map((e) => JSON.stringify(e) + "\n")
@@ -520,7 +522,9 @@ it("exposes finding replay positions and ends the run stream without a flow verd
       status: { status: "explored" },
       runDuration: 0,
       exploration: {
-        findings: [{ seq: 2, replay: { to: 71 }, view: "page", title: "Missing label" }],
+        findings: [
+          { seq: 2, replay: { to: 71 }, view: "page", title: "Missing label", shotMasked: true },
+        ],
       },
     },
   });
