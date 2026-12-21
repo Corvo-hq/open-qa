@@ -36,8 +36,15 @@ export function runTime(view: ReplayView, row: ReplayEvent): number {
 export interface NativePointer {
   points: TrackPoint[];
   presses: Press[];
-  /** rrweb Focus interactions: the node that received keyboard input from then on. */
-  focus: { t: number; id: number }[];
+  /**
+   * Which node had keyboard focus from each time on: rrweb Focus sets it; Blur of that node and a
+   * rebuilt document (full snapshot) clear it to null.
+   */
+  focus: { t: number; id: number | null }[];
+}
+/** The focused node at run time t, or null when nothing has focus. */
+export function focusAt(focus: NativePointer["focus"], t: number) {
+  return focus.findLast((f) => f.t <= t)?.id ?? null;
 }
 
 /** Real pointer data that rrweb recorded in the loaded blocks, in run time. */
@@ -45,8 +52,11 @@ export function nativePointer(view: ReplayView): NativePointer {
   const points: TrackPoint[] = [],
     presses: Press[] = [],
     focus: NativePointer["focus"] = [];
+  const changes: { t: number; seq: number; id: number | null; blur?: number }[] = [];
   for (const row of Object.values(view.blocks).flat()) {
     const data = row.event.data;
+    // A full snapshot rebuilds the document: the old focused node is gone.
+    if (row.event.type === 2) changes.push({ t: runTime(view, row), seq: row.seq, id: null });
     if (row.event.type !== 3 || !data || typeof data !== "object" || Array.isArray(data)) continue;
     const t = runTime(view, row);
     // rrweb records mouse, touch and drag positions in timestamped batches.
@@ -65,7 +75,10 @@ export function nativePointer(view: ReplayView): NativePointer {
     }
     if (data.source !== 2) continue;
     // Focus has no coordinates; it locates keyboard input on the focused node.
-    if (data.type === 5 && typeof data.id === "number") focus.push({ t, id: data.id });
+    if (data.type === 5 && typeof data.id === "number")
+      changes.push({ t, seq: row.seq, id: data.id });
+    if (data.type === 6 && typeof data.id === "number")
+      changes.push({ t, seq: row.seq, id: null, blur: data.id });
     // Mouse up, down, click, context menu, double click, touch start and end carry positions.
     if (
       [0, 1, 2, 3, 4, 7, 9].some((type) => type === data.type) &&
@@ -78,7 +91,15 @@ export function nativePointer(view: ReplayView): NativePointer {
     }
   }
   const order = (a: { t: number }, b: { t: number }) => a.t - b.t;
-  return { points: points.sort(order), presses: presses.sort(order), focus: focus.sort(order) };
+  let focused: number | null = null;
+  for (const change of changes.sort((a, b) => a.t - b.t || a.seq - b.seq)) {
+    // Blur of a node that no longer has focus (focus moved on first) changes nothing.
+    if (change.blur !== undefined && change.blur !== focused) continue;
+    if (change.id === focused) continue;
+    focused = change.id;
+    focus.push({ t: change.t, id: change.id });
+  }
+  return { points: points.sort(order), presses: presses.sort(order), focus };
 }
 
 function loadedCheckpoints(view: ReplayView) {

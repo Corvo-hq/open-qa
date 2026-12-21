@@ -114,10 +114,6 @@ try {
       throw error;
     }
   };
-  const close = async () => {
-    await page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).click();
-    await page.getByRole("dialog").waitFor({ state: "hidden" });
-  };
   async function capture(name) {
     await page.evaluate(async () => {
       document.activeElement?.blur();
@@ -176,21 +172,12 @@ try {
     await page.evaluate(
       () =>
         document.querySelector('[aria-label="Run result"]').getBoundingClientRect().bottom <
-        document.querySelector('[aria-label="Recording"]').getBoundingClientRect().top
+        document.querySelector('[aria-label^="Recording: "]').getBoundingClientRect().top
     )
   );
   check(
     "failure view comes from recorded event",
     await page.getByText("Failure view: web", { exact: true }).isVisible()
-  );
-  check(
-    "phone Refresh shares back header row",
-    await page.getByRole("button", { name: "Refresh", exact: true }).evaluate((e) => {
-      const header = document.querySelector('header:has(button[aria-label="Back to Runs"])');
-      const a = e.getBoundingClientRect(),
-        b = header.getBoundingClientRect();
-      return a.top >= b.top && a.bottom <= b.bottom;
-    })
   );
   const frame = page.frameLocator('iframe[title="web recording"]').locator("[data-rrweb-surface]");
   await frame.getByText("Checkout unavailable", { exact: true }).waitFor();
@@ -245,7 +232,7 @@ try {
       })
     );
   }
-  await tabSkipsRecording("Inspect");
+  await tabSkipsRecording("Original size");
   const before = page.url();
   await frame.locator('button[type="submit"]').evaluate((e) => e.form.requestSubmit());
   await frame.locator("a").evaluate((e) => e.click());
@@ -389,21 +376,23 @@ try {
     .click();
   await page.getByRole("link", { name: "Open in browser" }).waitFor();
   check("download failure fallback", true);
-  await close();
+  // Share is a popover without a Close button; Escape dismisses it.
+  await page.keyboard.press("Escape");
+  await page.getByRole("dialog", { name: "Share run" }).waitFor({ state: "hidden" });
   await page.getByRole("button", { name: "Pause", exact: true }).click();
   check("pause replaces URL", Number(new URL(page.url()).searchParams.get("t")) > 10125);
-  await page.getByRole("button", { name: "Inspect", exact: true }).click();
+  await page.getByRole("button", { name: "Original size", exact: true }).click();
   check(
     "one player while inspecting",
     (await page.locator('iframe[title="web recording"]').count()) === 1
   );
   await ready();
-  await tabSkipsRecording("Reset to fit");
+  await tabSkipsRecording("Fit");
   check(
-    "Inspect keeps page within viewport",
+    "Original size keeps page within viewport",
     await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)
   );
-  await page.getByRole("button", { name: "Reset to fit", exact: true }).click();
+  await page.getByRole("button", { name: "Fit", exact: true }).click();
   await ready();
   await page.locator("summary").filter({ hasText: "Run diagnostics" }).click();
   await page.getByRole("tab", { name: "Events", exact: true }).focus();
@@ -427,7 +416,7 @@ try {
   await page.getByText("Failure time not recorded. Starting at 00:00.", { exact: true }).waitFor();
   check(
     "missing failure time explicitly falls back to zero",
-    (await page.getByRole("button", { name: "Go to failure" }).isDisabled()) &&
+    (await page.getByRole("button", { name: "Jump to failure" }).isDisabled()) &&
       (await slider.inputValue()) === "0"
   );
   await visit("missing");
@@ -438,7 +427,7 @@ try {
   );
   check(
     "missing recording retains result and steps",
-    (await page.getByRole("button", { name: "Go to failure" }).isVisible()) &&
+    (await page.getByRole("button", { name: "Jump to failure" }).isVisible()) &&
       (await steps.isVisible())
   );
   await capture("missing-390-dark");
@@ -446,7 +435,7 @@ try {
   await page.getByText("Recording unavailable", { exact: true }).first().waitFor();
   check(
     "corrupt block isolated",
-    await page.getByRole("button", { name: "Go to failure" }).isVisible()
+    await page.getByRole("button", { name: "Jump to failure" }).isVisible()
   );
   await capture("broken-390-dark");
   for (const endpoint of [
@@ -466,20 +455,13 @@ try {
   await page.getByText("Recording too large.", { exact: true }).first().waitFor();
   check(
     "oversized recording retains result and stops",
-    (await page.getByRole("button", { name: "Go to failure" }).isVisible()) &&
+    (await page.getByRole("button", { name: "Jump to failure" }).isVisible()) &&
       !(await page.getByRole("button", { name: "Pause", exact: true }).count())
   );
   await page.unroute("**/runs/checkout/index?*", largeIndex);
   await visit("checkout");
   await ready();
-  await writeFile(path.join(fixture.directory, "run.json"), "corrupt");
-  await page.getByRole("button", { name: "Refresh", exact: true }).click();
-  await page.getByText(/Showing the last available data/).waitFor();
-  check(
-    "failed refresh retains result",
-    await page.getByRole("button", { name: "Go to failure" }).isVisible()
-  );
-  await capture("stale-390-dark");
+  // The run page no longer has a manual Refresh button; live runs refresh themselves.
   check(
     "safe browser projection",
     !/SNAPSHOT_SENTINEL|UNCOMMITTED_SENTINEL/.test(await page.content())

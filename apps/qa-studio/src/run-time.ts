@@ -11,22 +11,58 @@ export function parseTime(value: string, duration: number): number | null {
   return Number.isSafeInteger(t) && t <= duration ? t : null;
 }
 
-export function stepAt(
-  steps: readonly { id: string; actor: string; seek: number }[],
-  time: number,
-  actor?: string | null
-) {
-  let latest: (typeof steps)[number] | undefined;
-  for (const step of steps) {
-    if (step.seek > time) continue;
+type StepSpan = { id: string; actor: string; seek: number; end?: number | null };
+const running = (step: StepSpan, time: number) =>
+  step.seek <= time && (step.end == null || time <= step.end);
+function latest<T extends StepSpan>(steps: readonly T[], actor?: string | null) {
+  let best: T | undefined;
+  for (const step of steps)
     if (
-      !latest ||
-      step.seek > latest.seek ||
-      (step.seek === latest.seek && step.actor === actor && latest.actor !== actor)
+      !best ||
+      step.seek > best.seek ||
+      (step.seek === best.seek && step.actor === actor && best.actor !== actor)
     )
-      latest = step;
-  }
-  return latest?.id;
+      best = step;
+  return best;
+}
+/**
+ * The step to show at `time` for the selected recording. Parallel actors run overlapping steps,
+ * so the step of the action on screen (`acting`) wins, then a running step of the recording's
+ * actor, then any running step, then the actor's latest step, then the latest step overall.
+ */
+export function stepAt(
+  steps: readonly StepSpan[],
+  time: number,
+  actor?: string | null,
+  acting?: string | null
+) {
+  const started = steps.filter((s) => s.seek <= time);
+  const live = started.filter((s) => running(s, time));
+  const byAction = acting ? live.find((s) => s.id === acting) : undefined;
+  return (
+    byAction ??
+    latest(live.filter((s) => s.actor === actor)) ??
+    latest(live, actor) ??
+    latest(started.filter((s) => s.actor === actor)) ??
+    latest(started, actor)
+  )?.id;
+}
+
+/** The agent's latest words for the step and actor on screen, up to a minute old. */
+export function narrationAt<T extends { t: number; actor?: string; step?: string }>(
+  narration: readonly T[],
+  time: number,
+  current?: { id: string; actor: string; seek: number }
+) {
+  return narration.findLast(
+    (n) =>
+      n.t <= time &&
+      time - n.t < 60000 &&
+      (!current ||
+        (n.t >= current.seek &&
+          (!n.step || n.step === current.id) &&
+          (!n.actor || n.actor === current.actor)))
+  );
 }
 
 type ActivityEvent = {
@@ -61,4 +97,32 @@ export function inactivityRanges(events: readonly ActivityEvent[]) {
     through = Math.max(through, span.end);
   }
   return gaps;
+}
+
+/**
+ * Idle gaps minus the moments the recording shows the page changing: DOM updates, pointer moves,
+ * scrolling or navigation the page did on its own while the agent waited. What is left, and at
+ * least `min` long, can be played back shortened.
+ */
+export function quietRanges(
+  gaps: readonly { start: number; end: number }[],
+  busy: readonly { start: number; end: number }[],
+  pad = 300,
+  min = 1000
+) {
+  const blocked = busy
+    .map((b) => ({ start: b.start - pad, end: b.end + pad }))
+    .sort((a, b) => a.start - b.start);
+  const quiet: { start: number; end: number }[] = [];
+  for (const gap of gaps) {
+    let from = gap.start;
+    for (const b of blocked) {
+      if (b.end <= from) continue;
+      if (b.start >= gap.end) break;
+      if (b.start - from >= min) quiet.push({ start: from, end: b.start });
+      from = Math.max(from, b.end);
+    }
+    if (gap.end - from >= min) quiet.push({ start: from, end: gap.end });
+  }
+  return quiet;
 }

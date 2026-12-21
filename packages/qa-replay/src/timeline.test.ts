@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { cameraAt, cameraTransform } from "./camera";
+import { cameraAt, cameraShots, cameraTransform, shotAt } from "./camera";
 import { changedRegions } from "./image-diff";
 import { playbackTimeline } from "./timeline";
 
@@ -92,4 +92,26 @@ it("finds changed regions between before and after screenshots", () => {
   expect(boxes).toContainEqual({ x: 0.5, y: 0.5, width: 0.5, height: 0.5 });
   expect(changedRegions(before, before, width, height)).toEqual([]);
   expect(changedRegions(before, after.slice(4), width, height)).toEqual([]);
+});
+
+it("groups camera shots once and finds the shot at any time by binary search", () => {
+  const viewport = { width: 1280, height: 800 };
+  const actions = Array.from({ length: 5000 }, (_, i) => ({
+    seq: i + 1,
+    // Bursts of three actions 300 ms apart, every 10 s.
+    start: Math.floor(i / 3) * 10000 + (i % 3) * 300,
+    end: Math.floor(i / 3) * 10000 + (i % 3) * 300 + 100,
+    kind: "click" as const,
+    point: { x: 100 + (i % 3) * 400, y: 300 },
+  }));
+  const shots = cameraShots(actions);
+  expect(shots).toHaveLength(Math.ceil(5000 / 3));
+  expect(shots[1]).toMatchObject({ from: 9600, to: 10000 + 600 + 100 + 700 + 500 });
+  expect(shotAt(shots, 9599)).toBeUndefined();
+  expect(shotAt(shots, 9600)?.actions.map((a) => a.seq)).toEqual([4, 5, 6]);
+  expect(shotAt(shots, 11899)?.actions[0].seq).toBe(4);
+  expect(shotAt(shots, 11900)).toBeUndefined();
+  // The precomputed form gives exactly what grouping on every call gives.
+  for (const t of [0, 450, 1200, 10350, 16660123, 5000 * 4000])
+    expect(cameraAt({ shots }, t, viewport)).toEqual(cameraAt(actions, t, viewport));
 });

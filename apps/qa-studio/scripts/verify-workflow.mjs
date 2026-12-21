@@ -295,6 +295,24 @@ try {
       await slider.hover();
       // The hover tip leads with the run time, then names the step under the pointer.
       assert.match(await player.locator("output").innerText(), /^\d+:\d+(\n.+)*$/);
+      if (width === 1440 && theme === "light") {
+        // A finished step closes with an end tick drawn 4 px right of its box's left edge.
+        const endTick = await player.locator('[data-step-end="checkout"]').boundingBox();
+        assert.ok(endTick, "finished step shows an end tick");
+        const endX = endTick.x + 4,
+          railY = railBounds.y + railBounds.height / 2;
+        assert.ok(endX < markerX - 10, "step end sits before the next step starts");
+        // Between one step's end and the next step's start, the tip names no step.
+        await page.mouse.move((endX + markerX) / 2, railY);
+        await player.locator("output").waitFor();
+        assert.match(await player.locator("output").innerText(), /^\d+:\d+$/);
+        // A click on the end tick lands exactly on the step's end.
+        await page.mouse.move(endX, railY);
+        await player.locator("output").filter({ hasText: "checkout" }).waitFor();
+        await page.mouse.down();
+        await page.mouse.up();
+        await page.waitForFunction(() => new URL(location.href).searchParams.get("t") === "31125");
+      }
       await page.mouse.move(markerX, railBounds.y + railBounds.height / 2);
       await player.locator("output").filter({ hasText: "inspect" }).waitFor();
       await player.scrollIntoViewIfNeeded();

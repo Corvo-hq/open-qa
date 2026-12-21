@@ -4,6 +4,8 @@ import type { RunEvent } from "@corvo/qa-engine/protocol";
 export const MASKED_TEXT = "••••";
 // The stage replaces secret values and {{secrets.*}} references with this token before logging.
 const STAGE_MASK = "***";
+// The conductor's secret redactor writes this in place of registered secret values.
+const REDACTED = "[redacted]";
 const SECRET_REFERENCE = /\{\{\s*secrets\./i;
 // Studio's run text redaction (run-steps.ts) shares this rule.
 export const SECRET_ASSIGNMENT = /\b(password|token|authorization|cookie|secret)\s*[:=]\s*\S+/gi;
@@ -84,17 +86,50 @@ export function sensitiveTarget(target: Target | undefined) {
 export function secretValue(value: string) {
   SECRET_ASSIGNMENT.lastIndex = 0;
   return (
-    value.includes(STAGE_MASK) || SECRET_REFERENCE.test(value) || SECRET_ASSIGNMENT.test(value)
+    value.includes(STAGE_MASK) ||
+    value.includes(REDACTED) ||
+    SECRET_REFERENCE.test(value) ||
+    SECRET_ASSIGNMENT.test(value)
   );
 }
 
-function typed(value: unknown, target: Target | undefined) {
+function typed(value: unknown, target: Target | undefined, sanitize: (text: string) => string) {
   const values = Array.isArray(value) ? value : [value];
   const text = values.filter((v) => typeof v === "string").join(", ");
   if (!text) return "";
-  return sensitiveTarget(target) || values.some((v) => typeof v === "string" && secretValue(v))
+  // Anything the caller's redaction would change is a secret too.
+  return sensitiveTarget(target) ||
+    sanitize(text) !== text ||
+    values.some((v) => typeof v === "string" && secretValue(v))
     ? MASKED_TEXT
     : clip(text);
+}
+// Autofill tokens browsers and password managers treat as secret.
+const SENSITIVE_AUTOCOMPLETE = /password|one-time-code|cc-number|cc-csc|cc-exp/i;
+/** Whether a replayed form field holds a password, code or card value. */
+export function sensitiveField(field: {
+  tagName: string;
+  getAttribute(name: string): string | null;
+}) {
+  if (!/^(input|textarea)$/i.test(field.tagName)) return false;
+  return (
+    (field.getAttribute("type") ?? "").toLowerCase() === "password" ||
+    SENSITIVE_AUTOCOMPLETE.test(field.getAttribute("autocomplete") ?? "") ||
+    SENSITIVE_FIELD.test(field.getAttribute("name") ?? "") ||
+    SENSITIVE_FIELD.test(field.getAttribute("id") ?? "")
+  );
+}
+/** A Type label with its text replaced by the mask, for a field the replay shows is sensitive. */
+export function maskTypedLabel(label: string) {
+  return label.replace(/^Type ".*"( \(failed\))?$/s, `Type "${MASKED_TEXT}"$1`);
+}
+
+/** The text an action typed, for checking it against the recording. */
+export function typedValue(event: Pick<ActionEvent, "tool" | "args">) {
+  const value = event.tool === "web_fill" ? event.args.value : event.args.text;
+  return (event.tool === "web_fill" || event.tool === "screen_type") && typeof value === "string"
+    ? value
+    : null;
 }
 
 function scrollArrow(args: ActionEvent["args"]) {
@@ -116,10 +151,15 @@ function pagePath(url: unknown) {
 
 /**
  * The cursor label for an action: Click, Double click, Type "…", Press Enter, Select "…",
- * Scroll ↓, Drag or Go to /path. Typed text is masked for secrets and sensitive fields.
- * `sanitize` applies the caller's run text redaction to everything shown.
+ * Scroll ↓, Drag or Go to /path. `sanitize` applies the caller's run text redaction to everything
+ * shown. Typed text stays masked unless `visible` says the recording showed it in a plain field,
+ * and is masked anyway for secrets and sensitive field names.
  */
-export function actionLabel(event: ActionEvent, sanitize: (text: string) => string = (t) => t) {
+export function actionLabel(
+  event: ActionEvent,
+  sanitize: (text: string) => string = (t) => t,
+  visible = false
+) {
   const args = event.args;
   let label: string;
   switch (event.tool) {
@@ -135,8 +175,8 @@ export function actionLabel(event: ActionEvent, sanitize: (text: string) => stri
       break;
     case "web_fill":
     case "screen_type": {
-      const text = typed(event.tool === "web_fill" ? args.value : args.text, event.target);
-      label = text === MASKED_TEXT ? `Type "${MASKED_TEXT}"` : `Type "${sanitize(text)}"`;
+      const text = visible ? typed(typedValue(event), event.target, sanitize) : MASKED_TEXT;
+      label = text === MASKED_TEXT ? `Type "${MASKED_TEXT}"` : `Type "${text}"`;
       break;
     }
     case "web_press":
@@ -144,8 +184,8 @@ export function actionLabel(event: ActionEvent, sanitize: (text: string) => stri
       label = "Press " + (typeof args.key === "string" ? clip(sanitize(args.key), 24) : "key");
       break;
     case "web_select": {
-      const text = typed(args.values, event.target);
-      label = text === MASKED_TEXT ? `Select "${MASKED_TEXT}"` : `Select "${sanitize(text)}"`;
+      const text = typed(args.values, event.target, sanitize);
+      label = text === MASKED_TEXT ? `Select "${MASKED_TEXT}"` : `Select "${text}"`;
       break;
     }
     case "web_scroll":
@@ -199,9 +239,14 @@ function dragEnd(event: ActionEvent): ReplayPoint | null {
 }
 
 /** Browser actions of every view, in run order, ready for the replay overlay. */
+/**
+ * Browser actions on recorded views. `visibleText` lists the actions whose typed text the
+ * recording showed in a plain field; every other typed value is masked.
+ */
 export function replayActions(
   events: readonly RunEvent[],
   sanitize: (text: string) => string = (t) => t,
+  visibleText: ReadonlySet<number> = new Set(),
   limit = 5000
 ): ReplayAction[] {
   const actions: ReplayAction[] = [];
@@ -220,7 +265,7 @@ export function replayActions(
       end: event.t,
       tool: event.tool,
       kind,
-      label: actionLabel(event, sanitize),
+      label: actionLabel(event, sanitize, visibleText.has(event.seq)),
       // Navigation targets describe the document, not a point on it.
       point: kind === "goto" ? null : targetPoint(target),
       to: kind === "drag" ? dragEnd(event) : null,

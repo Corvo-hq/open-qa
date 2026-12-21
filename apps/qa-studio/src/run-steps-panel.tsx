@@ -93,7 +93,7 @@ function StepActions({
         <li key={action.seq} className="flex min-w-0 items-center gap-1">
           <button
             type="button"
-            className="hover:bg-surface-3 aria-[current=true]:bg-surface-3 text-small flex min-h-9 min-w-0 flex-1 items-baseline gap-2 rounded-md px-2 text-left"
+            className="hover:bg-surface-3 aria-[current=true]:bg-surface-3 text-small flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-left md:min-h-9"
             aria-current={action.seq === activeAction ? "true" : undefined}
             onClick={() => seekAction(action)}
           >
@@ -108,7 +108,7 @@ function StepActions({
           {(action.before || action.after) && (
             <button
               type="button"
-              className="hover:bg-surface-3 text-fg-2 inline-flex size-9 shrink-0 items-center justify-center rounded-md"
+              className="hover:bg-surface-3 text-fg-2 inline-flex size-11 shrink-0 items-center justify-center rounded-md md:size-9"
               aria-label={`Before and after: ${action.label}`}
               title="Compare before and after"
               onClick={() => showEvidence(action)}

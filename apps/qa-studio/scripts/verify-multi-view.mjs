@@ -455,6 +455,24 @@ try {
     );
   }
   await page.setViewportSize({ width: 1280, height: 1000 });
+  // Alice's and Bob's steps overlap and Bob's started later. Each view shows its own actor's
+  // step and narration, not the latest-started step.
+  for (const [view, step, said] of [
+    ["alice.web", "review-order", "Alice checks the order total."],
+    ["bob.web", "confirm-delivery", "Bob looks for the delivery note."],
+  ]) {
+    await visit("multi", `?t=4100&view=${view}`);
+    await ready(4);
+    await page.locator('button[aria-current="step"]').waitFor();
+    check(
+      `parallel step follows ${view}`,
+      (await page.locator('button[aria-current="step"]').innerText()).includes(step)
+    );
+    check(
+      `parallel narration follows ${view}`,
+      (await page.locator("[data-narration]").innerText()).includes(said)
+    );
+  }
   await visit("broken");
   await page.getByRole("button", { name: "Compare views" }).click();
   await page

@@ -55,12 +55,54 @@ function center(point: ReplayPoint, box: Box | undefined): ReplayPoint {
   return box ? { x: box.x + box.width / 2, y: box.y + box.height / 2 } : point;
 }
 
+/** Targeted actions grouped into zoom shots, with the time each shot is on screen. */
+export interface CameraShot {
+  from: number;
+  to: number;
+  actions: Focus[];
+}
+/** Groups actions into shots once, so each frame only looks up the shot at t. */
+export function cameraShots(
+  actions: readonly Focus[],
+  options: Partial<CameraOptions> = {}
+): CameraShot[] {
+  const o = { ...CAMERA_DEFAULTS, ...options };
+  const focus = actions
+    .filter((a) => a.point && FOCUS_KINDS.has(a.kind))
+    .sort((a, b) => a.start - b.start);
+  const shots: CameraShot[] = [];
+  for (const action of focus) {
+    const shot = shots.at(-1);
+    if (shot && action.start - o.lead <= shot.actions.at(-1)!.end + o.hold + o.merge)
+      shot.actions.push(action);
+    else shots.push({ from: 0, to: 0, actions: [action] });
+  }
+  for (const shot of shots) {
+    shot.from = shot.actions[0].start - o.lead;
+    shot.to = shot.actions.at(-1)!.end + o.hold + o.out;
+  }
+  return shots;
+}
+/** The shot on screen at t, by binary search over shots in time order. */
+export function shotAt(shots: readonly CameraShot[], t: number) {
+  let lo = 0,
+    hi = shots.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (shots[mid].from <= t) lo = mid + 1;
+    else hi = mid;
+  }
+  const shot = shots[lo - 1];
+  return shot && t < shot.to ? shot : undefined;
+}
+
 /**
  * Follow-camera state at run time t: zooms in before each targeted action, holds while the agent
  * keeps acting nearby, pans between targets, then returns to the full page. Deterministic in t.
+ * Pass shots from `cameraShots` to avoid regrouping the actions on every frame.
  */
 export function cameraAt(
-  actions: readonly Focus[],
+  actions: readonly Focus[] | { shots: readonly CameraShot[] },
   t: number,
   viewport: { width: number; height: number },
   boxes: ReadonlyMap<number, Box> = new Map(),
@@ -68,16 +110,8 @@ export function cameraAt(
 ): Camera {
   const o = { ...CAMERA_DEFAULTS, ...options };
   const full = { scale: 1, x: viewport.width / 2, y: viewport.height / 2 };
-  const focus = actions
-    .filter((a) => a.point && FOCUS_KINDS.has(a.kind))
-    .sort((a, b) => a.start - b.start);
-  const shots: Focus[][] = [];
-  for (const action of focus) {
-    const shot = shots.at(-1);
-    if (shot && action.start - o.lead <= shot.at(-1)!.end + o.hold + o.merge) shot.push(action);
-    else shots.push([action]);
-  }
-  const shot = shots.find((s) => t >= s[0].start - o.lead && t < s.at(-1)!.end + o.hold + o.out);
+  const shots = "shots" in actions ? actions.shots : cameraShots(actions, o);
+  const shot = shotAt(shots, t)?.actions;
   if (!shot) return full;
   const first = shot[0],
     last = shot.at(-1)!;

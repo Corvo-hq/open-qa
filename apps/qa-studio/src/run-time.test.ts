@@ -1,5 +1,13 @@
 import { expect, it } from "vitest";
-import { inactivityRanges, parseTime, timeLabel, replaySelection, stepAt } from "./run-time";
+import {
+  inactivityRanges,
+  narrationAt,
+  quietRanges,
+  parseTime,
+  timeLabel,
+  replaySelection,
+  stepAt,
+} from "./run-time";
 it("parses recorded time without rounding to seconds or accepting overflow", () => {
   expect(parseTime("00:31.125", 42000)).toBe(31125);
   for (const value of ["00:60", "-1", "Infinity", "00:43", "1:02.1234"])
@@ -42,7 +50,9 @@ it("breaks simultaneous step ties using the selected recording's actor", () => {
   expect(stepAt(steps, 1000, "alice")).toBe("review");
   expect(stepAt(steps, 1500, "bob")).toBe("confirm");
   expect(stepAt(steps, 1500, null)).toBe("review");
-  expect(stepAt(steps, 2000, "bob")).toBe("finish");
+  // Steps without an end are still running, so Bob's view keeps Bob's step.
+  expect(stepAt(steps, 2000, "bob")).toBe("confirm");
+  expect(stepAt(steps, 2000, null)).toBe("finish");
 });
 
 it("skips thinking time between actions even when background requests and telemetry continue", () => {
@@ -79,4 +89,65 @@ it("keeps step boundaries, errors and overlapping actions from every actor visib
       { kind: "record_stopped", t: 60000 },
     ])
   ).toEqual([]);
+});
+
+it("follows the acting recording when parallel steps overlap", () => {
+  // Alice's step runs 1000-9000; Bob starts later, 3000-7000, and both act in turns.
+  const steps = [
+    { id: "alice-review", actor: "alice", seek: 1000, end: 9000 },
+    { id: "bob-confirm", actor: "bob", seek: 3000, end: 7000 },
+    { id: "alice-done", actor: "alice", seek: 9500, end: null },
+  ];
+  // The latest-started step alone would pick Bob's step while Alice's view is on screen.
+  expect(stepAt(steps, 4000, "alice")).toBe("alice-review");
+  expect(stepAt(steps, 4000, "bob")).toBe("bob-confirm");
+  // The action on screen names its step, even for a view without an actor.
+  expect(stepAt(steps, 4000, null, "alice-review")).toBe("alice-review");
+  expect(stepAt(steps, 4000, null, "bob-confirm")).toBe("bob-confirm");
+  // A finished step's action no longer holds; Alice's own running step does.
+  expect(stepAt(steps, 8000, "alice", "bob-confirm")).toBe("alice-review");
+  // Between steps, each view keeps its actor's last step.
+  expect(stepAt(steps, 9200, "alice")).toBe("alice-review");
+  expect(stepAt(steps, 9200, "bob")).toBe("bob-confirm");
+  // Bob's step has ended and Alice's is running, so Alice's step is the current one.
+  expect(stepAt(steps, 9600, "alice")).toBe("alice-done");
+  expect(stepAt(steps, 9600, "bob")).toBe("alice-done");
+});
+
+it("shows narration only from the actor and step on screen", () => {
+  const narration = [
+    { t: 1200, actor: "alice", step: "alice-review", text: "Alice reads the order." },
+    { t: 3200, actor: "bob", step: "bob-confirm", text: "Bob confirms delivery." },
+    { t: 4500, actor: "alice", step: "alice-review", text: "Alice checks the total." },
+    { t: 5000, actor: "bob", step: "bob-confirm", text: "Bob opens the parcel." },
+  ];
+  const alice = { id: "alice-review", actor: "alice", seek: 1000 };
+  const bob = { id: "bob-confirm", actor: "bob", seek: 3000 };
+  expect(narrationAt(narration, 4000, alice)?.text).toBe("Alice reads the order.");
+  expect(narrationAt(narration, 5200, alice)?.text).toBe("Alice checks the total.");
+  expect(narrationAt(narration, 4000, bob)?.text).toBe("Bob confirms delivery.");
+  expect(narrationAt(narration, 5200, bob)?.text).toBe("Bob opens the parcel.");
+  expect(narrationAt(narration, 1000, bob)).toBeUndefined();
+  expect(narrationAt(narration, 5200)?.text).toBe("Bob opens the parcel.");
+});
+
+it("keeps page changes out of the shortened thinking time", () => {
+  const gaps = [
+    { start: 1000, end: 20000 },
+    { start: 30000, end: 32000 },
+  ];
+  // The page updated itself at 8 s and scrolled from 14 s to 14.5 s while the agent waited.
+  expect(
+    quietRanges(gaps, [
+      { start: 8000, end: 8000 },
+      { start: 14000, end: 14500 },
+      { start: 31000, end: 31200 },
+    ])
+  ).toEqual([
+    { start: 1000, end: 7700 },
+    { start: 8300, end: 13700 },
+    { start: 14800, end: 20000 },
+  ]);
+  expect(quietRanges(gaps, [])).toEqual(gaps);
+  expect(quietRanges(gaps, [{ start: 0, end: 40000 }])).toEqual([]);
 });

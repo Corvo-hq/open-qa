@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { changedRegions, type DiffBox, type ReplayAction } from "@corvo/qa-replay";
+import { actionMoment, changedRegions, type DiffBox, type ReplayAction } from "@corvo/qa-replay";
 import {
   Dialog,
   DialogContent,
@@ -151,6 +151,15 @@ export function ActionEvidence({
         </DialogHeader>
         {action && (
           <div className="space-y-3">
+            {/* Labels and captions mask typed secrets; these stored images are not masked. */}
+            <p
+              data-unmasked-screenshots=""
+              className="text-small border-hairline bg-surface-2 rounded-lg border px-3 py-2"
+            >
+              <strong>Screenshots are not masked.</strong> They show the page as it was captured,
+              including anything visible in its fields. Share them only where the run itself may be
+              shared.
+            </p>
             <div className="flex flex-wrap items-center gap-3">
               <label className="text-small flex min-h-11 items-center gap-2">
                 <input
@@ -172,5 +181,46 @@ export function ActionEvidence({
         )}
       </DialogContent>
     </Dialog>
+  );
+}
+
+/**
+ * A still preview of a view: the latest action screenshot at t. Used instead of a live replay
+ * when a run has many views, so only the main view runs a replay.
+ */
+export function ShotThumbnail({
+  base,
+  actions,
+  t,
+  label,
+}: {
+  base: string;
+  /** This view's actions, sorted by start. */
+  actions: readonly ReplayAction[];
+  t: number;
+  label: string;
+}) {
+  const shown = actions.findLast((a) => a.after && actionMoment(a) <= t);
+  return (
+    <div
+      data-shot-thumbnail=""
+      className="bg-surface-2 border-hairline relative flex aspect-video items-center justify-center overflow-hidden rounded-md border"
+    >
+      {shown ? (
+        // eslint-disable-next-line @next/next/no-img-element -- same-origin evidence PNG
+        <img
+          src={`${base}/shot?seq=${shown.seq}&side=after`}
+          alt={`Screenshot of ${label} after ${shown.label}`}
+          className="h-full w-full object-contain"
+          loading="lazy"
+          decoding="async"
+        />
+      ) : (
+        <span className="text-caption text-fg-2 px-2 text-center">No screenshot yet</span>
+      )}
+      <span className="text-caption bg-canvas/80 text-fg-2 absolute right-1 bottom-1 rounded px-1">
+        Screenshot
+      </span>
+    </div>
   );
 }
