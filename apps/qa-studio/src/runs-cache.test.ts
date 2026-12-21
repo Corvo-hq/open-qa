@@ -9,7 +9,7 @@ it("restores the exploration status from saved run-list sources", () => {
     timeZone: "UTC",
     target: null,
     duration: 2,
-    usage: null,
+    usage: { inputTokens: 4, outputTokens: 1, costUsd: 0.01 },
     status: { sources: { verdict: null, exploration: "steps" } },
   };
   const saved = {
@@ -32,7 +32,10 @@ it("restores the exploration status from saved run-list sources", () => {
   };
   vi.stubGlobal("sessionStorage", { getItem: () => JSON.stringify([["explore-fixture", saved]]) });
   try {
-    expect(readSaved("explore-fixture")?.snapshot.data.rows[0]?.status.status).toBe("explored");
+    expect(readSaved("explore-fixture")?.snapshot.data.rows[0]).toMatchObject({
+      status: { status: "explored" },
+      usage: row.usage,
+    });
   } finally {
     vi.unstubAllGlobals();
   }

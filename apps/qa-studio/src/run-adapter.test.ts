@@ -487,7 +487,7 @@ it("exposes finding replay positions and ends the run stream without a flow verd
   await writeFile(join(directory, "events.ndjson"), events);
   const run = { id: "explore", flow: "Form usability", startedAt: 1000 };
   const eventIndex = { bytes: Buffer.byteLength(events), count: 2, lastSeq: 2, lastT: 71 };
-  const exploration = { stop: "steps", finishedAt: run.startedAt + 500 };
+  const exploration = { stop: "steps", finishedAt: run.startedAt - 500 };
   const findings = [
     {
       replay: { from: 44, to: 71, view: "page" },
@@ -498,24 +498,29 @@ it("exposes finding replay positions and ends the run stream without a flow verd
       expected: "Visible label",
       description: "Empty label",
       eventSeqs: [2],
-      shots: [],
+      shots: ["shots/finding.png"],
     },
   ];
   await writeFile(
     join(directory, "run.json"),
     JSON.stringify({ run, eventIndex, exploration, findings })
   );
+  const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  await mkdir(join(directory, "stage/shots"), { recursive: true });
+  await writeFile(join(directory, "stage/shots/finding.png"), png);
   const adapter = new RunAdapter(root, "fixture");
   const context = { principal: "local-owner", projectId: "fixture" } as const;
   expect(await adapter.detail(context, "explore")).toMatchObject({
     kind: "success",
     data: {
       status: { status: "explored" },
+      runDuration: 0,
       exploration: {
         findings: [{ seq: 2, replay: { to: 71 }, view: "page", title: "Missing label" }],
       },
     },
   });
+  expect(await adapter.shot(context, "explore", "2", "after")).toEqual(png);
   expect(await adapter.streamPage(context, "explore", String(eventIndex.lastSeq))).toContain(
     '"finished":true'
   );

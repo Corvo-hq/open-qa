@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { formatZoned } from "@/ui/lib/format-time";
 import { projectStatus } from "@corvo/qa-inspect";
+import { explorationSchema, tokenUsageSchema } from "@corvo/qa-engine/protocol";
 import type { RunsData } from "./runs-types";
 import { parseRunsQuery, runsSearch } from "./runs-query";
 
@@ -20,6 +21,9 @@ const zone = z.string().refine((value) => {
     return false;
   }
 });
+const projectedUsage = tokenUsageSchema.extend({
+  costUsd: z.number().finite().nonnegative().nullable(),
+});
 const schema = z.object({
   snapshot: z.object({
     capturedAt: z.iso.datetime(),
@@ -35,15 +39,23 @@ const schema = z.object({
             timeZone: zone,
             target: z.string().nullable(),
             duration: z.number().nonnegative().nullable(),
-            usage: z.null(),
+            usage: projectedUsage.nullable(),
+            usageBreakdown: z
+              .array(
+                z.object({
+                  source: z.enum(["main", "heal", "judge", "reviewer"]).nullable(),
+                  billing: z.enum(["subscription", "metered"]).nullable(),
+                  usage: projectedUsage,
+                })
+              )
+              .optional(),
+            modelAccess: z.enum(["login", "env"]).nullable().optional(),
             // Recompute presentation from the recorded verdict rather than trusting stored CSS/copy.
             status: z
               .object({
                 sources: z.object({
                   verdict: z.string().nullable(),
-                  exploration: z
-                    .enum(["completed", "steps", "usd", "time", "error", "canceled"])
-                    .optional(),
+                  exploration: explorationSchema.shape.stop.optional(),
                 }),
               })
               .transform((value) =>
