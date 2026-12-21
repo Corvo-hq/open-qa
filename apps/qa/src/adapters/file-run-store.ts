@@ -186,6 +186,7 @@ export class FileRunStore implements RunStore {
     await withRunLock(this.qaRoot, runId, async () => {
       const stored = await this.requireRun(runId);
       stored.run.metadata = { ...stored.run.metadata, modelBudget: { ...summary } };
+      if (stored.result && summary.blockedRequests > 0) stored.result.errorReason = "budget";
       if (stored.result?.usage) stored.result.usage = withModelBudget(stored.result.usage, summary);
       await this.save(runId, stored);
     });

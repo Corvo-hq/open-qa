@@ -418,6 +418,7 @@ async function verifyClassifierBudget(
       },
     }).run({ ...plan, budget: { usd: 0.01, enforcement: "hard" } });
     expect(queries).toBe(1);
+    expect(result.runs.map((run) => run.errorReason)).toEqual(["budget", undefined]);
     expect(result.runs.map((run) => run.verdict)).toEqual(["failed", "failed"]);
     expect(calls.map(({ actor, status }) => [actor, status])).toEqual([
       ["visitor", 200],

@@ -227,7 +227,11 @@ export async function runFlow(
         attempt.runId,
         plan.budget.usd,
         () => attempt.run(signal),
-        (message) => attempt.budgetDenied(message)
+        (message) => {
+          // A deferred classifier can exhaust this account after the attempt has finished.
+          if (record) record.errorReason = "budget";
+          else attempt.budgetDenied(message);
+        }
       );
     } else record = await attempt.run(signal);
     runs.push(record);
