@@ -82,10 +82,31 @@ export function assertWindowOrigin(url: string, origins?: readonly string[]) {
     throw new StageError(403, "url_forbidden", "URL is outside the managed window origins");
 }
 
-// A 204 navigation keeps the current document alive. Aborting the main resource
-// would commit Chromium's internal error document with the recorder installed.
+// Wait for a blocked main-resource navigation to settle before operating on the page.
+const restoring = new WeakMap<Page, Promise<void>>();
+export const restoredNavigation = (page: Page) => restoring.get(page);
 const denied = new WeakMap<Page, number>();
 export const deniedNavigations = (page: Page) => denied.get(page) ?? 0;
+
+const pendingDenials = new WeakSet<Page>();
+const observations = new WeakMap<Page, AbortController>();
+export function navigationSignal(page: Page) {
+  let controller = observations.get(page);
+  if (!controller) observations.set(page, (controller = new AbortController()));
+  return controller.signal;
+}
+function denyNavigation(page: Page) {
+  denied.set(page, deniedNavigations(page) + 1);
+  pendingDenials.add(page);
+  observations.get(page)?.abort();
+  observations.delete(page);
+}
+export async function checkNavigation(page: Page) {
+  await restoredNavigation(page);
+  if (pendingDenials.delete(page)) {
+    throw new StageError(403, "url_forbidden", "Navigation was blocked by the QA target policy");
+  }
+}
 
 export async function installPagePolicy(
   context: BrowserContext,
@@ -117,10 +138,22 @@ export async function installPagePolicy(
       await route.continue({ headers });
     } catch {
       if (mainDocument) {
-        denied.set(page, deniedNavigations(page) + 1);
-        await route
-          .fulfill({ status: 204, body: "" })
-          .catch(() => route.abort("blockedbyclient").catch(() => {}));
+        denyNavigation(page);
+        const previous = page.url();
+        if (/^https?:/.test(previous) && !restoring.has(page)) {
+          // Supersede the paused navigation before aborting it so Chromium never
+          // commits its error document. The replacement GET uses the same policy.
+          const restore = page.goto(previous, { waitUntil: "domcontentloaded" }).then(() => {});
+          restoring.set(page, restore);
+          try {
+            await restore;
+          } catch {
+            /* Closing the view also cancels the navigation. */
+          } finally {
+            restoring.delete(page);
+          }
+        }
+        await route.abort("aborted").catch(() => {});
       } else await route.abort("blockedbyclient").catch(() => {});
     }
   });
@@ -201,21 +234,10 @@ export async function installRedirectPolicy(
           event.resourceType === "Document" &&
           event.responseStatusCode
         ) {
-          denied.set(page, deniedNavigations(page) + 1);
+          denyNavigation(page);
           await session
-            .send("Fetch.fulfillRequest", {
-              requestId: event.requestId,
-              responseCode: 204,
-              body: "",
-            })
-            .catch(() =>
-              session
-                .send("Fetch.failRequest", {
-                  requestId: event.requestId,
-                  errorReason: "BlockedByClient",
-                })
-                .catch(() => {})
-            );
+            .send("Fetch.failRequest", { requestId: event.requestId, errorReason: "Aborted" })
+            .catch(() => {});
           return;
         }
         await session

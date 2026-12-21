@@ -11,6 +11,7 @@ export const findingInputSchema = findingSchema.pick({ severity: true, category:
   description: line,
 });
 export const explorationSchema = z.strictObject({
+  warnings: z.array(z.string()).optional(),
   finishedAt: z.number().int().nonnegative(),
   stop: z.enum(["completed", "steps", "time", "usd", "canceled", "error"]),
 });
@@ -35,10 +36,11 @@ export function exploreFindings(events: readonly RunEvent[]): Finding[] {
       target?.layer === "semantic" &&
       target.role !== "document" &&
       [target.role, target.name, target.label].filter(Boolean).join(" ");
-    const identity = element || input.title;
+
     const fingerprint = JSON.stringify([
       action?.data?.pagePath ?? paths.get(view) ?? "/",
-      identity
+      element || "",
+      input.title
         .normalize("NFKC")
         .toLowerCase()
         .replace(/[^\p{L}\p{N}]+/gu, " ")

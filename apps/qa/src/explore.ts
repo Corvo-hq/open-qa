@@ -121,7 +121,7 @@ async function runActor(
     for await (const e of session.turn(mission, active)) {
       if (e.kind === "usage" && usage(e)) return "usd";
       if (e.kind === "turn_end") {
-        if (e.reason === "budget" && e.message === "error_max_budget_usd") return "usd";
+        if (e.reason === "budget") return "usd";
         if (e.reason !== "done") throw new Error("Exploration agent stopped: " + e.reason);
         return "completed";
       }
@@ -239,6 +239,11 @@ export async function explore(path: string | undefined, options: ExploreOptions 
   }
   let stop: Exploration["stop"] = "error";
   let error: unknown;
+  const warnings: string[] = [];
+  function warn(message: string) {
+    warnings.push(message);
+    console.warn(message);
+  }
   const events: RunEvent[] = [];
   await store.createRun({
     id: runId,
@@ -338,9 +343,10 @@ export async function explore(path: string | undefined, options: ExploreOptions 
   } finally {
     signal.removeEventListener("abort", abortProvision);
     try {
-      await untilAbort(session?.close() ?? Promise.resolve(), AbortSignal.timeout(3000)).catch(
+      await untilAbort(session?.close() ?? Promise.resolve(), AbortSignal.timeout(8000)).catch(
         (cause) => {
-          error ??= cause;
+          if (stop === "error") error ??= cause;
+          warn("Exploration agent cleanup did not finish.");
         }
       );
       if (stage) {
@@ -377,7 +383,10 @@ export async function explore(path: string | undefined, options: ExploreOptions 
       "page_crash"
   )
     error = new Error("Page crashed without recovery");
-  if (stop === "time" || stop === "canceled") error = undefined;
+  if (stop === "time" || stop === "canceled") {
+    if (error) warn("Exploration cleanup was incomplete. Recent artifacts may be unavailable.");
+    error = undefined;
+  }
   if (error) stop = "error";
   else if (
     stop === "completed" &&
@@ -386,12 +395,14 @@ export async function explore(path: string | undefined, options: ExploreOptions 
     stop = "steps";
   for (const sample of samples)
     await persist({ ...sample, seq: (events.at(-1)?.seq ?? 0) + 1, t: events.at(-1)?.t ?? 0 });
-  const result = { stop, finishedAt: Date.now() };
+  const result = { stop, finishedAt: Date.now(), ...(warnings.length > 0 && { warnings }) };
   const findings = exploreFindings(events);
   await store.finishExploration(runId, result, findings);
   const scan = await scanRunArtifacts(root, runId, redactor);
   await store.recordArtifactScan(runId, scan);
-  if (scan.status !== "passed")
+  if (scan.status !== "passed" && error)
+    console.warn("Exploration artifacts failed publication scan: " + runId);
+  if (scan.status !== "passed" && !error)
     throw new Error("Exploration artifacts failed publication scan: " + runId);
   if (error)
     throw new Error(

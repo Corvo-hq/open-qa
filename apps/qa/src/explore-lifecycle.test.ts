@@ -124,12 +124,15 @@ it("preserves live findings after cancellation even if the stage disappears and 
     ),
   });
   expect(report.stop).toBe("canceled");
+  expect((await store.getRun(report.runId))?.exploration?.warnings).toContain(
+    "Exploration cleanup was incomplete. Recent artifacts may be unavailable."
+  );
   expect(report.findings[0]?.title).toBe("Missing label");
   expect((await store.getRun(report.runId))?.run.metadata?.artifactScan).toMatchObject({
     status: "passed",
   });
   expect(mocks.dispose).toHaveBeenCalledOnce();
-}, 10000);
+}, 15000);
 
 it("stops a never-ending agent at the action limit after the reserved reporting window", async () => {
   log.push(finding);
@@ -200,7 +203,15 @@ it("passes the selected model, metered cap and access and records measured usage
     runtime: { id: "mock", start },
   });
   expect(mocks.options).toHaveBeenCalledWith(
-    expect.objectContaining({ redactions: expect.arrayContaining(["fake-client-secret"]) })
+    expect.objectContaining({
+      redactions: expect.arrayContaining(["fake-client-secret"]),
+      page: expect.objectContaining({
+        accessHeaders: expect.objectContaining({
+          origin: "https://example.test",
+          headers: expect.objectContaining({ "cf-access-client-secret": "fake-client-secret" }),
+        }),
+      }),
+    })
   );
   expect(start).toHaveBeenCalledWith(
     expect.objectContaining({
@@ -256,8 +267,42 @@ it("records the runtime dollar-cap stop even when its final cost rounds below th
     modelAccess: "env",
     runtime: runtime(async function* () {
       yield { kind: "usage", inputTokens: 3, outputTokens: 1, costUsd: 0.099 };
-      yield { kind: "turn_end", reason: "budget", message: "error_max_budget_usd" };
+      yield { kind: "turn_end", reason: "budget", message: "Budget exhausted" };
     }),
   });
   expect(report.stop).toBe("usd");
+});
+
+it("retains completed when a custom runtime never finishes closing", async () => {
+  const report = await explore(undefined, {
+    ...options(),
+    runtime: runtime(
+      async function* () {
+        yield { kind: "turn_end", reason: "done" };
+      },
+      () => new Promise(() => {})
+    ),
+  });
+  expect(report.stop).toBe("completed");
+  expect(report.warnings).toContain("Exploration agent cleanup did not finish.");
+}, 15000);
+
+it("preserves the agent failure when an artifact also fails its scan", async () => {
+  vi.stubEnv("ANTHROPIC_API_KEY", "synthetic-scan-marker");
+  mocks.flush.mockImplementation(async ({ destination: { path } }) => {
+    await mkdir(path, { recursive: true });
+    await writeFile(join(path, "diagnostic.txt"), "synthetic-scan-marker");
+  });
+  await expect(
+    explore(undefined, {
+      ...options(),
+      modelAccess: "env",
+      runtime: runtime(async function* () {
+        yield { kind: "turn_end", reason: "blocked" };
+      }),
+    })
+  ).rejects.toThrow("blocked");
+  expect((await new FileRunStore(root).listRuns())[0]?.run.metadata?.artifactScan).toMatchObject({
+    status: "secret-leak",
+  });
 });

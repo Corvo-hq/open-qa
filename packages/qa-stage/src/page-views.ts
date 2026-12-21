@@ -16,6 +16,8 @@ import type {
 import { StageError, type DriverContext, type StageDrivers } from "./drivers";
 import {
   deniedNavigations,
+  checkNavigation,
+  navigationSignal,
   assertPageUrl,
   assertWindowOrigin,
   installPagePolicy,
@@ -394,7 +396,11 @@ export class PageViews implements ViewDriver {
       }
       await this.lifecycle?.prepare(entry, parsed?.data);
       const deniedBefore = deniedNavigations(page);
-      await page.goto(url, { waitUntil: "domcontentloaded", signal: driver.signal });
+      await page
+        .goto(url, { waitUntil: "domcontentloaded", signal: driver.signal })
+        .catch((error) => {
+          if (deniedNavigations(page) === deniedBefore) throw error;
+        });
       if (deniedNavigations(page) > deniedBefore)
         throw new StageError(403, "url_forbidden", "Navigation blocked by QA");
       if (request.type === "page")
@@ -566,8 +572,17 @@ export class PageViews implements ViewDriver {
   }
   async observe(view: string, context: ToolContext): Promise<ViewObservation> {
     const page = this.entry(view, context.actor).page;
-    const fingerprint = await this.snapshot(view, context);
-    const buffer = await page.screenshot({ type: "png", signal: context.signal });
+    await checkNavigation(page);
+    const signal = context.signal
+      ? AbortSignal.any([navigationSignal(page), context.signal])
+      : navigationSignal(page);
+    let fingerprint: string, buffer: Buffer;
+    try {
+      fingerprint = await this.snapshot(view, { ...context, signal });
+      buffer = await page.screenshot({ type: "png", signal });
+    } finally {
+      await checkNavigation(page);
+    }
     const shot = `shots/${randomUUID()}.png`;
     await mkdir(join(this.dir, "shots"), { recursive: true });
     await writeFile(join(this.dir, shot), buffer);

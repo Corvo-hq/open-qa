@@ -490,7 +490,9 @@ export class ToolGateway {
         if (driver) {
           try {
             after = observationSchema.parse(await driver.observe(context.view!, context));
-          } catch {
+          } catch (error) {
+            if (output && error instanceof StageError && error.code === "url_forbidden")
+              output.error = { code: error.code, message: error.message };
             // A failed screenshot must not invite the agent to repeat a completed
             // mutation, or replace the command's more useful classified error.
             if (output && !output.error)
@@ -513,7 +515,8 @@ export class ToolGateway {
         ...(output?.image ? { image: output.image } : {}),
         ok: false,
         error:
-          error instanceof ToolFailure
+          error instanceof ToolFailure ||
+          (error instanceof StageError && error.code === "url_forbidden")
             ? { code: error.code, message: error.message }
             : { code: "tool_failed", message: "Tool execution failed" },
         ms: this.options.clock.now() - started,

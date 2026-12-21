@@ -30,7 +30,17 @@ const outputSchema = z.strictObject({
       })
     )
     .max(160),
-  findings: z.array(findingSchema).max(32),
+  findings: z
+    .array(
+      findingSchema
+        .pick({ severity: true, description: true, eventSeqs: true, shots: true })
+        .extend({
+          actor: reviewCheckSchema.shape.actor,
+          step: reviewCheckSchema.shape.step,
+          category: z.enum(["scope", "other"]),
+        })
+    )
+    .max(32),
 });
 const SYSTEM = `You are an independent QA reviewer. You have no tools and cannot take actions.
 For every supplied step return exactly five checks using this fixed rubric:

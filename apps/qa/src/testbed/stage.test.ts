@@ -269,6 +269,21 @@ describe("testbed through the real stage CLI and HTTP/MCP", () => {
     });
     expect(response.status).toBe(403);
     expect(await response.json()).toMatchObject({ error: { code: "url_forbidden" } });
+    const redirected = await fetch(`${stage!.endpoint}/views`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${stage!.conductorToken}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        actor: "alice",
+        view: "redirect",
+        type: "page",
+        url: `${site!.origin}/redirect-out`,
+      }),
+    });
+    expect(redirected.status).toBe(403);
+    expect(await redirected.json()).toMatchObject({ error: { code: "url_forbidden" } });
     expect((await call("web_goto", { url: `${site!.origin}/redirect-out` })).result).toMatchObject({
       ok: false,
       error: { code: "url_forbidden" },

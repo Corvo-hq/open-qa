@@ -265,11 +265,26 @@ it.each([true, false])(
     const server = createServer((req, res) => {
       methods.push(req.method!);
       res.setHeader("content-type", "text/html");
-      if (req.url === "/workshop-help")
+      if (req.url === "/workshop-help/syntheticlongpathsegment")
         res.end(
-          '<h1>Help</h1><a href="http://outside.invalid/">Outside</a><a href="/redirect">Redirect</a><form action="/save" method="post"><button>Save</button></form><script>fetch("/save",{method:"POST"}).catch(()=>{}).finally(()=>fetch("/ready"))</script>'
+          `<h1>Help</h1><a href="http://outside.invalid/">Outside</a>
+          <button onclick="location.href='http://outside.invalid/'">Immediate</button>
+          <button onclick="setTimeout(()=>location.href='http://outside.invalid/',15)">Delayed</button>
+          <a href="/redirect">Redirect</a>
+          <form action="/redirect"><button>Form redirect</button></form>
+          <form action="/save" method="post"><button>Save</button></form>
+          <a target="_blank" href="http://outside.invalid/">Popup</a>
+          <button onclick="document.querySelector('iframe').src='http://outside.invalid/'">Frame</button><iframe></iframe>
+          <output></output><button onclick="document.querySelector('output').textContent='Button worked'">Probe</button>
+          <form onsubmit="event.preventDefault();document.querySelector('output').textContent='Handled Action'"><input name="action"><button>Action</button></form>
+          <form onsubmit="event.preventDefault();document.querySelector('output').textContent='Handled Method'"><input name="method"><button>Method</button></form>
+          <form action="javascript:void(0)" onsubmit="document.querySelector('output').textContent='Handled JS'"><button>JS</button></form>
+          <a href="http://outside.invalid/" onclick="event.preventDefault();document.querySelector('output').textContent='Handled Link'">Link</a>
+          <form action="http://outside.invalid/" onsubmit="event.preventDefault();document.querySelector('output').textContent='Handled Form'"><button>Form</button></form>
+          <form action="/save" method="post" onsubmit="event.preventDefault();document.querySelector('output').textContent='Handled Post'"><button>Post</button></form>
+          <script>fetch("/save",{method:"POST"}).catch(()=>{}).finally(()=>fetch("/ready"))</script>`
         );
-      else if (req.url === "/redirect") {
+      else if (req.url?.split("?")[0] === "/redirect") {
         res.writeHead(302, { location: "http://outside.invalid/" }).end();
       } else {
         res.end();
@@ -292,7 +307,8 @@ it.each([true, false])(
           name: "Help",
           mission: "Check controls",
           readOnly: !protectedTarget,
-          startPath: "/workshop-help",
+          steps: 128,
+          startPath: "/workshop-help/syntheticlongpathsegment",
         })
       );
       const report = await explore(file, {
@@ -306,20 +322,43 @@ it.each([true, false])(
               async close() {},
               async *turn() {
                 await finished;
-                for (const label of ["Outside", "Save", "Redirect"]) {
+                const click = async (label: string) => {
                   const snapshot = await mcpCall(mcp, "view_snapshot", {});
-                  expect(snapshot.ok).toBe(true);
                   const ref =
                     snapshot.ok &&
-                    String(snapshot.data.text).match(new RegExp(label + '".*?ref=(e\\d+)'))?.[1];
-                  expect(ref).toBeTruthy();
-                  expect(await mcpCall(mcp, "web_click", { ref })).toMatchObject({
-                    ok: false,
-                    error: { code: "url_forbidden" },
-                  });
+                    String(snapshot.data.text).match(
+                      new RegExp('"' + label + '".*?ref=([a-z0-9]+)')
+                    )?.[1];
+                  expect(ref, label).toBeTruthy();
+                  return mcpCall(mcp, "web_click", { ref });
+                };
+                for (const label of [
+                  "Outside",
+                  "Immediate",
+                  "Delayed",
+                  "Redirect",
+                  "Form redirect",
+                  "Save",
+                  "Popup",
+                  "Frame",
+                ]) {
+                  const result = await click(label);
+                  if (!["Popup", "Frame"].includes(label))
+                    expect(result, label).toMatchObject({
+                      ok: false,
+                      error: { code: "url_forbidden" },
+                    });
+                  expect(await click("Probe"), label).toMatchObject({ ok: true });
                   expect(await mcpCall(mcp, "view_text", {})).toMatchObject({
                     ok: true,
-                    data: { text: expect.stringContaining("Help") },
+                    data: { text: expect.stringContaining("Button worked") },
+                  });
+                }
+                for (const label of ["Action", "Method", "JS", "Link", "Form", "Post"]) {
+                  expect(await click(label), label).toMatchObject({ ok: true });
+                  expect(await mcpCall(mcp, "view_text", {})).toMatchObject({
+                    ok: true,
+                    data: { text: expect.stringContaining("Handled " + label) },
                   });
                 }
                 yield { kind: "turn_end", reason: "done" };
@@ -329,12 +368,21 @@ it.each([true, false])(
         },
       });
       expect(report.stop).toBe("completed");
+      const events = await new FileRunStore(root).readEvents(report.runId);
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          kind: "action",
+          tool: "web_click",
+          data: expect.objectContaining({ pagePath: "/workshop-help/[omitted]" }),
+        })
+      );
+
       expect(new Set(methods)).toEqual(new Set(["GET"]));
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   },
-  30000
+  60000
 );
 
 it.each(["SIGTERM", "SIGHUP", "SIGINT"] as const)(

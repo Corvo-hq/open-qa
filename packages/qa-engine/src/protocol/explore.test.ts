@@ -79,3 +79,17 @@ it("retains the triggering action under network noise and delayed or repeated re
     })
   ).toMatchObject({ step: "check" });
 });
+
+it("keeps different observations about the same control", () => {
+  const titles = ["Wrong total", "Missing label", "Spelling error"];
+  expect(
+    exploreFindings([
+      click,
+      ...titles.map((title, i) => ({
+        ...report,
+        seq: report.seq + i,
+        args: { ...report.args, title },
+      })),
+    ]).map((f) => f.title)
+  ).toEqual(titles);
+});
