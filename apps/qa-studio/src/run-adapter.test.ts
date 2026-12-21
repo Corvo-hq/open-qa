@@ -545,7 +545,7 @@ it("masks typed text in detail and captions when the recording misses part of th
   // Ada is typed at 5.1 s; the action's window runs 4.75-5.45 s, over blocks 2, 3 and 4.
   const extras = {
     typing: {
-      records: [105200, 105400].map((t) => rrweb(t, { source: 3, id: 10, x: 0, y: 1 })),
+      records: [105200, 105400, 105460].map((t) => rrweb(t, { source: 3, id: 10, x: 0, y: 1 })),
     },
     splits: [105050, 105150, 105300, 106000],
   };
@@ -571,6 +571,21 @@ it("masks typed text in detail and captions when the recording misses part of th
     await writeFile(path, JSON.stringify(manifest));
   });
   expect(lost.captions[0]).toBe(MASKED);
+  // The recording's last stop: the window ends at 5.45 s.
+  for (const [t, caption] of [
+    [5500, NAME],
+    [5400, MASKED],
+    [4000, MASKED],
+  ] as const) {
+    const stopped = await typedDetail(extras, async (stage) => {
+      const path = join(stage, "events.ndjson");
+      const rows = (await readFile(path, "utf8")).trim().split("\n");
+      const start = JSON.parse(rows[0]);
+      rows.push(JSON.stringify({ ...start, kind: "record_stopped", seq: rows.length + 1, t }));
+      await writeFile(path, rows.join("\n") + "\n");
+    });
+    expect([t, stopped.captions[0]]).toEqual([t, caption]);
+  }
   // So does a block summary that reached its limit within the window.
   const truncated = await typedDetail({
     typing: { records: Array.from({ length: MAX_KEY_EVENTS }, () => focusOn(105200, 24)) },
@@ -580,15 +595,23 @@ it("masks typed text in detail and captions when the recording misses part of th
 });
 
 it("masks typed text in detail and captions for fields with sensitive attributes", async () => {
-  const type = (attributes: Record<string, string>) =>
+  const type = (attributes: Record<string, string>, name: string | null = "Quantity") =>
     typedDetail({
       typing: {
         fields: [[25, attributes]],
         records: [focusOn(109400, 25), valueOf(109400, 25, "739154")],
-        actions: [[9500, 9450, "screen_type", { text: "739154" }, null]],
+        actions: [[9500, 9450, "screen_type", { text: "739154" }, name]],
       },
     });
-  expect((await type({ name: "quantity" })).captions[4]).toBe('Type "739154"');
+  const plain = await type({ name: "quantity" });
+  expect(plain.captions[4]).toBe('Type "739154" in “Quantity”');
+  // The stage names the field by its label. A sensitive one, or none at all, is never overruled by
+  // attributes that look plain.
+  for (const name of ["Verification code", null]) {
+    const { captions, json } = await type({ name: "quantity" }, name);
+    expect(captions[4]).toMatch(/^Type "••••"/);
+    expect(json).not.toContain("739154");
+  }
   for (const attributes of [
     { autocomplete: "one-time-code" },
     { autocomplete: "cc-number" },
@@ -596,7 +619,7 @@ it("masks typed text in detail and captions for fields with sensitive attributes
     { id: "cardNumber" },
   ] as Record<string, string>[]) {
     const { captions, json } = await type(attributes);
-    expect([attributes, captions[4]]).toEqual([attributes, 'Type "••••"']);
+    expect([attributes, captions[4]]).toEqual([attributes, 'Type "••••" in “Quantity”']);
     expect(json).not.toContain("739154");
   }
 });

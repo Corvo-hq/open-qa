@@ -50,7 +50,14 @@ import { PlayerSurface, type PlaybackPrefs } from "./player-surface";
 import { ActionEvidence, ShotThumbnail } from "./action-evidence";
 import { readableStepText, RunStepsPanel } from "./run-steps-panel";
 import { ReplayViewPanel, readJson } from "./replay-view";
-import { narrationAt, parseTime, timeLabel, stepAt } from "./run-time";
+import {
+  linkedSelection,
+  narrationAt,
+  parseTime,
+  stepAt,
+  timeLabel,
+  viewForStep,
+} from "./run-time";
 import { studioUrl, validId, type LinkQuery } from "./urls";
 import type { RunDetail } from "./run-types";
 
@@ -265,17 +272,9 @@ export function RunDetailView({
     [rate, setRate] = useState(1),
     [evidence, setEvidence] = useState<ReplayAction | null>(null),
     [version, setVersion] = useState(0),
-    [chosenStep, setStep] = useState(
-      query.step ??
-        (query.t === undefined ? data.steps.find((s) => s.status === "failed")?.id : undefined)
-    ),
-    [chosenView, setActiveView] = useState(
-      [query.view, data.steps.find((s) => s.status === "failed")?.failureView].find(
-        (id) => id && data.recordings.some((r) => r.view === id)
-      ) ??
-        data.recordings[0]?.view ??
-        null
-    ),
+    [linked] = useState(() => linkedSelection(data.recordings, data.steps, query)),
+    [chosenStep, setStep] = useState(linked.step),
+    [chosenView, setActiveView] = useState(linked.view),
     [focusView, setFocusView] = useState(true),
     [phone, setPhone] = useState<boolean | null>(null);
   const [copyError, setCopyError] = useState(""),
@@ -390,8 +389,11 @@ export function RunDetailView({
     ...(stepId && validId(stepId) ? { step: stepId } : {}),
     ...(activeView ? { view: activeView } : {}),
   });
-  // Without a step, the step is the one on screen in the view it seeks to.
-  const seek = (time: number, chosen?: string, viewId = activeView) => {
+  // A chosen step brings its actor's view along. Without one, the step is the one on screen in the
+  // view it seeks to.
+  const seek = (time: number, chosen?: string, view?: string | null) => {
+    const target = data.steps.find((s) => s.id === chosen);
+    const viewId = view ?? (target ? viewForStep(recordings, target, activeView) : activeView);
     setActiveView(viewId);
     const value = Math.min(duration, Math.max(0, Math.floor(time)));
     const stepId = chosen ?? stepFor(value, viewId);
@@ -597,11 +599,7 @@ export function RunDetailView({
     (cue) => cue.t <= t && (!cue.view || cue.view === activeView)
   );
   function seekStep(target: RunDetail["steps"][number]) {
-    const view =
-      actor === target.actor
-        ? activeView
-        : (recordings.find((r) => r.actor === target.actor)?.view ?? activeView);
-    seek(target.seek, target.id, view);
+    seek(target.seek, target.id);
   }
   const recorded = (view: string) => recordings.some((r) => r.view === view);
   /** Jumps to the moment an action reaches the page, on its view when following views. */
@@ -772,12 +770,7 @@ export function RunDetailView({
                 className="min-h-11"
                 disabled={!failure}
                 onClick={() =>
-                  failure &&
-                  seek(
-                    failure.failure ?? failure.seek,
-                    failure.id,
-                    failure.failureView ?? activeView
-                  )
+                  failure && seek(failure.failure ?? failure.seek, failure.id, failure.failureView)
                 }
               >
                 Jump to failure
@@ -875,7 +868,7 @@ export function RunDetailView({
                   setSpeed(next);
                 }}
                 toggle={toggle}
-                seek={(time, stepId) => (stepId ? seek(time, stepId) : seek(time))}
+                seek={seek}
                 time={t}
                 caption={
                   <>

@@ -1,15 +1,14 @@
 import { expect, it } from "vitest";
-import type { ReplayEvent, ReplayManifest, RunEvent } from "@corvo/qa-engine/protocol";
+import type { ReplayEvent } from "@corvo/qa-engine/protocol";
 import {
   CACHE_LIMITS,
   cacheBytes,
   digest,
   MAX_KEY_EVENTS,
-  recordingHoles,
   scanView,
   summarizeRows,
-  typedValueVisible,
 } from "./recording-scan";
+import { typedTextProven, type ActionEvent } from "./typed-text";
 
 const row = (t: number, type: number, data: ReplayEvent["event"]["data"]): ReplayEvent => ({
   seq: t,
@@ -78,7 +77,7 @@ function recording(blocks: ReplayEvent[][], checkpoint: (number | null)[] = bloc
     },
   };
 }
-/** Whether a recording lets `value`, typed during `window`, be shown. */
+/** Whether a recording lets `value`, typed during `window`, be shown; the other rules all hold. */
 async function shown(
   value: string,
   window: { start: number; end: number },
@@ -88,7 +87,25 @@ async function shown(
   const { options } = recording(blocks);
   options.typed = [window];
   change(options);
-  return typedValueVisible(value, (await scanView(options)).trace, window);
+  // The rules look 300 ms around the action.
+  const action: ActionEvent = {
+    kind: "action",
+    by: "agent",
+    seq: 1,
+    t: window.end - 300,
+    ms: window.end - window.start - 600,
+    tool: "web_fill",
+    args: { value },
+    target: { layer: "semantic", role: "textbox", name: "Name" },
+    ok: true,
+  };
+  return typedTextProven({
+    runRecords: [action],
+    stageRecords: [action],
+    typing: [action],
+    sessions: [{ start: 0, end: Infinity }],
+    trace: (await scanView(options)).trace,
+  });
 }
 
 it("summarizes visible page changes, navigations and field input without keeping text", () => {
@@ -132,7 +149,7 @@ it("summarizes visible page changes, navigations and field input without keeping
 });
 
 const plain = [field(1), field(2), field(3)];
-const window = { start: 800, end: 1300 };
+const window = { start: 700, end: 1300 };
 
 it("shows typed text only when the field the keys went to shows it", async () => {
   const typed = (...rows: ReplayEvent[]) => [[snapshot(0, ...plain), ...rows]];
@@ -188,13 +205,6 @@ it("hides typed text when the recording cannot tie it to one focused field", asy
       [snapshot(0, ...plain), focus(700, 1), snapshot(750, ...plain), input(1000, 1, "Ada")],
     ])
   ).toBe(false);
-});
-
-it("hides typed text another typing action on the view could explain", async () => {
-  const { options } = recording([[snapshot(0, ...plain), focus(1000, 1), input(1050, 1, "Ada")]]);
-  const { trace } = await scanView({ ...options, typed: [window] });
-  expect(typedValueVisible("Ada", trace, window, [{ start: 1100, end: 1200 }])).toBe(true);
-  expect(typedValueVisible("Ada", trace, window, [{ start: 1000, end: 1200 }])).toBe(false);
 });
 
 it("hides typed text of fields with sensitive attributes or fields it never saw", async () => {
@@ -319,58 +329,6 @@ it("treats a summary that reached its limit as incomplete from there on", async 
   const next = [focus(2000, 1), input(2050, 1, "Bob")];
   expect(await shown("Bob", { start: 1900, end: 2100 }, [typed, next])).toBe(true);
   expect(await shown("Bob", { start: 1900, end: 2100 }, [[...typed, ...noise], next])).toBe(false);
-});
-
-it("finds the stretches a recording is known to have lost", () => {
-  const { index } = recording([
-    [mutation(0), mutation(1000)],
-    [mutation(2000), mutation(3000)],
-    [mutation(4000), mutation(5000)],
-  ]).options;
-  type Missing = ReplayManifest["views"][number]["segments"][number]["missing"];
-  const view = (first: Missing, second: Missing = []) => ({
-    view: "web",
-    index: "views/web/index.json",
-    browser: "chromium",
-    viewport: { width: 800, height: 600 },
-    segments: [
-      { document: "a", firstSeq: 1, lastSeq: 4, missing: first },
-      { document: "b", firstSeq: 5, lastSeq: 6, missing: second },
-    ],
-  });
-  const event = (kind: "record_started" | "record_stopped", t: number, of = "web") =>
-    ({ kind, by: "conductor", seq: 1, t, view: of, format: "rrweb", index: "x" }) as RunEvent;
-  const stopped = [event("record_started", 0), event("record_stopped", 5100)];
-  expect(recordingHoles(view([]), index, stopped)).toEqual([]);
-  expect(recordingHoles(view(["canvas"]), index, stopped)).toEqual([]);
-  // Losing the tail costs only what came after the last event of that document.
-  expect(recordingHoles(view(["unflushed-tail"]), index, stopped)).toEqual([
-    { start: 3000, end: 4000 },
-  ]);
-  expect(recordingHoles(view([], ["page-crash"]), index, stopped)).toEqual([
-    { start: 5000, end: Infinity },
-  ]);
-  // Anything else may have dropped events anywhere in it.
-  for (const reason of ["resource-limit", "recording-failed", "cross-origin-iframe"] as const)
-    expect(recordingHoles(view([reason, "unflushed-tail"]), index, stopped)).toEqual([
-      { start: 0, end: 4000 },
-    ]);
-  // Not stopped: events after the last saved block may still be coming.
-  expect(recordingHoles(view([]), index, [event("record_started", 0)])).toEqual([
-    { start: 5000, end: Infinity },
-  ]);
-  expect(recordingHoles(view([]), index, [stopped[1], event("record_stopped", 9, "b")])).toEqual(
-    []
-  );
-  // Nothing is recorded between a stop and the next start.
-  expect(
-    recordingHoles(view([]), index, [
-      event("record_started", 0),
-      event("record_stopped", 3100),
-      event("record_started", 3900),
-      event("record_stopped", 5100),
-    ])
-  ).toEqual([{ start: 3100, end: 3900 }]);
 });
 
 it("reads only blocks near the windows, within budget, and treats unread blocks as busy", async () => {

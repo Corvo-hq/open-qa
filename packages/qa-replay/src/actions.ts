@@ -9,9 +9,19 @@ const REDACTED = "[redacted]";
 const SECRET_REFERENCE = /\{\{\s*secrets\./i;
 // Studio's run text redaction (run-steps.ts) shares this rule.
 export const SECRET_ASSIGNMENT = /\b(password|token|authorization|cookie|secret)\s*[:=]\s*\S+/gi;
-// Accessible names of fields whose contents must never be replayed as text.
+// Names of fields whose contents must never be replayed as text. A bare "code" counts: that is what
+// many one-time code fields are called.
 const SENSITIVE_FIELD =
-  /pass(?:word|code|phrase)?|pwd|密碼|口令|暗碼|\bpin(?: ?code)?\b|\bt?otp(?: ?code)?\b|\b[2m]fa\b|one[- ]?time|(?:verification|security|auth|access|sms) ?code|驗證碼|secret|token|api[ _-]?key|credential|\bcvv2?\b|\bcvc2?\b|\bcsc\b|card ?num(?:ber)?|信用卡/i;
+  /pass(?:word|code|phrase)?|pwd|密碼|密码|口令|暗碼|\bpin(?: ?code)?\b|\bt?otp(?: ?code)?\b|\b[2m]fa\b|one[- ]?time|\bcodes?\b|(?:verification|security|auth|access|sms) ?code|[驗認]證碼|[验认]证码|安全[碼码]|secret|token|api ?key|credential|\bcvv2?\b|\bcvc2?\b|\bcsc\b|card ?num(?:ber)?|信用卡/i;
+/** True when a field's name, label or attribute reads as a password, code, key or card field. */
+export const sensitiveName = (name: string) =>
+  // The stage masks secrets inside names too; what such a name says is not known.
+  name.includes(STAGE_MASK) ||
+  name.includes(REDACTED) ||
+  SENSITIVE_FIELD.test(
+    // cardNumber, otp_code and pin-code read as words.
+    name.replace(/([a-z\d])([A-Z])/g, "$1 $2").replace(/[^\p{L}\p{N}]+/gu, " ")
+  );
 
 export type ActionKind =
   | "click"
@@ -79,7 +89,7 @@ function clip(text: string, max = 32) {
 /** True when a target looks like a password, one-time code, key or card field. */
 export function sensitiveTarget(target: Target | undefined) {
   if (!target || target.layer !== "semantic") return false;
-  return [target.name, target.label].some((text) => !!text && SENSITIVE_FIELD.test(text));
+  return [target.name, target.label].some((text) => !!text && sensitiveName(text));
 }
 
 /** True when a typed value is, contains or references a secret under the run redaction rules. */
@@ -119,14 +129,7 @@ export function sensitiveField(attributes: Readonly<Record<string, unknown>>) {
     text("type").toLowerCase() === "password" ||
     "data-rr-is-password" in attributes ||
     SENSITIVE_AUTOCOMPLETE.test(text("autocomplete")) ||
-    ["name", "id", "aria-label", "placeholder"].some((name) =>
-      // cardNumber, otp_code and pin-code read as words.
-      SENSITIVE_FIELD.test(
-        text(name)
-          .replace(/([a-z\d])([A-Z])/g, "$1 $2")
-          .replace(/[^\p{L}\p{N}]+/gu, " ")
-      )
-    )
+    ["name", "id", "aria-label", "placeholder"].some((name) => sensitiveName(text(name)))
   );
 }
 
@@ -137,6 +140,13 @@ export function typedValue(event: Pick<ActionEvent, "tool" | "args">) {
     ? value
     : null;
 }
+
+// Keys that type nothing, alone or as a shortcut. Any other key may be one character of a secret.
+const NAMED_KEY =
+  /^(?:Shift\+)?(?:Enter|Tab|Escape|Backspace|Delete|Insert|Home|End|PageUp|PageDown|Arrow(?:Up|Down|Left|Right)|F\d{1,2})$/;
+const SHORTCUT = /^(?:Shift\+)?(?:Control|ControlOrMeta|Alt|Meta)\+/;
+const pressedKey = (key: string) =>
+  NAMED_KEY.test(key) || SHORTCUT.test(key) ? clip(key, 24) : MASKED_TEXT;
 
 function scrollArrow(args: ActionEvent["args"]) {
   const x = typeof args.deltaX === "number" ? args.deltaX : 0;
@@ -187,7 +197,7 @@ export function actionLabel(
     }
     case "web_press":
     case "screen_key":
-      label = "Press " + (typeof args.key === "string" ? clip(sanitize(args.key), 24) : "key");
+      label = "Press " + (typeof args.key === "string" ? pressedKey(args.key) : "key");
       break;
     case "web_select": {
       const text = typed(args.values, event.target, sanitize);

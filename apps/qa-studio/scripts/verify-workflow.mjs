@@ -37,6 +37,7 @@ await writeFile(
     "}, {id: inspect, do: Inspect the confirmation}]\n"
 );
 await runFixture(root, "example");
+await runFixture(root, "typed", "web", { typing: true });
 await multiViewFixture(root);
 const child = spawn(
   process.execPath,
@@ -133,6 +134,35 @@ try {
   const sse = await stream.text();
   assert.match(sse, /event: committed/);
   assert.doesNotMatch(sse, /^id: 1$/m);
+  // One typed action the server shows and one it masks. The caption, the step's action list and the
+  // label at the cursor must all repeat the server's label, not work out their own.
+  const typedPage = await context.request.get(base + "/runs/typed");
+  const flight = [
+    ...(await typedPage.text()).matchAll(/self\.__next_f\.push\(\[1,("(?:[^"\\]|\\.)*")\]\)/g),
+  ]
+    .map(([, chunk]) => JSON.parse(chunk))
+    .join("");
+  const labels = [...flight.matchAll(/"label":("Type (?:[^"\\]|\\.)*")/g)].map(([, label]) =>
+    JSON.parse(label)
+  );
+  assert.deepEqual(labels.slice(0, 2), ['Type "Ada"', 'Type "••••"']);
+  assert.doesNotMatch(flight, /482913|hunter2|s3cret-pin/);
+  for (const [t, field, label] of [
+    [6000, "Name", labels[0]],
+    [7000, "Code", labels[1]],
+  ]) {
+    await page.goto(`${base}/runs/typed?t=${t}`);
+    await page.getByText("Recording ready", { exact: true }).first().waitFor({ state: "attached" });
+    const caption = page.getByLabel("Replay caption");
+    await caption.getByText(`${label} in “${field}”`, { exact: true }).waitFor();
+    const row = page
+      .getByRole("list", { name: "Actions in this step" })
+      .locator('button[aria-current="true"]');
+    assert.equal(await row.locator("span").nth(1).innerText(), label);
+    const cursor = page.locator(".open-qa-action-label:not([hidden])");
+    await cursor.first().waitFor();
+    assert.deepEqual(await cursor.allTextContents(), [label]);
+  }
   for (const width of [1440, 390])
     for (const theme of ["light", "dark"]) {
       await context.addCookies([{ url: origin, name: "cv-theme", value: theme }]);

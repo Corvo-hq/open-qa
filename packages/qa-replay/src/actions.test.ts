@@ -30,6 +30,11 @@ it("labels every action kind", () => {
   expect(shown(event("screen_type", { text: "hello" }))).toBe('Type "hello"');
   expect(actionLabel(event("web_press", { key: "Enter" }))).toBe("Press Enter");
   expect(actionLabel(event("screen_key", { key: "Tab" }))).toBe("Press Tab");
+  expect(actionLabel(event("web_press", { key: "Shift+F10" }))).toBe("Press Shift+F10");
+  expect(actionLabel(event("web_press", { key: "Control+a" }))).toBe("Press Control+a");
+  // A key that types a character may be part of a secret entered one key at a time.
+  for (const key of ["4", "a", "Shift+A", "Digit4", "Numpad4", "KeyA", "Shift+Digit4", " ", "é"])
+    expect(actionLabel(event("web_press", { key }))).toBe(`Press ${MASKED_TEXT}`);
   expect(actionLabel(event("web_select", { values: ["Taipei", "Tokyo"] }))).toBe(
     'Select "Taipei, Tokyo"'
   );
@@ -185,13 +190,17 @@ it("knows password, code, key and card fields by their attributes", () => {
     { name: "card[cvv2]" },
     { "aria-label": "Verification code" },
     { placeholder: "API key" },
+    { placeholder: "Enter the code we sent you" },
+    { name: "verify_code" },
+    { "aria-label": "验证码" },
+    { "aria-label": "Reply to ***" },
   ])
     expect([attributes, sensitiveField(attributes)]).toEqual([attributes, true]);
   for (const attributes of [
     {},
     { type: "email", name: "email", autocomplete: "email" },
     { name: "shippingAddress", id: "shipping-address" },
-    { name: "postcode", placeholder: "Discount code" },
+    { name: "postcode", placeholder: "Barcode" },
     { name: null, id: { nested: "password" } },
   ])
     expect([attributes, sensitiveField(attributes)]).toEqual([attributes, false]);

@@ -45,8 +45,8 @@ export function stepAt(
 }
 
 /**
- * The agent's latest words for the step and actor on screen, up to a minute old. With an `actor`
- * and no step, only that actor's words; never another actor's.
+ * The agent's latest words for the step on screen, up to a minute old. For a view with an `actor`,
+ * only that actor's words, whatever step was chosen.
  */
 export function narrationAt<T extends { t: number; actor?: string; step?: string }>(
   narration: readonly T[],
@@ -58,12 +58,53 @@ export function narrationAt<T extends { t: number; actor?: string; step?: string
     (n) =>
       n.t <= time &&
       time - n.t < 60000 &&
-      (current
-        ? n.t >= current.seek &&
+      (!actor || n.actor === actor) &&
+      (!current ||
+        (n.t >= current.seek &&
           (!n.step || n.step === current.id) &&
-          (!n.actor || n.actor === current.actor)
-        : !actor || n.actor === actor)
+          (!n.actor || n.actor === current.actor)))
   );
+}
+
+type Recording = { view: string | null; actor?: string | null };
+type ChosenStep = { id: string; actor: string; status: string; failureView?: string | null };
+/** The view to show a step on: `view` when it is the step's actor's own, else that actor's first. */
+export function viewForStep(
+  recordings: readonly Recording[],
+  step: Pick<ChosenStep, "actor">,
+  view: string | null
+) {
+  if (recordings.find((r) => r.view === view)?.actor === step.actor) return view;
+  return recordings.find((r) => r.actor === step.actor)?.view ?? view;
+}
+/**
+ * The view and step a link opens: what it names, else the failure, else the first view. When its
+ * step and view belong to different actors, the step wins and its actor's view opens. A view no
+ * actor owns can show any step.
+ */
+export function linkedSelection(
+  recordings: readonly Recording[],
+  steps: readonly ChosenStep[],
+  link: { t?: number; step?: string; view?: string }
+): { view: string | null; step?: string } {
+  const find = (view?: string | null) => recordings.find((r) => !!view && r.view === view);
+  const failed = steps.find((s) => s.status === "failed");
+  const named = find(link.view);
+  const base = named ?? find(failed?.failureView) ?? recordings[0];
+  const view = base?.view ?? null;
+  const shared = !!base && !base.actor;
+  const step = steps.find((s) => s.id === link.step);
+  if (step) {
+    const keep = shared && (named || (step === failed && find(failed.failureView)));
+    return { step: step.id, view: keep ? view : viewForStep(recordings, step, view) };
+  }
+  if (link.step || link.t !== undefined || !failed) return { step: link.step, view };
+  // Only the view is named: the failure is selected when it can be shown there.
+  if (named) return { step: shared || named.actor === failed.actor ? failed.id : undefined, view };
+  return {
+    step: failed.id,
+    view: find(failed.failureView) ? view : viewForStep(recordings, failed, view),
+  };
 }
 
 type ActivityEvent = {

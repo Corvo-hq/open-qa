@@ -2,7 +2,14 @@ import { projectSteps, runText as text } from "./run-steps";
 import { runFlow } from "./run-flow";
 import { inactivityRanges, quietRanges } from "./run-time";
 import { replayActions, typedValue, viewTimeline } from "@corvo/qa-replay";
-import { recordingHoles, scanView, typedValueVisible } from "./recording-scan";
+import { scanView } from "./recording-scan";
+import {
+  recordingSessions,
+  reportedLosses,
+  typedTextProven,
+  typingWindow,
+  type ActionEvent,
+} from "./typed-text";
 import { errorMarkers, MISSING_LABELS } from "./run-markers";
 import { createHash } from "node:crypto";
 import {
@@ -92,35 +99,18 @@ export function* stagePairs(
   }
 }
 
-/**
- * Run log actions of a view matched to the stage's own copy with certainty: everything both logs
- * keep (tool, arguments, target, result, step, screenshots) is equal, and no other action in either
- * log is the same. Repeated or differently redacted actions are left out, not paired by order.
- */
-function certainActions(
-  runEvents: readonly RunEvent[],
-  stageEvents: readonly RunEvent[],
-  view: string
-) {
-  type Action = Extract<RunEvent, { kind: "action" }>;
-  const group = (events: readonly RunEvent[]) => {
-    const groups = new Map<string, Action[]>();
-    for (const e of events) {
-      if (e.kind !== "action" || e.view !== view) continue;
-      // The run log renumbers events and may delay them; everything else is copied.
-      const key = JSON.stringify({ ...e, seq: 0, t: 0 });
-      groups.set(key, [...(groups.get(key) ?? []), e]);
-    }
-    return groups;
-  };
-  const stage = group(stageEvents);
-  const pairs: { action: Action; logged: Action }[] = [];
-  for (const [key, own] of group(runEvents)) {
-    const copies = stage.get(key);
-    if (own.length === 1 && copies?.length === 1 && own[0].t >= copies[0].t)
-      pairs.push({ action: own[0], logged: copies[0] });
+/** Groups a view's actions that are equal in everything the run log copies from the stage. */
+function sameActions(events: readonly RunEvent[], view: string) {
+  const groups = new Map<string, ActionEvent[]>();
+  for (const e of events) {
+    if (e.kind !== "action" || e.view !== view) continue;
+    // The run log renumbers events and may delay them.
+    const key = JSON.stringify({ ...e, seq: 0, t: 0 });
+    const group = groups.get(key);
+    if (group) group.push(e);
+    else groups.set(key, [e]);
   }
-  return pairs;
+  return groups;
 }
 
 /** Run time ranges a view's recording does not cover, from the manifest's segments. */
@@ -170,8 +160,6 @@ export function missingRanges(
 // Recording bytes one detail request may decode to find idle time and typed input. Summaries are
 // cached per block, so later requests for the same run read nothing new.
 const SCAN_BUDGET_BYTES = 64 * 1024 * 1024;
-// Keys reach the page within an action's own stage-logged run, give or take this much.
-const TYPED_SLACK_MS = 300;
 
 export class RunAdapter {
   constructor(
@@ -203,9 +191,8 @@ export class RunAdapter {
   }
   /**
    * Reads what the recordings show during idle gaps and around typed input. Idle gaps where a page
-   * changed on its own are not played back shortened. Typed text is shown only when the complete
-   * recording of the action proves it went into one plain field; the browser shows these labels
-   * as they are.
+   * changed on its own are not played back shortened. Typed text is shown only when it meets every
+   * rule in typed-text.ts; the browser shows these labels as they are.
    */
   private async scanRecordings(
     id: string,
@@ -221,26 +208,14 @@ export class RunAdapter {
     for (const v of manifest.views) {
       if (!validViewId(v.view)) continue;
       const offset = replayClockOffset(events, stageEvents, v.view) ?? 0;
-      // Typed text is checked against the stage's own record of the action, on the recording's
-      // clock; an action without one certain stage record stays masked.
-      const ran = (e: { t: number; ms: number }) => ({
-        start: e.t + offset - e.ms,
-        end: e.t + offset,
-      });
-      const typed: { seq: number; value: string; start: number; end: number; logged: RunEvent }[] =
-        [];
-      for (const { action, logged } of certainActions(events, stageEvents, v.view)) {
-        const value = typedValue(action);
-        if (value === null) continue;
-        const { start, end } = ran(logged);
-        typed.push({
-          seq: action.seq,
-          value,
-          logged,
-          start: start - TYPED_SLACK_MS,
-          end: end + TYPED_SLACK_MS,
-        });
-      }
+      // Typed text is judged on the stage's own record of the action, on the recording's clock.
+      const logged = sameActions(stageEvents, v.view);
+      const typing = [...logged.values()].flat().filter((e) => typedValue(e) !== null);
+      const typed = [...sameActions(events, v.view)].flatMap(([key, runRecords]) =>
+        typedValue(runRecords[0]) === null
+          ? []
+          : [{ runRecords, stageRecords: logged.get(key) ?? [] }]
+      );
       if (!gaps.length && !typed.length) continue;
       // A view it cannot read shows nothing, so it neither keeps time nor shows typed text; the
       // other views still count.
@@ -251,30 +226,17 @@ export class RunAdapter {
           index,
           offset,
           gaps,
-          typed,
+          typed: typing.map(typingWindow),
           budget,
           read: (block) => replay.block(v.view, block.path),
         });
         busy.push(...result.busy);
-        const trace = {
-          ...result.trace,
-          incomplete: [
-            ...result.trace.incomplete,
-            ...recordingHoles(v, index, stageEvents).map((hole) => ({
-              start: hole.start + offset,
-              end: hole.end + offset,
-            })),
-          ],
-        };
-        const typing = stageEvents.flatMap((e) =>
-          e.kind === "action" && e.view === v.view && typedValue(e) !== null
-            ? [{ logged: e, ...ran(e) }]
-            : []
-        );
-        for (const action of typed) {
-          const others = typing.filter((o) => o.logged !== action.logged);
-          if (typedValueVisible(action.value, trace, action, others)) visible.add(action.seq);
-        }
+        const { inputs, incomplete } = result.trace;
+        const trace = { inputs, incomplete: [...incomplete, ...reportedLosses(v, index)] };
+        const sessions = recordingSessions(v.view, index, stageEvents);
+        for (const { runRecords, stageRecords } of typed)
+          if (typedTextProven({ runRecords, stageRecords, typing, sessions, trace }))
+            visible.add(runRecords[0].seq);
       } catch {
         /* Reported when the view is opened. */
       }

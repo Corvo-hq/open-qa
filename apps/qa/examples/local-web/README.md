@@ -65,11 +65,10 @@ pnpm qa studio --root "$HOME/.cache/open-qa-replay" --no-open
 ```
 
 The player shows the cursor, an action label, a zoom toward the target and the
-agent's narration. A label shows typed text only when a complete recording of
-the action shows that text in the one plain field that had focus. Password
-fields, fields whose name, id, label or `autocomplete` looks sensitive, secrets,
-text the page copied between fields, keys typed into an unknown target and
-actions with any part of the recording missing all show `••••`. **Before and after** opens the
+agent's narration. Typed text shows as `••••` unless Studio can prove it went into
+one plain field: the stage named that field, neither its name nor its recorded
+attributes look sensitive, a complete recording covers the action, and the field
+held exactly that text. Keys typed without a named field stay masked. **Before and after** opens the
 action's stored screenshots, and with more than four views the other views show
 their latest screenshot. Those PNGs are not masked: they show the page exactly as
 it was captured, so share them only where the run itself may be shared.

@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
-import type { ReplayEvent, ReplayIndex, ReplayManifest, RunEvent } from "@corvo/qa-engine/protocol";
+import type { ReplayEvent, ReplayIndex } from "@corvo/qa-engine/protocol";
 import { sensitiveField } from "@corvo/qa-replay";
 
-type Span = { start: number; end: number };
+export type Span = { start: number; end: number };
 /** What a recording shows about keyboard input, in recorded order. */
 export type KeyEvent = { t: number } & (
   | { kind: "document" } // Full snapshot: the document is rebuilt and node ids start over.
@@ -150,7 +150,7 @@ function readSummary(key: string, read: () => Promise<readonly ReplayEvent[]>) {
   return work;
 }
 
-/** Where keyboard input went in a view's recording, in run time. */
+/** Where keyboard input went in a view's recording, in stage time. */
 export type FieldTrace = {
   inputs: {
     t: number;
@@ -170,7 +170,8 @@ export type FieldTrace = {
 const overlaps = (a: Span, b: Span) => a.start <= b.end && a.end >= b.start;
 
 /**
- * Summaries of the blocks of one view that overlap the idle `gaps` and `typed` windows (run time).
+ * Summaries of the blocks of one view that overlap the idle `gaps` (run time, like the `busy` it
+ * returns) and the `typed` windows (stage time, like the `trace`). `offset` turns stage into run time.
  * Blocks are immutable, so summaries are cached by content hash. Blocks it could not read within
  * budget count as busy, so their time is never shortened, and as incomplete, so nothing typed then
  * is shown. For typed windows it reads on from the snapshot before, which describes the fields.
@@ -193,7 +194,7 @@ export async function scanView(options: {
   const needed = new Set<number>();
   blocks.forEach((block, i) => {
     if (gaps.some((w) => overlaps(span(block), w))) needed.add(i);
-    if (!typed.some((w) => overlaps(span(block), w))) return;
+    if (!typed.some((w) => overlaps({ start: block.t.first, end: block.t.last }, w))) return;
     const snapshot = blocks.findIndex((b) => b.path === block.checkpoint?.snapshot.block);
     for (let n = snapshot < 0 ? i : Math.min(snapshot, i); n <= i; n++) needed.add(n);
   });
@@ -211,7 +212,7 @@ export async function scanView(options: {
     const previous = blocks[i - 1];
     if (previous && block.seq.first !== previous.seq.last + 1) {
       known = false;
-      incomplete.push({ start: span(previous).end, end: span(block).start });
+      incomplete.push({ start: previous.t.last, end: block.t.first });
     }
     if (!needed.has(i)) {
       known = false;
@@ -226,7 +227,7 @@ export async function scanView(options: {
     if (!summary) {
       known = false;
       busy.push(span(block));
-      incomplete.push(span(block));
+      incomplete.push({ start: block.t.first, end: block.t.last });
       continue;
     }
     if (!known) {
@@ -235,7 +236,7 @@ export async function scanView(options: {
     }
     known = summary.truncatedAt === null;
     if (summary.truncatedAt !== null)
-      incomplete.push({ start: summary.truncatedAt + offset, end: span(block).end });
+      incomplete.push({ start: summary.truncatedAt, end: block.t.last });
     busy.push(...summary.busy.map((b) => ({ start: b.start + offset, end: b.end + offset })));
     pages.push(...summary.pages);
     for (const event of summary.keys) {
@@ -252,7 +253,7 @@ export async function scanView(options: {
         sensitive.set(field, event.sensitive || (sensitive.get(field) ?? false));
       else
         inputs.push({
-          t: event.t + offset,
+          t: event.t,
           field,
           focused: focused === event.id,
           masked: event.masked,
@@ -272,67 +273,4 @@ export async function scanView(options: {
       incomplete,
     } satisfies FieldTrace,
   };
-}
-
-/**
- * Stage time spans in which a view's recording is known, or may be, missing events: what the
- * manifest reports, stretches between a stop and the next start, and time after the last saved
- * block of a recording that was not stopped (it may still be running).
- */
-export function recordingHoles(
-  view: ReplayManifest["views"][number],
-  { blocks }: Pick<ReplayIndex, "blocks">,
-  stageEvents: readonly RunEvent[]
-): Span[] {
-  const holes: Span[] = [];
-  view.segments.forEach((segment, i) => {
-    // Canvases hold no form fields; everything else can hide input.
-    const missing = segment.missing.filter((reason) => reason !== "canvas");
-    if (!missing.length) return;
-    // These two lose only what came after the segment's last event.
-    const tail = missing.every((r) => r === "unflushed-tail" || r === "page-crash");
-    const next = view.segments[i + 1];
-    const from = tail
-      ? blocks.findLast((b) => b.seq.last <= segment.lastSeq)?.t.last
-      : blocks.find((b) => b.seq.last >= segment.firstSeq)?.t.first;
-    const to = next && blocks.find((b) => b.seq.first >= next.firstSeq)?.t.first;
-    holes.push({ start: from ?? 0, end: to ?? Infinity });
-  });
-  let stopped: number | null = null;
-  for (const e of stageEvents) {
-    if (e.kind === "record_stopped" && e.view === view.view) stopped = e.t;
-    if (e.kind !== "record_started" || e.view !== view.view) continue;
-    if (stopped !== null) holes.push({ start: stopped, end: e.t });
-    stopped = null;
-  }
-  if (stopped === null) holes.push({ start: blocks.at(-1)?.t.last ?? 0, end: Infinity });
-  return holes;
-}
-
-/**
- * Whether a typed value may be shown as text. The rule is deliberately narrow; anything it cannot
- * prove stays masked. While the action ran:
- * - the recording is complete: no span in `trace.incomplete` touches the window;
- * - keys reached exactly one field, which had focus, and no `others` (other typing actions on the
- *   view, when they ran) can explain them;
- * - no field that took a value then is a password field, sensitive by its attributes or unknown,
- *   which also covers a page copying a secret into, or out of, a plain field;
- * - the field's last value is the typed value. Both sides are compared whole, ignoring only
- *   whitespace at their start and end.
- */
-export function typedValueVisible(
-  value: string,
-  trace: FieldTrace,
-  window: Span,
-  others: readonly Span[] = []
-) {
-  const typed = value.trim();
-  if (!typed || MASKED_INPUT.test(typed)) return false;
-  if (trace.incomplete.some((span) => overlaps(span, window))) return false;
-  const inputs = trace.inputs.filter((i) => i.t >= window.start && i.t <= window.end);
-  if (inputs.some((i) => i.masked || i.sensitive !== false)) return false;
-  const typedInto = inputs.filter((i) => i.focused);
-  if (new Set(typedInto.map((i) => i.field)).size !== 1) return false;
-  if (typedInto.some((i) => others.some((o) => o.start <= i.t && i.t <= o.end))) return false;
-  return typedInto.at(-1)!.value === digest(typed);
 }

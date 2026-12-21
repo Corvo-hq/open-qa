@@ -568,6 +568,45 @@ try {
     "a view whose actor said nothing shows no other actor's words",
     (await page.locator("[data-narration]").innerText()).trim() === ""
   );
+  // Bob's start tick, clicked while Carol is on screen, brings Bob's view along.
+  const shows = async (name, step, said) => {
+    await page.locator(`iframe[title="${name} recording"]`).waitFor();
+    await ready(1);
+    return (
+      frames().length === 1 &&
+      (await page.locator(`[data-view-preview="${name}"]`).count()) === 0 &&
+      (await page.locator('button[aria-current="step"]').innerText()).includes(step) &&
+      (await caption.innerText()).includes(step) &&
+      (await page.locator("[data-narration]").innerText()).includes(said)
+    );
+  };
+  const rail = page.locator("#playback-position");
+  await rail.scrollIntoViewIfNeeded();
+  const tick = await page.locator('[data-step="confirm-delivery"]').boundingBox();
+  const track = await rail.boundingBox();
+  await page.mouse.click(tick.x + tick.width / 2, track.y + track.height / 2);
+  await page.waitForFunction(() => new URL(location.href).searchParams.get("t") === "1900");
+  check(
+    "a chapter tick of another actor opens that actor's view",
+    (await shows("bob.web", "confirm-delivery", "")) &&
+      param("view") === "bob.web" &&
+      param("step") === "confirm-delivery"
+  );
+  // A link whose step and view disagree follows the step.
+  await visit("five", "?t=4500&view=carol.web&step=confirm-delivery");
+  check(
+    "a link with another actor's step opens that actor's view and narration",
+    await shows("bob.web", "confirm-delivery", "Bob looks for the delivery note.")
+  );
+  await visit("five", "?t=4500&view=carol.web");
+  await page.locator('iframe[title="carol.web recording"]').waitFor();
+  await ready(1);
+  check(
+    "a link to a view without a step keeps the view and borrows nothing",
+    (await caption.innerText()).includes("carol has no step at this time") &&
+      (await page.locator('button[aria-current="step"]').count()) === 0 &&
+      (await page.locator("[data-narration]").innerText()).trim() === ""
+  );
   await capture("five-views-1280-light");
   await visit("broken");
   await page.getByRole("button", { name: "Compare views" }).click();
