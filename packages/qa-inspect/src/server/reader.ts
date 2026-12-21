@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import {
   findingSchema,
+  artifactScanSchema,
   readExecutionSnapshot,
   readResultTrace,
   runEventSchema,
@@ -15,7 +16,7 @@ import { hasCode, ArtifactReader, MAX_ARTIFACT_BYTES } from "./files";
 
 const number = z.number().safe().nonnegative();
 const metadataSchema = z.object({
-  findings: z.array(findingSchema).default([]),
+  findings: z.array(findingSchema).catch([]),
   classification: z.unknown().optional(),
   classificationLabels: z.unknown().optional(),
   run: z.object({
@@ -25,7 +26,7 @@ const metadataSchema = z.object({
     metadata: z
       .object({
         target: z.unknown().optional(),
-        artifactScan: z.object({ status: z.string() }).optional().catch(undefined),
+        artifactScan: z.unknown().optional(),
         executionSnapshot: z.unknown().optional(),
         resultTrace: z.unknown().optional(),
       })
@@ -84,9 +85,13 @@ export class FileRunReader {
               /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(legacyTarget)
             ? legacyTarget
             : null;
+      const scan = artifactScanSchema.safeParse(metadata?.artifactScan);
       return {
         findings: stored.findings,
-        secretScanFailed: metadata?.artifactScan?.status === "secret-leak",
+        shareable: scan.success && scan.data.status === "passed" && !scan.data.findings.length,
+        secretScanFailed: z
+          .object({ status: z.literal("secret-leak") })
+          .safeParse(metadata?.artifactScan).success,
         target,
         run,
         eventIndex: stored.eventIndex,

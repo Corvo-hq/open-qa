@@ -165,6 +165,11 @@ it("retains grounded findings but rejects fabricated screenshots and step identi
     status: "completed",
     findings: [finding],
   });
+  const nullables = await fixture({
+    findings: [{ ...finding, expected: null, reproductionSteps: null }],
+  }).reviewer.evaluate(evidence);
+  expect(nullables.status).toBe("completed");
+  expect(nullables.findings).toEqual([finding]);
   for (const invalid of [
     { ...finding, shots: ["shots/invented.png"] },
     { ...finding, step: "other" },

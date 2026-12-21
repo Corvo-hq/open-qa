@@ -36,7 +36,21 @@ await writeFile(
     longDetails +
     "}, {id: inspect, do: Inspect the confirmation}]\n"
 );
-await runFixture(root, "example");
+const { directory } = await runFixture(root, "example");
+const metadataFile = join(directory, "run.json");
+const metadata = JSON.parse(await readFile(metadataFile, "utf8"));
+metadata.findings = [
+  {
+    actor: "visitor",
+    step: "checkout",
+    category: "other",
+    severity: "medium",
+    description: "Missing confirmation",
+    eventSeqs: [],
+    shots: ["shots/confirmation.png"],
+  },
+];
+await writeFile(metadataFile, JSON.stringify(metadata));
 await multiViewFixture(root);
 const child = spawn(
   process.execPath,
@@ -130,12 +144,18 @@ try {
     .getByText("Export draft", { exact: true });
   await exportDraft.click();
   const issueLink = page.getByRole("link", { name: "Issue Markdown" });
-  assert.doesNotMatch(await issueLink.getAttribute("href"), /screenshots/);
-  await page.getByRole("checkbox", { name: /screenshot/i }).check();
-  assert.match(await issueLink.getAttribute("href"), /screenshots=1/);
-  const download = page.waitForEvent("download");
-  await issueLink.click();
-  assert.equal((await download).suggestedFilename(), "issue.md");
+  await exportDraft.click();
+  const finding = page.getByText("Finding 1. Missing confirmation", { exact: true }).locator("..");
+  await finding.getByText("Export draft", { exact: true }).click();
+  for (const include of [false, true]) {
+    await finding.getByRole("checkbox").setChecked(include);
+    const download = page.waitForEvent("download");
+    await issueLink.click();
+    const file = await download;
+    assert.equal(file.suggestedFilename(), "issue.md");
+    const body = await readFile(await file.path(), "utf8");
+    assert.equal(body.includes("shots/confirmation.png"), include);
+  }
   for (const width of [1440, 390])
     for (const theme of ["light", "dark"]) {
       await context.addCookies([{ url: origin, name: "cv-theme", value: theme }]);

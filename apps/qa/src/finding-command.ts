@@ -62,6 +62,8 @@ export async function findingCommand(
   if (options.github && (options.format !== "issue" || !/^[\w.-]+\/[\w.-]+$/.test(options.github)))
     throw new Error("--github requires an issue draft and an owner/repository");
   const run = await new FileRunReader(options.root).readRun(runId);
+  if (options.github && !run.shareable)
+    throw new Error("GitHub publication requires a passing artifact scan");
   const draft = findingDraft(
     run,
     options.finding
@@ -70,9 +72,12 @@ export async function findingCommand(
     options.format,
     options
   );
-  process.stdout.write(
+  const preview = options.github ? process.stderr : process.stdout;
+  preview.write(
     options.format === "flow" ? draft.body : "# " + draft.markdownTitle + "\n\n" + draft.body
   );
+  if (options.github)
+    process.stderr.write("Review hostnames and paths for private links before sharing.\n");
   if (options.github && (await approve(options.github)))
     console.log(await provider.openIssue(options.github, { title: draft.title, body: draft.body }));
 }

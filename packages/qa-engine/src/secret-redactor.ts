@@ -78,6 +78,40 @@ export class SecretRedactor {
   text(value: string): string {
     return this.pattern ? value.replace(this.pattern, () => this.replacement) : value;
   }
+  /** Additional masking for free text shared outside a run. */
+  shareableText(value: string): string {
+    return this.text(value)
+      .replace(/[a-z][a-z\d+.-]*:\/\/[^\s<>"']+/gi, (match) => {
+        try {
+          const url = new URL(match);
+          return url.protocol === "http:" || url.protocol === "https:"
+            ? url.origin + url.pathname
+            : "[URL omitted]";
+        } catch {
+          return "[URL omitted]";
+        }
+      })
+      .replace(
+        /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
+        "[redacted]"
+      )
+      .replace(
+        /\b(?:sk-[a-z\d_-]{10,}|gh[pousr]_[a-z\d_]+|github_pat_[a-z\d_]+|xox[baprs]-[a-z\d-]+|(?:AKIA|ASIA)[A-Z\d]{16}|eyJ[\w-]+\.eyJ[\w-]+\.[\w-]+)/gi,
+        "[redacted]"
+      )
+      .replace(/\b(?:bearer|basic)\s+[\w.+=/-]+/gi, "[redacted]")
+      .replace(
+        /\b[\w-]*(?:authorization|cookie|password|passwd|api[_-]?key|token|secret|session[_-]?id)["']?\s*[:=].*$/gim,
+        "[redacted]"
+      )
+      .replace(/[\p{Cc}\p{Cf}]+/gu, " ")
+      .trim();
+  }
+  static sensitiveField(name: string) {
+    return /password|passwd|secret|token|api[_ -]?key|cookie|authorization|session[_ -]?id/i.test(
+      name
+    );
+  }
   stream() {
     let pending = "";
     return {

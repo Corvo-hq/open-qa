@@ -227,7 +227,7 @@ export function RunStepsPanel({
                 </span>
               </button>
               <StepDetails step={step} />
-              {step.status === "failed" && (
+              {(step.status === "failed" || step.judgeFailed) && (
                 <FindingActions base={base} selection={{ step: step.id, actor: step.actor }} />
               )}
             </li>

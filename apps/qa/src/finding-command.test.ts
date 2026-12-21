@@ -7,7 +7,13 @@ import { join } from "node:path";
 import { createServer } from "node:http";
 import { afterEach, expect, it, vi } from "vitest";
 import { parse } from "yaml";
-import { SecretRedactor } from "@corvo/qa-engine";
+import { SecretRedactor, type AgentRuntime, type AgentEvent } from "@corvo/qa-engine";
+import {
+  toolResultSchema,
+  type Condition,
+  type JsonObject,
+  type RunEvent,
+} from "@corvo/qa-engine/protocol";
 import { FileRunReader, findingDraft } from "@corvo/qa-inspect/server";
 import { ScriptedRuntime } from "@corvo/qa-engine/testing";
 import { FileRunStore } from "./adapters/file-run-store";
@@ -92,17 +98,20 @@ async function fixture() {
       },
     ],
   });
+  await store.recordArtifactScan("receipt", { status: "passed", files: {}, findings: [] });
   return { root, run: await new FileRunReader(root).readRun("receipt") };
 }
 it("previews sanitized Markdown, sends only on confirmation and leaves PRs local", async () => {
   const { root, run } = await fixture();
   const provider = { openIssue: vi.fn(async () => "https://example.invalid/issue/1") };
   const stdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+  const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
   const approve = vi.fn(async () => false);
   const opts = { root, format: "issue" as const, step: "read" };
   await findingCommand("receipt", opts, provider, approve);
   expect(approve).not.toHaveBeenCalled();
   await findingCommand("receipt", { ...opts, github: "fixture/project" }, provider, approve);
+  expect(stderr.mock.calls.map((c) => c[0]).join("")).toContain("## Reproduction");
   expect(provider.openIssue).not.toHaveBeenCalled();
   approve.mockResolvedValue(true);
   await findingCommand("receipt", { ...opts, github: "fixture/project" }, provider, approve);
@@ -151,7 +160,7 @@ it("previews sanitized Markdown, sends only on confirmation and leaves PRs local
   });
   expect(parse(declared.body).story).toContain("https://example.invalid/issues/1");
   expect(parse(declared.body).steps).toEqual([
-    { do: "Read the updated receipt", judge: "A receipt is readable" },
+    { actor: "tester", do: "Read the updated receipt", judge: "A receipt is readable" },
   ]);
 });
 
@@ -161,7 +170,7 @@ it("reconstructs legacy findings from recorded actions and keeps unrelated asser
   const input = { ...run, findings: [legacy] };
   const flow = parse(findingDraft(input, { finding: 1 }, "flow").body);
   expect(flow.steps).toEqual([
-    { do: "click Receipt", judge: expect.stringContaining("Missing receipt") },
+    { actor: "tester", do: "click Receipt", judge: expect.stringContaining("Missing receipt") },
   ]);
   expect(flow.views.web.start).toBe("/order");
   const secret = new SecretRedactor();
@@ -290,5 +299,283 @@ it("feeds the approved Markdown to gh on stdin and suppresses failed provider ou
   await writeFile(binary, "#!/bin/sh\necho fake-private-response >&2\nexit 1\n");
   await expect(githubProvider.openIssue("fixture/project", draft)).rejects.toThrow(
     /^GitHub issue creation did not return success/
+  );
+});
+
+it.each(["web.no_console_errors", "web.network"])(
+  "executes both clicks in the step observed by %s",
+  async (type) => {
+    const { root, run } = await fixture();
+    const ctx = { by: "agent", actor: "visitor", step: "read", view: "web" } as const;
+    const actions: RunEvent[] = ["Submit", "Details"].map((name, i) => ({
+      ...ctx,
+      seq: 3 + i,
+      t: 3 + i,
+      kind: "action",
+      tool: "web_click",
+      ok: true,
+      ms: 1,
+      args: {},
+      target: { layer: "semantic", name },
+    }));
+    const condition: Condition =
+      type === "web.network"
+        ? { type, view: "web", scope: "step", method: "POST", path: "/submit", status: 200 }
+        : { type, view: "web" };
+    run.projection.events = [
+      ...run.projection.events.slice(0, 2),
+      ...actions,
+      {
+        ...ctx,
+        kind: "expect_result",
+        seq: 6,
+        t: 6,
+        condition,
+        result: { passed: false, evidence: {} },
+      },
+      run.projection.events.at(-1)!,
+    ];
+    const file = join(root, "regression.flow.yaml");
+    await writeFile(file, findingDraft(run, { step: "read" }, "flow").body);
+    let fixed = false;
+    const server = createServer((req, res) => {
+      if (req.url === "/submit")
+        res.writeHead(fixed ? 200 : 500, { "content-type": "text/plain" }).end("submitted");
+      else
+        res
+          .writeHead(200, { "content-type": "text/html" })
+          .end(
+            `<button onclick="fetch('/submit',{method:'POST'}).then(response=>response.text()).then(()=>document.querySelector('p').textContent='Submitted')">Submit</button><button onclick="this.textContent='Opened'">Details</button><p>Ready</p>`
+          );
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    try {
+      const addr = server.address();
+      if (!addr || typeof addr === "string") throw new Error("Missing fixture address");
+      await writeFile(
+        join(root, "config.yaml"),
+        `projectId: fixture\ndefaults:\n  actors: { visitor: { views: [web] } }\ntargets:\n  local:\n    url: http://127.0.0.1:${addr.port}\n    allow: [127.0.0.1]\n`
+      );
+      const runtime: AgentRuntime = {
+        id: "scripted",
+        async start({ mcp }) {
+          let id = 0;
+          async function* call(
+            tool: string,
+            args: JsonObject
+          ): AsyncGenerator<AgentEvent, JsonObject> {
+            const response = await fetch(mcp.url, {
+              method: "POST",
+              signal: AbortSignal.timeout(15000),
+              headers: {
+                authorization: `Bearer ${mcp.token}`,
+                "content-type": "application/json",
+                accept: "application/json, text/event-stream",
+              },
+              body: JSON.stringify({
+                jsonrpc: "2.0",
+                id: ++id,
+                method: "tools/call",
+                params: { name: tool, arguments: args },
+              }),
+            });
+            expect(response.ok).toBe(true);
+            const reply = (await response.json()) as {
+              result: { content: { type: string; text?: string }[] };
+            };
+            const text = reply.result.content.find((item) => item.type === "text")?.text;
+            const result = toolResultSchema.parse(JSON.parse(text!));
+            expect(result.ok, text).toBe(true);
+            yield { kind: "tool_call", id: String(id), tool, args, result };
+            if (!result.ok) throw new Error("Local fixture tool failed");
+            return result.data;
+          }
+
+          return {
+            async *turn(instruction) {
+              for (const name of ["Submit", "Details"]) {
+                if (!instruction.includes("click " + name)) continue;
+                const data = yield* call("view_snapshot", { view: "tester.web" });
+                const ref = String(data.text)
+                  .split("\n")
+                  .find((l) => l.includes('"' + name + '"'))
+                  ?.match(/\[ref=([^\]]+)\]/)?.[1];
+                if (!ref) throw new Error("Missing fixture button");
+                yield* call("web_click", { view: "tester.web", ref });
+                if (name === "Submit")
+                  yield* call("web_wait_for", { view: "tester.web", text: "Submitted" });
+              }
+              yield { kind: "turn_end", reason: "done" };
+            },
+            async close() {},
+          };
+        },
+      };
+      for (fixed of [false, true]) {
+        const lines: string[] = [];
+        const result = await runCommand(
+          file,
+          { root, retries: 0, replay: "off" },
+          {
+            runtime,
+            reviewer: {
+              evaluate: async () => ({
+                status: "completed",
+                reason: "fixture",
+                checks: [],
+                findings: [],
+              }),
+            },
+            output: (s) => lines.push(s),
+          }
+        );
+
+        const store = new FileRunStore(root);
+        const [latest] = await store.listRuns();
+        const events = await store.readEvents(latest.run.id);
+        expect(
+          result,
+          lines.join("\n") + JSON.stringify(events.filter((e) => e.kind === "expect_result"))
+        ).toBe(fixed ? 0 : 1);
+        expect(
+          events.filter((e) => e.kind === "action" && e.tool === "web_click" && e.ok)
+        ).toHaveLength(2);
+        expect(events).toContainEqual(
+          expect.objectContaining({
+            kind: "expect_result",
+            condition: expect.objectContaining({ type }),
+            result: expect.objectContaining({ passed: fixed }),
+          })
+        );
+      }
+    } finally {
+      await new Promise<void>((r) => server.close(() => r()));
+    }
+  },
+  90000
+);
+
+it("masks shared evidence without registering normal inputs and neutralizes Markdown mentions", async () => {
+  const { run } = await fixture();
+  const action = run.projection.events.find((e) => e.kind === "action")!;
+  const values = ["1", "Alice", "a"];
+  for (const value of values)
+    run.projection.events.unshift({
+      ...action,
+      tool: "web_fill",
+      target: { layer: "semantic", name: "Quantity" },
+      args: { value },
+    });
+  run.projection.events.unshift({
+    ...action,
+    tool: "web_fill",
+    target: { layer: "semantic", name: "Password" },
+    args: { value: "fake-passphrase" },
+  });
+  const description =
+    [
+      "Cart 10 instead of 12 for Alice. @someone #123 **bold**",
+      "https://example.test/orders?q=fake-query",
+      "Bearer fake-bearer",
+      "Basic fake-basic",
+      "ghp_fakecredential",
+      "sk-syntheticcredential",
+      "postgres://user:fake-database@database.invalid/data",
+      "fake-passphrase",
+      "client_secret=fake-client",
+      "refresh_token=fake-refresh",
+      "sessionid=fake-session",
+    ].join("\n") + "\u0007";
+  run.findings[0].description = description;
+  const draft = findingDraft(run, { finding: 1 }, "issue", {
+    issueUrl: "https://example.invalid/issues/1",
+  });
+  expect(draft.title).toContain("Cart 10 instead of 12 for Alice");
+  expect(draft.body).not.toMatch(/fake-|fakecredential|syntheticcredential|@someone|#123/);
+  expect(draft.body).not.toContain(String.fromCharCode(7));
+  expect(draft.body).toContain("\\*\\*bold\\*\\*");
+  expect(draft.body).toContain("/issues/1");
+  expect(() =>
+    findingDraft(run, { finding: 1 }, "issue", { artifactBase: "http://example.invalid/" })
+  ).toThrow("Invalid artifact");
+});
+it("requires a valid passing scan and the issue format before invoking the provider", async () => {
+  const { root } = await fixture();
+  const provider = { openIssue: vi.fn() },
+    approve = vi.fn(async () => true);
+  const opts = { root, step: "read", github: "fixture/test", format: "issue" as const };
+  await expect(
+    findingCommand("receipt", { ...opts, format: "pr" }, provider, approve)
+  ).rejects.toThrow("requires an issue draft");
+  const file = join(root, "runs/receipt/run.json");
+  const stored = JSON.parse(await readFile(file, "utf8"));
+  for (const scan of [undefined, { status: "passed" }]) {
+    stored.run.metadata.artifactScan = scan;
+    stored.findings = [{ unknown: "field" }];
+    await writeFile(file, JSON.stringify(stored));
+    expect((await new FileRunReader(root).readRun("receipt")).projection.steps).toHaveLength(1);
+    await expect(findingCommand("receipt", opts, provider, approve)).rejects.toThrow(
+      "passing artifact scan"
+    );
+  }
+  expect(approve).not.toHaveBeenCalled();
+  expect(provider.openIssue).not.toHaveBeenCalled();
+});
+it("rejects unsupported, masked and superseded checks and accepts late independent judge failures", async () => {
+  const { run } = await fixture();
+  const ctx = {
+    by: "conductor",
+    actor: "visitor",
+    step: "read",
+    view: "web",
+    t: 8,
+    seq: 8,
+  } as const;
+  const check = run.projection.events.find((e) => e.kind === "expect_result")!;
+  run.projection.events.push({ ...check, ...ctx, result: { passed: true, evidence: {} } });
+  const judge = {
+    ...ctx,
+    seq: 9,
+    kind: "judge_result",
+    condition: "Receipt is correct",
+    result: { verdict: "failed", reason: "Mismatch", evidence: { source: "deterministic" } },
+  } as const;
+  run.projection.events.push(judge);
+  expect(() => findingDraft(run, { step: "read" }, "flow")).toThrow("Supply the expected");
+  const maskedConditions: Condition[] = [
+    { type: "db.count", equals: 1 },
+    { type: "web.visible", text: "Welcome ***" },
+    { type: "web.visible", text: "[URL omitted]" },
+  ];
+  for (const condition of maskedConditions) {
+    run.projection.events.push({ ...check, ...ctx, condition });
+    expect(() => findingDraft(run, { step: "read" }, "flow")).toThrow("cannot be exported");
+    run.projection.events.pop();
+  }
+  run.projection.steps[0].status = "passed";
+  run.projection.events.push({ ...judge, result: { ...judge.result, evidence: {} } });
+  expect(parse(findingDraft(run, { step: "read" }, "flow").body).steps[0].judge).toBe(
+    judge.condition
+  );
+});
+
+it("starts in the failing view and records successful keyboard, select and navigation actions", async () => {
+  const { run } = await fixture();
+  const opened = run.projection.events.find((e) => e.kind === "view_opened")!;
+  run.projection.events.unshift({ ...opened, view: "admin", url: "https://fixture.invalid/admin" });
+  const action = run.projection.events.find((e) => e.kind === "action")!;
+  run.projection.events.splice(
+    3,
+    0,
+    { ...action, view: "admin", target: { layer: "semantic", name: "Private admin" } },
+    { ...action, ok: false, target: { layer: "semantic", name: "Retry" } },
+    { ...action, tool: "web_press", args: { key: "Enter" } },
+    { ...action, tool: "web_select", args: { values: ["Blue"] } },
+    { ...action, tool: "web_goto", args: { url: "https://fixture.invalid/shop#/cart" } }
+  );
+  const flow = parse(findingDraft(run, { step: "read" }, "flow").body);
+  expect(flow.views.web.start).toBe("/order");
+  expect(flow.steps[0].do).toBe(
+    "press Receipt Enter\nselect Receipt Blue\nNavigate to /shop using route #/cart\nclick Receipt"
   );
 });

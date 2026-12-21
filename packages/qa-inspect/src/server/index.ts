@@ -8,6 +8,7 @@ export { assetMime, embeddedAssets } from "./embedded-assets";
 export { readHealShot } from "./heal-shot";
 export {
   findingDraft,
+  DraftUnavailable,
   screenshotWarning,
   type DraftFormat,
   type FindingSelection,

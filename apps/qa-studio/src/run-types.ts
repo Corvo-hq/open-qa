@@ -38,6 +38,7 @@ export type RunDetail = {
     end: number | null;
     failure: number | null;
     failureView: string | null;
+    judgeFailed?: boolean;
     status: RunProjection["steps"][number]["status"];
     reason: string | null;
   }[];

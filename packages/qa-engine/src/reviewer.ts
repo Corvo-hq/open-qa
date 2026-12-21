@@ -30,7 +30,14 @@ const outputSchema = z.strictObject({
       })
     )
     .max(160),
-  findings: z.array(findingSchema).max(32),
+  findings: z
+    .array(
+      findingSchema.extend({
+        expected: findingSchema.shape.expected.nullish(),
+        reproductionSteps: findingSchema.shape.reproductionSteps.nullish(),
+      })
+    )
+    .max(32),
 });
 const SYSTEM = `You are an independent QA reviewer. You have no tools and cannot take actions.
 For every supplied step return exactly five checks using this fixed rubric:
@@ -166,7 +173,14 @@ export class ModelReviewer implements Reviewer {
       evidence: assessment.calibration,
     });
     if (!assessment.ok) return incomplete(assessment.reason);
-    const { findings, reason } = assessment.parsed;
+    const { reason } = assessment.parsed;
+    const findings = assessment.parsed.findings.map(
+      ({ expected, reproductionSteps, ...finding }) => ({
+        ...finding,
+        ...(expected != null && { expected }),
+        ...(reproductionSteps != null && { reproductionSteps }),
+      })
+    );
     const checks = assessment.parsed.checks.map(({ failureCause, ...check }) => ({
       ...check,
       ...(failureCause != null && { failureCause }),
