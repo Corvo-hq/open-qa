@@ -19,6 +19,10 @@
   --player-scrim: rgba(9, 11, 15, 0.85);
   --player-scrim-strong: rgba(9, 11, 15, 0.96);
   --player-menu: #1f2025;
+  --player-thinking: #8fb3ff;
+  --player-missing: #f5b94a;
+  --player-error: #ff5c4d;
+  --player-chapter: rgba(255, 255, 255, 0.22);
 }
 
 :root,
