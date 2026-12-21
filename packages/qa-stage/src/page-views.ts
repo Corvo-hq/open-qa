@@ -593,6 +593,9 @@ export class PageViews implements ViewDriver {
       fingerprint,
       thumbnail,
       pixels: buffer,
+      ...(this.config.exploreSteps !== undefined && {
+        pagePathHash: this.pagePathHash(page.url()),
+      }),
       takeNavigationNotice: () => takeNavigationNotice(page),
     };
   }

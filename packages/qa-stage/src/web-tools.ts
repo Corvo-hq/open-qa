@@ -117,7 +117,7 @@ export async function describeTarget(
 
 const browserErrors: Record<string, string> = {
   url_forbidden:
-    "Navigation was blocked by the QA target policy. The page may be incomplete. Use web_goto to reopen it.",
+    "The requested URL is outside the QA target policy. The current page has not changed.",
   stale_ref: "Element ref is no longer available; read a new snapshot",
   timeout: "Browser action timed out",
   canceled: "Browser action canceled",
@@ -423,7 +423,11 @@ export function webTools(views: PageViews, fallback?: PixelFallback): ToolComman
         })
         .catch((error): ToolOutput => ({ data: {}, error: actionError(error) }));
       if (deniedNavigations(page) > deniedBefore)
-        result.error = { code: "url_forbidden", message: browserErrors.url_forbidden! };
+        result.error = {
+          code: "url_forbidden",
+          message:
+            "Navigation was blocked by the QA target policy. The page may be incomplete. Use web_goto to reopen it.",
+        };
       diagnostics.recordOperation({
         operationId,
         operation: tool,

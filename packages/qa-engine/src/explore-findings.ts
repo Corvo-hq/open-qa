@@ -17,7 +17,6 @@ export function exploreFindings(events: readonly RunEvent[]): Finding[] {
   for (const [index, event] of events.entries()) {
     if (!event.view) continue;
     if (event.kind === "view_opened") {
-      actions.delete(event.view);
       paths.set(event.view, event.pagePathHash ?? new URL(event.url).pathname);
     }
     if (event.kind === "action" && event.tool.startsWith("web_")) actions.set(event.view, event);
@@ -33,7 +32,11 @@ export function exploreFindings(events: readonly RunEvent[]): Finding[] {
       [target.role, target.name, target.label].filter(Boolean).join(" ");
 
     const identity = JSON.stringify([
-      action?.data?.pagePathHash ?? action?.data?.pagePath ?? paths.get(view) ?? "/",
+      event.data?.pagePathHash ??
+        action?.data?.pagePathHash ??
+        action?.data?.pagePath ??
+        paths.get(view) ??
+        "/",
       normalize(element || ""),
       normalize(input.title),
     ]);

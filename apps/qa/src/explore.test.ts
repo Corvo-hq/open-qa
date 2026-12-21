@@ -596,7 +596,7 @@ it("blocks every draft and GitHub publication when a finding quotes a private pr
           },
         },
       })
-    ).rejects.toThrow("failed publication scan");
+    ).rejects.toThrow(/run\.metadata\.artifactScan.*run\.json.*hooks\/registry\.json.*publicEnv/);
     const [stored] = await new FileRunStore(root).listRuns();
     expect(stored?.findings[0]?.description).toBe(marker);
     expect(stored?.run.metadata?.artifactScan).toMatchObject({ status: "secret-leak" });
@@ -617,6 +617,83 @@ it("blocks every draft and GitHub publication when a finding quotes a private pr
     ).rejects.toThrow("requires a passing artifact scan");
     expect(approve).not.toHaveBeenCalled();
     expect(provider.openIssue).not.toHaveBeenCalled();
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+}, 30000);
+
+it("uses the report-time page after navigation and preserves it across scrolling", async () => {
+  const server = createServer((_, res) => {
+    res.setHeader("content-type", "text/html");
+    res.end('<a href="http://outside.invalid/">Outside</a><div style="height:2400px"></div>');
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const url = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
+    await writeFile(
+      join(root, "config.yaml"),
+      JSON.stringify({ targets: { local: { url, allow: ["127.0.0.1"] } } })
+    );
+    const result = await explore(undefined, {
+      root,
+      charter: "Check page titles",
+      runtime: {
+        id: "fake",
+        async start({ mcp }) {
+          return {
+            async close() {},
+            async *turn() {
+              const call = mcpCall.bind(null, mcp);
+              const report = () =>
+                call("report_finding", {
+                  title: "No page title",
+                  severity: "low",
+                  category: "content",
+                  description: "Empty title",
+                  expected: "Page title",
+                  reproductionSteps: ["Open page"],
+                });
+              expect(await report()).toMatchObject({ ok: true });
+              expect(await call("web_scroll", { deltaY: 450 })).toMatchObject({ ok: true });
+              expect(await report()).toMatchObject({ ok: true });
+              expect(await call("web_goto", { url: url + "/other" })).toMatchObject({ ok: true });
+              expect(await report()).toMatchObject({ ok: true });
+              const denied = await call("web_goto", { url: "http://outside.invalid/" });
+              expect(denied).toMatchObject({
+                ok: false,
+                error: {
+                  code: "url_forbidden",
+                  message: expect.stringContaining("current page has not changed"),
+                },
+              });
+              const snapshot = await call("view_snapshot", {});
+              const ref =
+                snapshot.ok && String(snapshot.data.text).match(/"Outside".*?ref=(e\d+)/)?.[1];
+              expect(ref).toBeTruthy();
+              expect(await call("web_click", { ref })).toMatchObject({
+                ok: false,
+                error: { code: "url_forbidden" },
+              });
+              const reopened = await call("web_goto", { url: url + "/other" });
+              expect(reopened).toMatchObject({ ok: true });
+              expect(reopened).not.toHaveProperty("data.navigationNotice");
+              yield { kind: "turn_end", reason: "done" };
+            },
+          };
+        },
+      },
+    });
+    const events = (await new FileRunStore(root).readEvents(result.runId)).filter(
+      (e) => e.kind === "action" && e.tool === "report_finding"
+    );
+    const hashes = events.map((e) => e.kind === "action" && e.data?.pagePathHash);
+    expect(hashes).toHaveLength(3);
+    expect(hashes[0]).toMatch(/^[a-f0-9]{64}$/);
+    expect(hashes[1]).toBe(hashes[0]);
+    expect(hashes[2]).toMatch(/^[a-f0-9]{64}$/);
+    expect(hashes[2]).not.toBe(hashes[0]);
+    expect(result.findings).toHaveLength(2);
   } finally {
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));

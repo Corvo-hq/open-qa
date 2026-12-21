@@ -184,6 +184,10 @@ export async function installRedirectPolicy(
 ) {
   const session = await page.context().newCDPSession(page);
   sessions.set(page, session);
+  session.on("Page.frameNavigated", ({ frame }) => {
+    if (!frame.parentId && !frame.unreachableUrl) notices.delete(page);
+  });
+  await session.send("Page.enable");
   const { frameTree } = await session.send("Page.getFrameTree");
   // Playwright's routes only see the first URL of a redirect chain. Chromium's
   // response interception sees every hop before the next request is sent.

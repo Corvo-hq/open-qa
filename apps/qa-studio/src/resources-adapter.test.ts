@@ -705,10 +705,11 @@ it("lets the database decide whether a run of both stores still waits", async ()
   await run(root, "leased-there", { startedAt: NOW - 2000, requested });
   await run(root, "only-here", { startedAt: NOW - 2500, requested });
   await run(root, "done-here", { startedAt: NOW - 3000, requested, verdict: "error" });
+  await run(root, "explored-here", { startedAt: NOW - 3000, requested, explored: true });
   const wait = (id: string) => ({ id, flow: "checkout", since: NOW - 900, requested });
   const db = database([{ id: "u1", kind: "app-user", claim: claim("holder") }], {
     waiting: {
-      runs: [wait("both"), wait("done-here")],
+      runs: [wait("both"), wait("done-here"), wait("explored-here")],
       known: new Set(["both", "leased-there"]),
     },
   });

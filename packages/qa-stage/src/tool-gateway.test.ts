@@ -89,6 +89,11 @@ describe("tool gateway", () => {
       .mockRejectedValueOnce(new Error("Unavailable"))
       .mockResolvedValue("Ready");
     expect(await gateway.call(session, "view_text", { view: "a" })).toMatchObject({ ok: false });
+    expect(
+      await gateway.call({ ...session, replay: { tool: "web_scroll", args: {} } }, "view_text", {
+        view: "a",
+      })
+    ).toMatchObject({ ok: true });
     expect(take).not.toHaveBeenCalled();
     expect(await gateway.call(session, "view_text", { view: "a" })).toMatchObject({
       ok: true,

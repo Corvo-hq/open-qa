@@ -384,10 +384,19 @@ it("rejects an unpriced Codex cap before provisioning and completes an uncapped 
       yield { kind: "turn_end", reason: "done" };
     }),
   };
-  await expect(explore(undefined, { ...args, usd: 0.1 })).rejects.toThrow(
+  await expect(explore(undefined, { ...args, runtime: undefined, usd: 0.1 })).rejects.toThrow(
     "Codex does not report prices"
   );
   expect(mocks.options).not.toHaveBeenCalled();
+  const priced = await explore(undefined, {
+    ...args,
+    usd: 0.1,
+    runtime: runtime(async function* () {
+      yield { kind: "usage", inputTokens: 1, outputTokens: 2, costUsd: 0.02 };
+      yield { kind: "turn_end", reason: "done" };
+    }),
+  });
+  expect(priced.stop).toBe("completed");
   const result = await explore(undefined, args);
   expect(result.stop).toBe("completed");
   expect(await new FileRunStore(root).readEvents(result.runId)).toContainEqual(
@@ -408,4 +417,18 @@ it("stops with a pricing error if a capped runtime unexpectedly omits usage cost
     })
   ).rejects.toThrow("cannot enforce its USD budget");
   expect((await new FileRunStore(root).listRuns())[0]?.exploration?.stop).toBe("error");
+});
+
+it("preserves the runtime exit reason after its final unpriced usage sample", async () => {
+  await expect(
+    explore(undefined, {
+      ...options(),
+      modelAccess: "env",
+      usd: 0.1,
+      runtime: runtime(async function* () {
+        yield { kind: "usage", inputTokens: 0, outputTokens: 0 };
+        yield { kind: "turn_end", reason: "error", message: "Claude Code exited (code 1)" };
+      }),
+    })
+  ).rejects.toThrow("Claude Code exited (code 1)");
 });

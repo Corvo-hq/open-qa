@@ -149,3 +149,30 @@ it("deduplicates a report before and after an untargeted action on the opened pa
   expect(result[0]).not.toHaveProperty("step");
   expect(result[0]!.eventSeqs).toEqual([2]);
 });
+
+it("retains the button that caused each crash after reopening the view", () => {
+  const hash = "a".repeat(64);
+  const events = ["Save", "Send"].flatMap((name, i): RunEvent[] => {
+    const seq = 4 * i + 1;
+    return [
+      { ...click, seq, t: seq, ok: false, target: { layer: "semantic", role: "button", name } },
+      { kind: "page_crash", seq: seq + 1, t: seq + 1, view: "page", by: "system" },
+      {
+        kind: "view_opened",
+        actor: "explorer",
+        view: "page",
+        type: "page",
+        url: "https://example.test/",
+        pagePathHash: hash,
+        seq: seq + 2,
+        t: seq + 2,
+        by: "conductor",
+      },
+      { ...report, seq: seq + 3, t: seq + 3, data: { pagePathHash: hash } },
+    ];
+  });
+  const findings = exploreFindings(events);
+  expect(findings).toHaveLength(2);
+  expect(findings[0]?.eventSeqs).toContain(1);
+  expect(findings[1]?.eventSeqs).toContain(5);
+});

@@ -96,7 +96,7 @@ async function runActor(
   signal: AbortSignal,
   persist: (event: RunEvent) => Promise<void>,
   recover: (signal: AbortSignal) => Promise<void>,
-  usage: (sample: Usage) => boolean
+  usage: (sample: Usage) => "usd" | "unpriced" | undefined
 ) {
   const controller = new AbortController();
   const active = AbortSignal.any([controller.signal, signal]);
@@ -122,8 +122,22 @@ async function runActor(
     endBudget = () => resolve("steps");
   });
   async function turn(): Promise<"completed" | "usd"> {
+    let unpriced = false;
     for await (const e of session.turn(mission, active)) {
-      if (e.kind === "usage" && usage(e)) return "usd";
+      if (e.kind === "turn_end" && e.reason === "error")
+        throw new Error("Exploration agent stopped: " + (e.message || e.reason));
+      if (!unpriced && e.kind === "usage") {
+        const limit = usage(e);
+        if (limit === "usd") return limit;
+        unpriced = limit === "unpriced";
+        // Claude emits an empty usage sample immediately before reporting a startup failure.
+        if (!e.inputTokens && !e.outputTokens && !e.cacheReadTokens && !e.cacheWriteTokens)
+          continue;
+      }
+      if (unpriced)
+        throw new Error(
+          "The runtime did not report a price. Exploration cannot enforce its USD budget."
+        );
       if (e.kind === "turn_end") {
         if (e.reason === "budget" && usd !== undefined) return "usd";
         if (e.reason !== "done") throw new Error("Exploration agent stopped: " + e.reason);
@@ -215,7 +229,7 @@ export async function explore(path: string | undefined, options: ExploreOptions 
   );
   const { runtimeId, modelAccess } = selection;
   const model = charter.model ?? selection.model;
-  if (charter.usd !== undefined && (runtimeId === "codex" || options.runtime?.id === "codex"))
+  if (charter.usd !== undefined && (options.runtime?.id ?? runtimeId) === "codex")
     throw new Error(
       "Codex does not report prices or enforce a USD budget. Remove --usd or select a metered Claude runtime."
     );
@@ -364,12 +378,9 @@ export async function explore(path: string | undefined, options: ExploreOptions 
           seq: 0,
           t: 0,
         });
-        if (charter.usd !== undefined && measured.costUnknown)
-          throw new Error(
-            "The runtime did not report a price. Exploration cannot enforce its USD budget."
-          );
+        if (charter.usd !== undefined && measured.costUnknown) return "unpriced";
         spent += measured.costUsd ?? 0;
-        return charter.usd !== undefined && spent >= charter.usd;
+        return charter.usd !== undefined && spent >= charter.usd ? "usd" : undefined;
       }
     );
     signal.throwIfAborted();
@@ -437,10 +448,11 @@ export async function explore(path: string | undefined, options: ExploreOptions 
   await store.finishExploration(runId, result, findings);
   const scan = await scanRunArtifacts(root, runId, redactor);
   await store.recordArtifactScan(runId, scan);
-  if (scan.status !== "passed" && error)
-    console.warn("Exploration artifacts failed publication scan: " + runId);
-  if (scan.status !== "passed" && !error)
-    throw new Error("Exploration artifacts failed publication scan: " + runId);
+  if (scan.status !== "passed") {
+    const message = `Exploration artifacts failed publication scan. See run.metadata.artifactScan in runs/${runId}/run.json. Public environment variable names can be declared in hooks/registry.json under publicEnv.`;
+    if (!error) throw new Error(message);
+    console.warn(message);
+  }
   if (error)
     throw new Error(
       "Exploration failed (" +

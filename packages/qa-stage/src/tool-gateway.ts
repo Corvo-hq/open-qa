@@ -99,6 +99,10 @@ const outputSchema = z.strictObject({
   error: z.strictObject({ code: idSchema, message: z.string() }).optional(),
 });
 const observationSchema = z.object({
+  pagePathHash: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
+    .optional(),
   takeNavigationNotice: z
     .custom<() => string | undefined>((fn) => typeof fn === "function")
     .optional(),
@@ -550,9 +554,11 @@ export class ToolGateway {
       ...(!safeResult.ok ? { error: safeResult.error.message } : {}),
       ...(target ? { target } : {}),
       ...(output?.evidence ? { data: output.evidence } : {}),
+      ...(name === "report_finding" &&
+        before?.pagePathHash && { data: { pagePathHash: before.pagePathHash } }),
     };
     session.emit(event);
-    if (safeResult.ok) {
+    if (safeResult.ok && !session.replay) {
       const notice = (after ?? before)?.takeNavigationNotice?.();
       if (notice) safeResult.data.navigationNotice = redact(notice);
     }
