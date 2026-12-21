@@ -84,9 +84,15 @@ function rootStylesPlugin(): NonNullable<playerConfig["plugins"]>[number] {
   }
   return {
     onBuild(node, { replayer }) {
-      if (node !== replayer.iframe.contentDocument) return;
       const surface = replayer.iframe;
       if (!surface.shadowRoot) return;
+      // Rebuild restores element scroll offsets before its document callback.
+      // The assembled html subtree is already attached at this point.
+      if (
+        node !== surface.contentDocument &&
+        (node.nodeName !== "HTML" || node !== surface.contentDocument?.documentElement)
+      )
+        return;
       replayer.getMirror().replace(surfaceId, surface);
       if (shadow !== surface.shadowRoot) {
         shadow = surface.shadowRoot;
@@ -111,7 +117,21 @@ function rootStylesPlugin(): NonNullable<playerConfig["plugins"]>[number] {
       const data = event.data;
       if (data.source === 0) {
         scanSheets = true;
-        schedule();
+        const touchesSheet = (id: number) => {
+          const node = replayer.getMirror().getNode(id);
+          const el = node?.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+          return el instanceof HTMLStyleElement || el instanceof HTMLLinkElement;
+        };
+        if (
+          data.texts.some((change) => touchesSheet(change.id)) ||
+          data.adds.some(
+            (change) => touchesSheet(change.node.id) || touchesSheet(change.parentId)
+          ) ||
+          data.removes.some((change) => touchesSheet(change.parentId)) ||
+          data.attributes.some((change) => touchesSheet(change.id))
+        )
+          flush();
+        else schedule();
       }
       if (data.source === 8 && data.id) {
         const node = replayer.getMirror().getNode(data.id);

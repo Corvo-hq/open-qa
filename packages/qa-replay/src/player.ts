@@ -71,7 +71,7 @@ export class ViewPlayer {
   private readonly focus: { t: number; id: number | null }[];
   private readonly shots: CameraShot[];
   private scrollListeners?: AbortController;
-  private readonly boxes = new Map<number, Box | null>();
+  private readonly targets = new Map<ReplayAction, Element | null>();
   private options: OverlayOptions;
   private refreshTimer?: ReturnType<typeof setTimeout>;
   constructor(
@@ -101,7 +101,7 @@ export class ViewPlayer {
   }
   seek(t: number, playing = false) {
     this.scrollListeners?.abort();
-    this.boxes.clear();
+    this.targets.clear();
     cancelAnimationFrame(this.animation);
     clearTimeout(this.refreshTimer);
     this.frameSize.disconnect();
@@ -166,11 +166,26 @@ export class ViewPlayer {
       this.frameSize.observe(surface, { attributes: true, attributeFilter: ["width", "height"] });
       // A camera shot can cache a viewport hit before rrweb scrolls to the click.
       // Element scrolls don't bubble or cross the replay shadow boundary.
-      this.scrollListeners = new AbortController();
-      const listener = { capture: true, signal: this.scrollListeners.signal };
-      const invalidate = () => this.refresh();
-      if (surface.shadowRoot) surface.addEventListener("scroll", invalidate, listener);
-      this.scope()?.addEventListener("scroll", invalidate, listener);
+      const watchScroll = () => {
+        this.scrollListeners?.abort();
+        this.targets.clear();
+        this.scrollListeners = new AbortController();
+        const listener = { capture: true, signal: this.scrollListeners.signal };
+        const invalidate = () => {
+          const t = this.continuous
+            ? this.cursorTime + (performance.now() - this.cursorAtWallTime) * this.speed
+            : this.cursorTime;
+          for (const action of this.targets.keys()) {
+            if (t < actionMoment(action)) this.targets.delete(action);
+          }
+          if (!this.continuous) this.draw(t);
+        };
+        if (surface.shadowRoot) surface.addEventListener("scroll", invalidate, listener);
+        this.scope()?.addEventListener("scroll", invalidate, listener);
+      };
+      watchScroll();
+      // document.open() removes listeners from the offline iframe document.
+      this.player.on("fullsnapshot-rebuilded", watchScroll);
     }
     this.fit();
     if (!playing && surface) {
@@ -260,27 +275,32 @@ export class ViewPlayer {
   }
   /** Draws the paused frame again, e.g. after stylesheets moved the page. */
   refresh() {
-    this.boxes.clear();
+    this.targets.clear();
     if (this.player && !this.continuous) this.draw(this.cursorTime);
   }
   private updateCursorTime(t: number) {
     this.cursorTime = t;
     this.cursorAtWallTime = performance.now();
   }
-  /** Maps a recorded element's client rect into recorded viewport pixels. */
-  private viewportRect(element: Element): Box | null {
+  private viewportTransform() {
     const surface = this.root.querySelector<HTMLElement>("[data-rrweb-surface]");
-    const rect = element.getBoundingClientRect();
-    if (!(rect.width > 0 && rect.height > 0)) return null;
-    if (!surface) return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+    if (!surface) return { x: 0, y: 0, scale: 1 };
     const origin = surface.getBoundingClientRect();
-    const scale = surface.offsetWidth > 0 ? origin.width / surface.offsetWidth : 1;
-    if (!(scale > 0)) return null;
     return {
-      x: (rect.x - origin.x) / scale,
-      y: (rect.y - origin.y) / scale,
-      width: rect.width / scale,
-      height: rect.height / scale,
+      x: origin.x,
+      y: origin.y,
+      scale: surface.offsetWidth > 0 ? origin.width / surface.offsetWidth : 1,
+    };
+  }
+  /** Maps a recorded element's current client rect into recorded viewport pixels. */
+  private viewportRect(element: Element, transform = this.viewportTransform()): Box | null {
+    const rect = element.getBoundingClientRect();
+    if (!(rect.width > 0 && rect.height > 0 && transform.scale > 0)) return null;
+    return {
+      x: (rect.x - transform.x) / transform.scale,
+      y: (rect.y - transform.y) / transform.scale,
+      width: rect.width / transform.scale,
+      height: rect.height / transform.scale,
     };
   }
   private scope(): ParentNode | null {
@@ -293,15 +313,17 @@ export class ViewPlayer {
     }
   }
   /** The smallest interactive recorded element under an action point. */
-  private targetBox(action: ReplayAction): Box | null {
+  private targetElement(action: ReplayAction): Element | null {
     const point = action.point!;
     const viewport = this.currentSize();
     const scope = this.scope();
     if (!scope) return null;
-    let best: Box | null = null;
+    let best: Element | null = null;
+    let area = Infinity;
+    const transform = this.viewportTransform();
     const elements = scope.querySelectorAll(INTERACTIVE);
     for (let i = 0; i < elements.length && i < 5000; i++) {
-      const box = this.viewportRect(elements[i]);
+      const box = this.viewportRect(elements[i], transform);
       if (
         !box ||
         point.x < box.x - 2 ||
@@ -311,18 +333,20 @@ export class ViewPlayer {
         box.width * box.height > 0.4 * viewport.width * viewport.height
       )
         continue;
-      if (!best || box.width * box.height < best.width * best.height) best = box;
+      if (box.width * box.height < area) {
+        best = elements[i];
+        area = box.width * box.height;
+      }
     }
     return best;
   }
   private boxFor(action: ReplayAction) {
-    if (!this.boxes.has(action.seq)) {
-      const box = this.player ? this.targetBox(action) : null;
-      // An empty DOM (still loading) is retried on the next frame.
-      if (box || this.scope()?.querySelector("body *")) this.boxes.set(action.seq, box);
-      return box;
+    let target = this.targets.get(action);
+    if (target === undefined) {
+      target = this.player ? this.targetElement(action) : null;
+      if (target || this.scope()?.querySelector("body *")) this.targets.set(action, target);
     }
-    return this.boxes.get(action.seq) ?? null;
+    return target?.isConnected ? this.viewportRect(target) : null;
   }
   /** The replayed element that has keyboard focus at t. */
   private focusedElement(t: number): Element | null {

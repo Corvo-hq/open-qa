@@ -39,18 +39,25 @@ const head = elem("head", {}, [
 ]);
 const body = elem("body", {}, [
   elem("header", {}, [text("Workshop handbook")]),
-  elem("button", { style: "position:absolute;left:0;top:40px;width:120px;height:30px" }, [
+  elem("button", { style: "position:absolute;left:0;top:400px;width:1000px;height:30px" }, [
     text("Tags"),
   ]),
-  elem("button", { style: "position:absolute;left:0;top:140px;width:80px;height:30px" }, [
+  elem("button", { style: "position:absolute;left:0;top:500px;width:80px;height:30px" }, [
     text("Save"),
   ]),
-  elem("div", { style: "height:500px" }),
+  elem("div", { style: "height:30px;overflow:auto", rr_scrollTop: 40 }, [
+    elem("div", { style: "height:500px" }),
+  ]),
+  elem("div", { style: "height:1600px" }),
   elem("p", { class: "escaped:root" }, [text("Session notes")]),
 ]);
 const html = elem("html", { class: "dark-mode", "data-theme": ":root" }, [head, body]);
 const doc = { type: 0, id: nextId++, childNodes: [html] };
 const add = elem("style");
+const badge = elem("span", {
+  id: "badge",
+  style: "background:var(--paint,white);transition:background-color 3s linear",
+});
 const incremental = (timestamp, data) => ({ type: 3, timestamp, data });
 const mutation = (timestamp, fields) =>
   incremental(timestamp, {
@@ -62,13 +69,14 @@ const mutation = (timestamp, fields) =>
     ...fields,
   });
 const events = [
-  { type: 4, timestamp: 0, data: { width: 700, height: 250, href: "about:blank" } },
+  { type: 4, timestamp: 0, data: { width: 1400, height: 850, href: "about:blank" } },
   { type: 2, timestamp: 1, data: { node: doc, initialOffset: { top: 0, left: 0 } } },
   mutation(100, {
     texts: [{ id: css.id, value: ":root{--updated:yes}" }],
     adds: [
       { parentId: head.id, nextId: null, node: add },
-      { parentId: add.id, nextId: null, node: text(":root{--added:yes}") },
+      { parentId: body.id, nextId: null, node: badge },
+      { parentId: add.id, nextId: null, node: text(":root{--added:yes;--paint:rgb(0,0,200)}") },
     ],
   }),
   incremental(200, {
@@ -76,7 +84,6 @@ const events = [
     id: style.id,
     adds: [{ rule: ":root{--inserted:yes}", index: 0 }],
   }),
-  incremental(275, { source: 3, id: doc.id, x: 0, y: 100 }),
   incremental(300, {
     source: 15,
     id: doc.id,
@@ -90,14 +97,16 @@ const events = [
     set: { property: "--value", value: '":root"' },
   }),
   incremental(400, { source: 8, styleId: 1, replaceSync: ":root{--replaced:yes}" }),
+  incremental(490, { source: 3, id: doc.id, x: 0, y: 100 }),
   incremental(500, { source: 8, styleId: 1, replace: ":root{--async:yes}" }),
   incremental(600, { source: 15, id: doc.id, styleIds: [] }),
+  incremental(1100, { source: 3, id: doc.id, x: 0, y: 0 }),
 ];
 const nextMetaSeq = events.length + 1;
-events.push({ ...events[0], timestamp: 1000 }, { ...events[1], timestamp: 1001 });
+events.push({ ...events[0], timestamp: 2000 }, { ...events[1], timestamp: 2001 });
 const rows = events.map((event, i) => ({ seq: i + 1, t: event.timestamp, event, view: "web" }));
 const view = {
-  viewport: { width: 700, height: 250 },
+  viewport: { width: 1400, height: 850 },
   offset: 0,
   index: {
     view: "web",
@@ -121,7 +130,7 @@ const view = {
       label: "Click Save",
       role: "button",
       name: "Save",
-      point: { x: 20, y: 50 },
+      point: { x: 20, y: 410 },
       start: 150,
       end: 900,
     },
@@ -161,16 +170,19 @@ try {
     ({ srcdoc, nonce }) => {
       const iframe = document.createElement("iframe");
       iframe.sandbox = "allow-scripts";
-      iframe.width = "700";
-      iframe.height = "250";
+      iframe.width = "1400";
+      iframe.height = "850";
       iframe.srcdoc = srcdoc;
       window.messages = [];
       window.highlightWidths = [];
       addEventListener("message", (e) => {
         if (e.source !== iframe.contentWindow || e.data.nonce !== nonce) return;
         window.messages.push(e.data.kind);
-        if (e.data.kind === "overlay" && e.data.frame.highlight)
+        if (e.data.kind === "overlay" && e.data.frame.highlight) {
           window.highlightWidths.push(e.data.frame.highlight.width);
+          window.lastHighlight = e.data.frame.highlight;
+          window.lastCamera = e.data.frame.camera;
+        }
       });
       document.body.append(iframe);
     },
@@ -229,6 +241,11 @@ try {
     await send({ kind: "seek", t, playing: false });
     assert.equal(await property("html", prop), "yes", prop);
   }
+  assert.equal(
+    await property("#badge", "background-color"),
+    "rgb(0, 0, 200)",
+    "inserted theme before a seek scroll"
+  );
   await send({ kind: "seek", t: 650, playing: false });
   assert.equal(await property("html", "--async"), "");
   await send({ kind: "seek", t: 10, playing: true });
@@ -250,10 +267,19 @@ try {
     timeout: 2500,
   });
   assert.ok(
-    await page.evaluate(() => window.highlightWidths.includes(120)),
+    await page.evaluate(() => window.highlightWidths.includes(1000)),
     "measured pre-scroll target"
   );
-  await send({ kind: "advance", t: 1010 });
+  // After the click, scrolling the Save button down must move its box. Tags
+  // now occupies the old point, but the camera still follows Save.
+  await page.waitForFunction(
+    () => window.lastHighlight?.width === 80 && Math.abs(window.lastHighlight.y - 500) < 1,
+    undefined,
+    { timeout: 2500 }
+  );
+  assert.equal(await page.evaluate(() => window.lastCamera.scale), 2);
+  assert.equal(await page.evaluate(() => window.lastCamera.y), 515);
+  await send({ kind: "advance", t: 2010 });
   assert.equal(await presentedColor(), "rgb(20, 20, 20)", "theme at checkpoint");
   await send({ kind: "seek", t: 10, playing: false });
   assert.equal(await property("html", "--inserted"), "");
