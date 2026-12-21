@@ -97,6 +97,8 @@ it("projects browser actions with run time, points and evidence flags", () => {
           step: "s1",
           target: { layer: "semantic", role: "button", name: "儲存", point: { x: 40, y: 50 } },
           beforeShot: "shots/a.png",
+          beforeShotMasked: true,
+          shotMasked: false,
           shot: "shots/b.png",
           changed: true,
         }
@@ -133,6 +135,8 @@ it("projects browser actions with run time, points and evidence flags", () => {
     role: "button",
     name: "儲存",
     before: true,
+    beforeShotMasked: true,
+    shotMasked: false,
     after: true,
     changed: true,
     step: "s1",

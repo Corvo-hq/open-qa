@@ -68,14 +68,14 @@ The player shows the cursor, an action label, a zoom toward the target and the
 agent's narration. A label shows typed text only when the recording shows that
 text in a plain field; password fields, sensitive field names, secrets and keys
 typed into an unknown target show `••••`. **Before and after** opens the action's
-stored screenshots. Those PNGs are not masked: they show the page exactly as it
-was captured, so share them only where the run itself may be shared.
+stored screenshots. Studio marks each screenshot whose pixel masking is
+unverified, including screenshots from older runs.
 
 ## Recording and cleanup
 
 Both flows explicitly opt in with `record: [rrweb]`; use `record: []` for no
-recording. rrweb masks password inputs. Other input values and page text are
-visible, so use invented data. The integration test scans the generated run and
+recording. rrweb masks form inputs and blocks configured sensitive elements. Ordinary page
+text remains visible, so use invented data. The integration test scans the generated run and
 offline report for the practice password, verifies both flows and checks that
 replay makes no network requests. See [artifact policy](../../docs/public-fixtures.md#artifact-scope-access-and-retention)
 for access, sharing and masking limits.

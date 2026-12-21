@@ -8,6 +8,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/ui/components/dialog";
+import { ScreenshotMaskWarning } from "./screenshot-mask-warning";
 import { timeLabel } from "./run-time";
 
 const SAMPLE_WIDTH = 320;
@@ -44,17 +45,22 @@ function Shot({
   src,
   label,
   recorded,
+  masked,
   boxes,
 }: {
   src: string;
   label: string;
   recorded: boolean;
+  masked?: boolean;
   boxes: DiffBox[];
 }) {
   const [failed, setFailed] = useState(false);
   return (
     <figure className="min-w-0 space-y-2">
-      <figcaption className="text-small text-fg-2">{label}</figcaption>
+      <figcaption className="text-small text-fg-2">
+        {label}
+        <ScreenshotMaskWarning recorded={recorded} masked={masked} />
+      </figcaption>
       {!recorded || failed ? (
         <p className="text-small text-fg-2 border-hairline rounded-lg border p-4">
           {recorded ? "Screenshot unavailable." : "Not recorded"}
@@ -151,15 +157,6 @@ export function ActionEvidence({
         </DialogHeader>
         {action && (
           <div className="space-y-3">
-            {/* Labels and captions mask typed secrets; these stored images are not masked. */}
-            <p
-              data-unmasked-screenshots=""
-              className="text-small border-hairline bg-surface-2 rounded-lg border px-3 py-2"
-            >
-              <strong>Screenshots are not masked.</strong> They show the page as it was captured,
-              including anything visible in its fields. Share them only where the run itself may be
-              shared.
-            </p>
             <div className="flex flex-wrap items-center gap-3">
               <label className="text-small flex min-h-11 items-center gap-2">
                 <input
@@ -174,8 +171,20 @@ export function ActionEvidence({
               </p>
             </div>
             <div className="grid gap-4 md:grid-cols-2">
-              <Shot src={src("before")} label="Before" recorded={action.before} boxes={shown} />
-              <Shot src={src("after")} label="After" recorded={action.after} boxes={shown} />
+              <Shot
+                src={src("before")}
+                label="Before"
+                recorded={action.before}
+                masked={action.beforeShotMasked}
+                boxes={shown}
+              />
+              <Shot
+                src={src("after")}
+                label="After"
+                recorded={action.after}
+                masked={action.shotMasked}
+                boxes={shown}
+              />
             </div>
           </div>
         )}

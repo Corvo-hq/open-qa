@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { modelAccessLabel } from "@corvo/qa-inspect";
+import { ScreenshotMaskWarning } from "./screenshot-mask-warning";
 import { QA_STATUS } from "@corvo/qa-inspect/vocabulary";
 import type { RunDetail } from "./run-types";
 function Shot({
@@ -19,9 +20,7 @@ function Shot({
     <figure className="min-w-0 space-y-2">
       <figcaption className="text-small text-fg-2">
         {label}
-        {recorded && masked !== true && (
-          <span className="block">Screenshot masking unverified</span>
-        )}
+        <ScreenshotMaskWarning recorded={recorded} masked={masked} />
       </figcaption>
       {!recorded || failed ? (
         <p className="text-small text-fg-2 border-hairline rounded-lg border p-4">
