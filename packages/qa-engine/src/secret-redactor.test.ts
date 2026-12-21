@@ -117,6 +117,49 @@ it("holds the next secret after skipping a prefix inside a complete match", () =
   expect(stream.push("foobar") + stream.finish()).toBe("[redacted]");
 });
 
+// Synthetic stand-ins for the cookie and localStorage values of several signed-in browsers.
+const sessionValues = (count: number) =>
+  Array.from({ length: count }, (_, index) => {
+    let state = index + 1;
+    let value = `fake-session-${index}-`;
+    while (value.length < 48) {
+      state = (state * 1103515245 + 12345) % 2147483648;
+      value += state.toString(36);
+    }
+    return value;
+  });
+
+it("masks with the registry of several signed-in browsers without stalling", () => {
+  const values = sessionValues(200);
+  const redactor = new SecretRedactor();
+  redactor.add(values);
+  const padding = "x".repeat(100_000);
+  const started = performance.now();
+  const masked = redactor.text(`${padding} ${values[123]} ${padding}`);
+  expect(performance.now() - started).toBeLessThan(1000);
+  expect(masked).toBe(`${padding} [redacted] ${padding}`);
+  const secret = values[150]!;
+  const stream = redactor.stream();
+  expect(
+    stream.push(`hello ${secret.slice(0, 20)}`) +
+      stream.push(`${secret.slice(20)} bye`) +
+      stream.finish()
+  ).toBe("hello [redacted] bye");
+});
+
+it("keeps leftmost-then-longest matching when forms are split across patterns", () => {
+  const inner = "fake-inner-token-0123";
+  const outer = `${inner}-${"and-a-much-longer-tail-".repeat(30)}`;
+  const early = "left-short-secret";
+  const late = `secret-${"then-a-much-longer-tail-".repeat(30)}`;
+  const redactor = new SecretRedactor();
+  redactor.add([...sessionValues(200), inner, outer, early, late]);
+  expect(redactor.text(`a ${outer} b ${inner} c`)).toBe("a [redacted] b [redacted] c");
+  expect(redactor.text(`left-short-${late}`)).toBe(
+    `[redacted]-${"then-a-much-longer-tail-".repeat(30)}`
+  );
+});
+
 it("preserves keys and protocol values while masking free text, including short secrets", () => {
   const redactor = new SecretRedactor();
   redactor.add([

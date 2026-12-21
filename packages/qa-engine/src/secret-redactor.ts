@@ -36,12 +36,16 @@ const PROTOCOL_FIELDS = new Map<string, ReadonlySet<string>>([
   ["layer", new Set(actionTargetSchema.options.map(({ shape }) => shape.layer.value))],
 ]);
 
+// V8 takes seconds on the first use of one alternation above roughly 50,000 characters,
+// which blocks the event loop past the stage's recording and keep-alive deadlines.
+const MAX_PATTERN_LENGTH = 16_000;
+
 // Replaces known secret values in everything the conductor persists. Adapters keep their own
 // masking; this is the last boundary before the run store.
 export class SecretRedactor {
   private secrets: string[] = [];
   private forms: string[] = [];
-  private pattern?: RegExp;
+  private patterns: RegExp[] = [];
   constructor(private readonly replacement = REDACTED) {}
 
   add(values: Iterable<string>): void {
@@ -61,12 +65,20 @@ export class SecretRedactor {
     this.forms = [...new Set(this.secrets.flatMap(secretForms))].sort(
       (a, b) => b.length - a.length
     );
-    this.pattern = this.forms.length
-      ? new RegExp(
-          this.forms.map((form) => form.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"),
-          "g"
-        )
-      : undefined;
+    this.patterns = [];
+    let sources: string[] = [];
+    let length = 0;
+    for (const form of this.forms) {
+      const source = form.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      if (sources.length && length + source.length > MAX_PATTERN_LENGTH) {
+        this.patterns.push(new RegExp(sources.join("|"), "g"));
+        sources = [];
+        length = 0;
+      }
+      sources.push(source);
+      length += source.length + 1;
+    }
+    if (sources.length) this.patterns.push(new RegExp(sources.join("|"), "g"));
   }
   values(): readonly string[] {
     return this.secrets;
@@ -75,7 +87,32 @@ export class SecretRedactor {
     return this.forms.some((form) => value.includes(form));
   }
   text(value: string): string {
-    return this.pattern ? value.replace(this.pattern, () => this.replacement) : value;
+    let result = "";
+    let end = 0;
+    for (const match of this.matches(value)) {
+      result += value.slice(end, match.index) + this.replacement;
+      end = match.index + match.length;
+    }
+    return end ? result + value.slice(end) : value;
+  }
+  // Matches as one alternation of every form would: leftmost first, then the longest form.
+  private *matches(value: string): Generator<{ index: number; length: number }> {
+    const next: (RegExpExecArray | null | undefined)[] = this.patterns.map(() => undefined);
+    let from = 0;
+    for (;;) {
+      let best: RegExpExecArray | undefined;
+      for (const [i, pattern] of this.patterns.entries()) {
+        let match = next[i];
+        if (match === undefined || (match && match.index < from)) {
+          pattern.lastIndex = from;
+          match = next[i] = pattern.exec(value);
+        }
+        if (match && (!best || match.index < best.index)) best = match;
+      }
+      if (!best) return;
+      yield { index: best.index, length: best[0].length };
+      from = best.index + best[0].length;
+    }
   }
   stream() {
     let pending = "";
@@ -95,7 +132,7 @@ export class SecretRedactor {
   }
   private replace(value: string): { text: string; pending: string } {
     // Only a proper prefix at the tail can continue in the next chunk. The body
-    // uses the same bulk regex as text(), rather than checking every form per byte.
+    // uses the same bulk matching as text(), rather than checking every form per byte.
     const tailStart = (start: number): number => {
       let end = value.length;
       for (const form of this.forms) {
@@ -113,10 +150,10 @@ export class SecretRedactor {
     let end = tailStart(0);
     // A suffix of an already complete match must not split that match. A match
     // starting at end stays buffered (e.g. base64 awaiting its padding).
-    if (end < value.length && this.pattern)
-      for (const match of value.matchAll(this.pattern)) {
+    if (end < value.length)
+      for (const match of this.matches(value)) {
         if (match.index >= end) break;
-        if (match.index + match[0].length > end) end = tailStart(match.index + match[0].length);
+        if (match.index + match.length > end) end = tailStart(match.index + match.length);
       }
     return { text: this.text(value.slice(0, end)), pending: value.slice(end) };
   }
