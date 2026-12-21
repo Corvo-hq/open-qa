@@ -457,10 +457,9 @@ metadata denotes an older capture or an adapter with unknown coverage.
 Visible raster media (including CSS images) yields unverified status. Mark
 its container to cover it. If paint effects cannot be bounded, or the layout
 changes twice during capture, the stage retains the actual image and reports
-unverified coverage. Successful scans supply sensitive bounds. Retries also
-apply available locator masks during capture. The image can still
+unverified coverage. Successful scans supply sensitive bounds. A failed scan or selector lookup triggers capture with the available Playwright locator masks. The image can still
 contain sensitive pixels. A capture error produces missing evidence. Pixel
-replay requires stable geometry and a target outside the mask.
+replay checks the document, viewport, mask coverage at the target and the recorded crop. Motion elsewhere can continue.
 
 Masking every form control also hides ordinary search text, checkbox/radio
 state and input buttons from judges. Pixel replay cannot verify a covered
@@ -471,7 +470,7 @@ element can split a secret across strings in a recording even though screenshot
 masking matches the joined text. Mark the enclosing element for both formats.
 Screenshot matching removes whitespace, zero-width separators and soft hyphens
 from each layout run and registered value. Values shorter than four UTF-16 units
-after normalization are skipped and leave text coverage unverified. Configured
+after normalization use exact matching against the original, uncompressed runs. Configured
 secrets enter the registry before cookies and local storage. The scan prioritizes registry
 order and reports incomplete coverage when its text or comparison budget runs
 out. Multi-column text matches cover the container and remain unverified.

@@ -87,9 +87,9 @@ batch. PostgreSQL export reads the chosen project using `QA_DATABASE_URL` and ac
 `buildCtrfReport` and `selectReportAttempts` functions are exported from `@open-qa/qa/results`
 for integrations with their own attempt reader.
 
-The persisted schema is `metadata.resultTrace` version 1, exported as
+The persisted schema is `metadata.resultTrace` version 2, exported as
 `resultTraceSchema` from the engine protocol. The engine writes result details to the existing
-run metadata. Older records remain readable. The extension identifies missing, invalid or
+run metadata. Version 2 adds optional per-image verification to evidence references. The reader also accepts version 1. The extension identifies missing, invalid or
 unsupported metadata, uses recorded legacy fields where available and emits null for unknown values.
 
 PostgreSQL creates queued runs using the flow key as the case ID suffix. When a run stops

@@ -33,8 +33,18 @@ export async function validMaskSelector(page: Page, selector: string) {
   return page.evaluate((value) => {
     try {
       document.querySelector(value);
-      // Strip quoted strings and comments before checking selector syntax.
-      const syntax = value.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\/\*[\s\S]*?\*\//g, "");
+      // CSS recovers some unclosed constructs at EOF. They must not consume
+      // the next selector when the stage or recorder joins the list.
+      const sheet = new CSSStyleSheet();
+      sheet.insertRule(value + " , #open-qa-probe {}");
+      const rule = sheet.cssRules[0];
+      if (!(rule instanceof CSSStyleRule) || !rule.selectorText.endsWith(", #open-qa-probe"))
+        return false;
+      // Inspect canonical selector syntax, excluding literals and escapes.
+      const syntax = rule.selectorText.replace(
+        /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\/\*[\s\S]*?\*\/|\\./g,
+        ""
+      );
       return !/::|:(?:before|after|first-letter|first-line)\b/i.test(syntax);
     } catch {
       return false;
@@ -97,36 +107,43 @@ function matchRuns(runs: string[], values: ReadonlySet<string>, matches: Set<num
   if (!values.size) return true;
   if (runs.reduce((n, run) => n + run.length, 0) > 4_000_000) return false;
   const compact = (text: string) => text.replace(/[\s\p{Cf}]/gu, "");
-  const normalized = runs.map(compact);
-  const full = normalized.join("");
-  if (!full) return true;
+  function index(parts: string[]) {
+    const text = parts.join("");
+    return { parts, text, coverage: new Int32Array(text.length + 1) };
+  }
+  let normalized: ReturnType<typeof index> | undefined;
+  let literal: ReturnType<typeof index> | undefined;
   let remaining = 64_000_000;
   let complete = true;
-  const coverage = new Int32Array(full.length + 1);
   for (const source of values) {
-    const value = compact(source);
-    if (value.length < 4) {
-      complete = false;
-      continue;
-    }
-    if ((remaining -= full.length) < 0) {
+    if (!source) continue;
+    const compressed = compact(source);
+    const short = compressed.length < 4;
+    const value = short ? source : compressed;
+    const { text, coverage } = short
+      ? (literal ??= index(runs))
+      : (normalized ??= index(runs.map(compact)));
+    if ((remaining -= text.length) < 0) {
       complete = false;
       break;
     }
-    for (let at = full.indexOf(value); at >= 0; at = full.indexOf(value, at + 1)) {
+    for (let at = text.indexOf(value); at >= 0; at = text.indexOf(value, at + 1)) {
       coverage[at]!++;
       coverage[at + value.length]!--;
     }
   }
-  let depth = 0,
-    offset = 0;
-  for (const [i, rendered] of normalized.entries()) {
-    let mask = false;
-    for (let j = 0; j < rendered.length; j++) {
-      depth += coverage[offset++]!;
-      if (depth) mask = true;
+  for (const indexed of [literal, normalized]) {
+    if (!indexed) continue;
+    let depth = 0,
+      offset = 0;
+    for (const [i, run] of indexed.parts.entries()) {
+      let mask = false;
+      for (let j = 0; j < run.length; j++) {
+        depth += indexed.coverage[offset++]!;
+        if (depth) mask = true;
+      }
+      if (mask) matches.add(i);
     }
-    if (mask) matches.add(i);
   }
   return complete;
 }
@@ -341,14 +358,21 @@ export async function maskedScreenshot(page: Page, options: Options = {}) {
       const before = await read();
       const start = await generation(session);
       let fallback: string[] | undefined;
-      if (!before || !before.selectorsValid || attempt > 0) {
-        fallback = rules;
-        if (before && !before.selectorsValid) {
-          const valid = await Promise.all(
-            rules.map((selector) => validMaskSelector(page, selector))
-          );
-          fallback = rules.filter((_, i) => valid[i]);
-        }
+      if (!before || !before.selectorsValid) {
+        // Chromium and Playwright accept different CSS grammars. Check the
+        // latter only on the fallback path, where coverage is already uncertain.
+        const supported = await Promise.all(
+          rules.map((selector) =>
+            page
+              .locator("css=" + selector)
+              .count()
+              .then(
+                () => true,
+                () => false
+              )
+          )
+        );
+        fallback = rules.filter((_, i) => supported[i]);
       }
       const png = await capture(fallback);
       const after = await read();

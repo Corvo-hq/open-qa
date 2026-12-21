@@ -338,15 +338,22 @@ it("keeps a completed click successful if crop writing fails and never repeats i
   expect(await page.evaluate("window.hits")).toBe(1);
 });
 
-it("hands semantic verification failures to screenshot-based pixel tools without guessing a click", async () => {
-  await pages.entry("web").page.setContent("<body style='margin:0'>No scrolling</body>");
-  const result = await call("web_scroll", { deltaY: 200 });
-  expect(result).toMatchObject({ ok: false, error: { code: "pixel_fallback_required" } });
-  expect(result.image).toBeDefined();
-  expect(result.imageMasked).toBe(true);
-  expect(events.at(-1)).not.toMatchObject({ target: { layer: "pixel" } });
-  expect(await call("screen_click", { x: 10, y: 10 })).toMatchObject({ ok: true });
-});
+it.each([true, false])(
+  "returns the fallback image verification (%s) without guessing a click",
+  async (verified) => {
+    await pages
+      .entry("web")
+      .page.setContent(
+        `<body style='margin:0'>No scrolling${verified ? "" : "<canvas width=20 height=20></canvas>"}</body>`
+      );
+    const result = await call("web_scroll", { deltaY: 200 });
+    expect(result).toMatchObject({ ok: false, error: { code: "pixel_fallback_required" } });
+    expect(result.image).toBeDefined();
+    expect(result.imageMasked).toBe(verified);
+    expect(events.at(-1)).not.toMatchObject({ target: { layer: "pixel" } });
+    expect(await call("screen_click", { x: 10, y: 10 })).toMatchObject({ ok: true });
+  }
+);
 
 it("reports semantic-only verification failure without a pixel handoff or extra screenshot", async () => {
   const page = pages.entry("web").page;

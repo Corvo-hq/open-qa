@@ -225,15 +225,19 @@ it("classifies a browser closed during a locator wait without raw error content"
   });
 });
 
-it.each(["[", ".x::before", "a:first-letter"])(
-  "rejects invalid target selector %s before navigation",
-  async (selector) => {
-    pages.config.sensitiveSelectors = ["input", selector];
-    await expect(
-      pages.open(
-        { actor: "alice", view: "invalid", type: "page", url: origin },
-        { emit: new FakeStage().append, signal: actionController.signal }
-      )
-    ).rejects.toThrow("Invalid sensitiveSelectors entry at index 1");
-  }
-);
+it.each([
+  "[",
+  ".x::before",
+  "a:first-letter",
+  '[data-testid="balance',
+  "[data-testid=balance] /* balance",
+  ":not(:not([data-testid=balance])",
+])("rejects invalid target selector %s before navigation", async (selector) => {
+  pages.config.sensitiveSelectors = [selector, ".acct"];
+  await expect(
+    pages.open(
+      { actor: "alice", view: "invalid", type: "page", url: origin },
+      { emit: new FakeStage().append, signal: actionController.signal }
+    )
+  ).rejects.toThrow("Invalid sensitiveSelectors entry at index 0");
+});
