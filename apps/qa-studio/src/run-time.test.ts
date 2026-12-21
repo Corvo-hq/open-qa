@@ -109,9 +109,11 @@ it("follows the acting recording when parallel steps overlap", () => {
   // Between steps, each view keeps its actor's last step.
   expect(stepAt(steps, 9200, "alice")).toBe("alice-review");
   expect(stepAt(steps, 9200, "bob")).toBe("bob-confirm");
-  // Bob's step has ended and Alice's is running, so Alice's step is the current one.
   expect(stepAt(steps, 9600, "alice")).toBe("alice-done");
-  expect(stepAt(steps, 9600, "bob")).toBe("alice-done");
+  // A view never borrows another actor's step: Bob keeps his last one, Carol has none.
+  expect(stepAt(steps, 9600, "bob")).toBe("bob-confirm");
+  expect(stepAt(steps, 2000, "bob", "alice-review")).toBeUndefined();
+  expect(stepAt(steps, 4000, "carol")).toBeUndefined();
 });
 
 it("shows narration only from the actor and step on screen", () => {
@@ -129,6 +131,10 @@ it("shows narration only from the actor and step on screen", () => {
   expect(narrationAt(narration, 5200, bob)?.text).toBe("Bob opens the parcel.");
   expect(narrationAt(narration, 1000, bob)).toBeUndefined();
   expect(narrationAt(narration, 5200)?.text).toBe("Bob opens the parcel.");
+  // Without a step on screen, a view's actor still speaks only for itself.
+  expect(narrationAt(narration, 5200, undefined, "alice")?.text).toBe("Alice checks the total.");
+  expect(narrationAt(narration, 5200, undefined, "carol")).toBeUndefined();
+  expect(narrationAt([{ t: 1, text: "Whose?" }], 2, undefined, "carol")).toBeUndefined();
   // Words logged outside any step still belong to their actor: Bob's never caption Alice's step.
   const unstepped = [...narration, { t: 4800, actor: "bob", text: "Bob waits for the courier." }];
   expect(narrationAt(unstepped, 4900, alice)?.text).toBe("Alice checks the total.");

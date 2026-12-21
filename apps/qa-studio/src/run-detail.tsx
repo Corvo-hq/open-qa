@@ -663,7 +663,9 @@ export function RunDetailView({
       ...(nextStep && validId(nextStep) ? { step: nextStep } : {}),
     });
   }
-  const said = narrationAt(data.narration ?? [], t, current);
+  // A view's actor without a step of its own says so, rather than borrowing another actor's.
+  const noStep = actor ? `${actor} has no step at this time` : "No step at this time";
+  const said = narrationAt(data.narration ?? [], t, current, actor);
   const liveAction = viewActions.findLast(
     (a) => a.start - 150 <= t && t < Math.max(a.end, actionMoment(a)) + 1500
   );
@@ -884,7 +886,7 @@ export function RunDetailView({
                       <span className="truncate">
                         {current
                           ? currentIndex + 1 + ". " + readableStepText(current.name)
-                          : "No step at this time"}
+                          : noStep}
                       </span>
                       {current && (
                         <span className="text-caption shrink-0 opacity-70">{current.status}</span>
@@ -898,7 +900,7 @@ export function RunDetailView({
                     >
                       {said ? (
                         <>
-                          <span className="opacity-70">Agent: </span>
+                          <span className="opacity-70">{said.actor ?? "Agent"}: </span>
                           {readableStepText(said.text)}
                         </>
                       ) : (
@@ -1093,6 +1095,7 @@ export function RunDetailView({
         <RunStepsPanel
           data={data}
           currentIndex={currentIndex}
+          noStep={noStep}
           playing={playing}
           seekStep={seekStep}
           actions={actions}

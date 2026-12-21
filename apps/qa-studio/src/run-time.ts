@@ -26,9 +26,11 @@ function latest<T extends StepSpan>(steps: readonly T[], actor?: string | null) 
   return best;
 }
 /**
- * The step to show at `time` for the selected recording. Parallel actors run overlapping steps,
- * so the step of the action on screen (`acting`) wins, then a running step of the recording's
- * actor, then any running step, then the actor's latest step, then the latest step overall.
+ * The step to show at `time` for the selected recording. Parallel actors run overlapping steps.
+ * A recording with an actor shows only that actor's steps: the step of the action on screen
+ * (`acting`) while it runs, then the actor's running step, then the actor's latest step; with
+ * none, nothing (the actor has no step yet). A recording without an actor shows the acting step,
+ * then any running step, then the latest step overall.
  */
 export function stepAt(
   steps: readonly StepSpan[],
@@ -36,32 +38,31 @@ export function stepAt(
   actor?: string | null,
   acting?: string | null
 ) {
-  const started = steps.filter((s) => s.seek <= time);
+  const started = steps.filter((s) => s.seek <= time && (!actor || s.actor === actor));
   const live = started.filter((s) => running(s, time));
   const byAction = acting ? live.find((s) => s.id === acting) : undefined;
-  return (
-    byAction ??
-    latest(live.filter((s) => s.actor === actor)) ??
-    latest(live, actor) ??
-    latest(started.filter((s) => s.actor === actor)) ??
-    latest(started, actor)
-  )?.id;
+  return (byAction ?? latest(live, actor) ?? latest(started, actor))?.id;
 }
 
-/** The agent's latest words for the step and actor on screen, up to a minute old. */
+/**
+ * The agent's latest words for the step and actor on screen, up to a minute old. With an `actor`
+ * and no step, only that actor's words; never another actor's.
+ */
 export function narrationAt<T extends { t: number; actor?: string; step?: string }>(
   narration: readonly T[],
   time: number,
-  current?: { id: string; actor: string; seek: number }
+  current?: { id: string; actor: string; seek: number },
+  actor?: string | null
 ) {
   return narration.findLast(
     (n) =>
       n.t <= time &&
       time - n.t < 60000 &&
-      (!current ||
-        (n.t >= current.seek &&
+      (current
+        ? n.t >= current.seek &&
           (!n.step || n.step === current.id) &&
-          (!n.actor || n.actor === current.actor)))
+          (!n.actor || n.actor === current.actor)
+        : !actor || n.actor === actor)
   );
 }
 

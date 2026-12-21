@@ -11,7 +11,7 @@ const SECRET_REFERENCE = /\{\{\s*secrets\./i;
 export const SECRET_ASSIGNMENT = /\b(password|token|authorization|cookie|secret)\s*[:=]\s*\S+/gi;
 // Accessible names of fields whose contents must never be replayed as text.
 const SENSITIVE_FIELD =
-  /pass(?:word|code|phrase)?|pwd|密碼|口令|暗碼|\bpin\b|\botp\b|one[- ]?time|verification code|驗證碼|secret|token|api[ _-]?key|credential|\bcvv\b|\bcvc\b|security code|card number|信用卡/i;
+  /pass(?:word|code|phrase)?|pwd|密碼|口令|暗碼|\bpin(?: ?code)?\b|\bt?otp(?: ?code)?\b|\b[2m]fa\b|one[- ]?time|(?:verification|security|auth|access|sms) ?code|驗證碼|secret|token|api[ _-]?key|credential|\bcvv2?\b|\bcvc2?\b|\bcsc\b|card ?num(?:ber)?|信用卡/i;
 
 export type ActionKind =
   | "click"
@@ -106,22 +106,28 @@ function typed(value: unknown, target: Target | undefined, sanitize: (text: stri
 }
 // Autofill tokens browsers and password managers treat as secret.
 const SENSITIVE_AUTOCOMPLETE = /password|one-time-code|cc-number|cc-csc|cc-exp/i;
-/** Whether a replayed form field holds a password, code or card value. */
-export function sensitiveField(field: {
-  tagName: string;
-  getAttribute(name: string): string | null;
-}) {
-  if (!/^(input|textarea)$/i.test(field.tagName)) return false;
+/**
+ * Whether recorded form field attributes describe a password, code, key or card field. rrweb marks
+ * a field that was ever a password input with data-rr-is-password, even after the page shows it.
+ */
+export function sensitiveField(attributes: Readonly<Record<string, unknown>>) {
+  const text = (name: string) => {
+    const value = attributes[name];
+    return typeof value === "string" ? value : "";
+  };
   return (
-    (field.getAttribute("type") ?? "").toLowerCase() === "password" ||
-    SENSITIVE_AUTOCOMPLETE.test(field.getAttribute("autocomplete") ?? "") ||
-    SENSITIVE_FIELD.test(field.getAttribute("name") ?? "") ||
-    SENSITIVE_FIELD.test(field.getAttribute("id") ?? "")
+    text("type").toLowerCase() === "password" ||
+    "data-rr-is-password" in attributes ||
+    SENSITIVE_AUTOCOMPLETE.test(text("autocomplete")) ||
+    ["name", "id", "aria-label", "placeholder"].some((name) =>
+      // cardNumber, otp_code and pin-code read as words.
+      SENSITIVE_FIELD.test(
+        text(name)
+          .replace(/([a-z\d])([A-Z])/g, "$1 $2")
+          .replace(/[^\p{L}\p{N}]+/gu, " ")
+      )
+    )
   );
-}
-/** A Type label with its text replaced by the mask, for a field the replay shows is sensitive. */
-export function maskTypedLabel(label: string) {
-  return label.replace(/^Type ".*"( \(failed\))?$/s, `Type "${MASKED_TEXT}"$1`);
 }
 
 /** The text an action typed, for checking it against the recording. */

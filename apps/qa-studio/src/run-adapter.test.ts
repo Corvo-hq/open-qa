@@ -1,7 +1,9 @@
 import { mkdtemp, mkdir, writeFile, readFile, rm, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
+import { actionCaption } from "@corvo/qa-replay";
 import { RunAdapter } from "./run-adapter";
+import { MAX_KEY_EVENTS } from "./recording-scan";
 import { runFixture } from "../scripts/run-fixture.mjs";
 import { multiViewFixture } from "../scripts/multi-view-fixture.mjs";
 const roots: string[] = [];
@@ -512,4 +514,124 @@ it("keeps the other views' page changes when one view's recording cannot be read
   if (damaged.kind !== "success") throw new Error("detail failed");
   // The run log alone has a long wait, but the readable views still show the page changing.
   expect(damaged.data.inactivity).toEqual([]);
+});
+
+/** What the browser gets for typed actions: every step list label and caption, and the raw JSON. */
+async function typedDetail(
+  extras: NonNullable<Parameters<typeof runFixture>[3]>,
+  damage: (stage: string) => Promise<void> = async () => {}
+) {
+  const root = await mkdtemp(join(process.cwd(), ".next-run-test-"));
+  roots.push(root);
+  await writeFile(join(root, "config.yaml"), "projectId: fixture\n");
+  const { stage } = await runFixture(root, "typed", "web", extras);
+  await damage(stage);
+  const detail = await new RunAdapter(root, "fixture").detail(
+    { principal: "local-owner", projectId: "fixture" },
+    "typed"
+  );
+  if (detail.kind !== "success") throw new Error("detail failed");
+  const actions = detail.data.actions?.filter((a) => a.kind === "type") ?? [];
+  return { captions: actions.map((a) => actionCaption(a)), json: JSON.stringify(detail.data) };
+}
+const rrweb = (timestamp: number, data: object) => ({ type: 3, timestamp, data });
+const focusOn = (timestamp: number, id: number) => rrweb(timestamp, { source: 2, type: 5, id });
+const valueOf = (timestamp: number, id: number, text: string) =>
+  rrweb(timestamp, { source: 5, id, text, isChecked: false });
+
+it("masks typed text in detail and captions when the recording misses part of the action", async () => {
+  const NAME = 'Type "Ada" in “Name”',
+    MASKED = 'Type "••••" in “Name”';
+  // Ada is typed at 5.1 s; the action's window runs 4.75-5.45 s, over blocks 2, 3 and 4.
+  const extras = {
+    typing: {
+      records: [105200, 105400].map((t) => rrweb(t, { source: 3, id: 10, x: 0, y: 1 })),
+    },
+    splits: [105050, 105150, 105300, 106000],
+  };
+  const whole = await typedDetail(extras);
+  expect(whole.captions[0]).toBe(NAME);
+  for (const block of ["000003", "000004"]) {
+    const damaged = await typedDetail(extras, (stage) =>
+      writeFile(join(stage, `views/web/${block}.ndjson.gz`), "corrupt")
+    );
+    expect([block, damaged.captions[0]]).toEqual([block, MASKED]);
+    expect(damaged.json).not.toContain("Ada");
+  }
+  // A block after the window does not matter.
+  const later = await typedDetail(extras, (stage) =>
+    writeFile(join(stage, "views/web/000005.ndjson.gz"), "corrupt")
+  );
+  expect(later.captions[0]).toBe(NAME);
+  // The manifest saying that events were lost counts as well.
+  const lost = await typedDetail(extras, async (stage) => {
+    const path = join(stage, "manifest.json");
+    const manifest = JSON.parse(await readFile(path, "utf8"));
+    manifest.views[0].segments[0].missing = ["resource-limit"];
+    await writeFile(path, JSON.stringify(manifest));
+  });
+  expect(lost.captions[0]).toBe(MASKED);
+  // So does a block summary that reached its limit within the window.
+  const truncated = await typedDetail({
+    typing: { records: Array.from({ length: MAX_KEY_EVENTS }, () => focusOn(105200, 24)) },
+  });
+  expect(truncated.captions[0]).toBe(MASKED);
+  expect(truncated.json).not.toContain("Ada");
+});
+
+it("masks typed text in detail and captions for fields with sensitive attributes", async () => {
+  const type = (attributes: Record<string, string>) =>
+    typedDetail({
+      typing: {
+        fields: [[25, attributes]],
+        records: [focusOn(109400, 25), valueOf(109400, 25, "739154")],
+        actions: [[9500, 9450, "screen_type", { text: "739154" }, null]],
+      },
+    });
+  expect((await type({ name: "quantity" })).captions[4]).toBe('Type "739154"');
+  for (const attributes of [
+    { autocomplete: "one-time-code" },
+    { autocomplete: "cc-number" },
+    { name: "otp_code" },
+    { id: "cardNumber" },
+  ] as Record<string, string>[]) {
+    const { captions, json } = await type(attributes);
+    expect([attributes, captions[4]]).toEqual([attributes, 'Type "••••"']);
+    expect(json).not.toContain("739154");
+  }
+});
+
+it("masks typed text in detail and captions unless one stage record matches the action", async () => {
+  const again = [9500, 9450, "web_fill", { ref: "e5", value: "Grace" }, "Summary"];
+  const records = [focusOn(109400, 24), valueOf(109400, 24, "Grace")];
+  const once = await typedDetail({ typing: { records, actions: [again] } });
+  expect(once.captions[4]).toBe('Type "Grace" in “Summary”');
+  // The same call logged twice: neither copy can be told apart.
+  const twice = await typedDetail({
+    typing: { records, actions: [again, [11500, 11450, ...again.slice(2)]] },
+  });
+  expect(twice.captions.slice(4)).toEqual(Array(2).fill('Type "••••" in “Summary”'));
+  expect(twice.json).not.toContain("Grace");
+  // Another typing action ran at the same time, and the recording shows one field taking text.
+  const parallel = await typedDetail({
+    typing: {
+      records,
+      actions: [again, [9550, 9440, "screen_type", { text: "Hopper" }, null]],
+    },
+  });
+  expect(parallel.captions.slice(4)).toEqual(['Type "••••" in “Summary”', 'Type "••••"']);
+  // The stage's record in its place is about another element, or other text.
+  for (const change of [
+    { target: { layer: "semantic", role: "textbox", name: "Elsewhere" } },
+    { args: { ref: "e5", value: "***" } },
+  ]) {
+    const other = await typedDetail({ typing: { records, actions: [again] } }, async (stage) => {
+      const path = join(stage, "events.ndjson");
+      const rows = (await readFile(path, "utf8")).trim().split("\n");
+      rows.push(JSON.stringify({ ...JSON.parse(rows.pop()!), ...change }));
+      await writeFile(path, rows.join("\n") + "\n");
+    });
+    expect(other.captions[4]).toBe('Type "••••" in “Summary”');
+    expect(other.json).not.toContain("Grace");
+  }
 });

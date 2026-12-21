@@ -8,7 +8,9 @@ import { gzipSync } from "node:zlib";
  * `extras.selfUpdate` adds a DOM update the page makes on its own while the agent waits.
  * `extras.typing` adds typed actions the stage also logged, on the recording's clock: plain text
  * the recording shows, a password field with a plain name that rrweb recorded as asterisks, keys
- * sent without a known target, and a password the page copied into a plain field.
+ * sent without a known target, and a password the page copied into a plain field. An object adds
+ * to that: `fields` ([node id, attributes]), `records` (rrweb events) and `actions` (rows like the
+ * ones below). `extras.splits` starts a new recording block at each browser timestamp.
  */
 export async function runFixture(root, id = "checkout", failureView = "web", extras = {}) {
   const directory = join(root, "runs", id),
@@ -85,6 +87,9 @@ export async function runFixture(root, id = "checkout", failureView = "web", ext
                       element(22, "input", { "aria-label": "Code", type: "password" }),
                       element(23, "input", { "aria-label": "Reference", type: "password" }),
                       element(24, "input", { "aria-label": "Summary" }),
+                      ...(extras.typing.fields ?? []).map(([id, attributes]) =>
+                        element(id, "input", attributes)
+                      ),
                     ]
                   : []),
               ]),
@@ -155,7 +160,8 @@ export async function runFixture(root, id = "checkout", failureView = "web", ext
       focus(108400, 22, 6),
       focus(108400, 23),
       input(108400, 23, "**********"),
-      input(108420, 24, "s3cret-pin")
+      input(108420, 24, "s3cret-pin"),
+      ...(extras.typing.records ?? [])
     );
   records.sort((a, b) => a.timestamp - b.timestamp);
   const rows = records.map((event, i) => ({
@@ -176,7 +182,13 @@ export async function runFixture(root, id = "checkout", failureView = "web", ext
     ],
     blocks: [],
   };
-  for (const [i, entries] of [rows.slice(0, 2), rows.slice(2)].entries()) {
+  const splits = [100011, ...(extras.splits ?? [])];
+  const blocks = [...splits, Infinity]
+    .map((end, i) =>
+      rows.filter((r) => r.event.timestamp >= (splits[i - 1] ?? 0) && r.event.timestamp < end)
+    )
+    .filter((entries) => entries.length);
+  for (const [i, entries] of blocks.entries()) {
     const raw = Buffer.from(entries.map((row) => JSON.stringify(row)).join("\n") + "\n"),
       bytes = gzipSync(raw),
       path = `00000${i + 1}.ndjson.gz`;
@@ -242,6 +254,7 @@ export async function runFixture(root, id = "checkout", failureView = "web", ext
         [7000, 6950, "web_fill", { ref: "e2", value: "482913" }, "Code"],
         [8000, 7950, "screen_type", { text: "hunter2" }, null],
         [8500, 8450, "web_fill", { ref: "e3", value: "s3cret-pin" }, "Reference"],
+        ...(extras.typing.actions ?? []),
       ].map(([t, stageT, tool, args, name]) => ({
         stageT,
         event: {

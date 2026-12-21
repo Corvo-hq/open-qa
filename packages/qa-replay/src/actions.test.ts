@@ -1,13 +1,6 @@
 import { expect, it } from "vitest";
 import type { RunEvent } from "@corvo/qa-engine/protocol";
-import {
-  actionCaption,
-  actionLabel,
-  maskTypedLabel,
-  MASKED_TEXT,
-  replayActions,
-  sensitiveField,
-} from "./actions";
+import { actionCaption, actionLabel, MASKED_TEXT, replayActions, sensitiveField } from "./actions";
 
 type ActionEvent = Extract<RunEvent, { kind: "action" }>;
 const event = (tool: string, args: ActionEvent["args"], fields: Partial<ActionEvent> = {}) =>
@@ -179,20 +172,27 @@ it("masks typed text the recording did not show in a plain field", () => {
   ).toBe(`Type "${MASKED_TEXT}"`);
 });
 
-it("masks the label when the replayed field is a password, code or card input", () => {
-  const field = (tagName: string, attributes: Record<string, string>) => ({
-    tagName,
-    getAttribute: (name: string) => attributes[name] ?? null,
-  });
-  expect(sensitiveField(field("INPUT", { type: "password", name: "code" }))).toBe(true);
-  expect(sensitiveField(field("INPUT", { type: "text", autocomplete: "one-time-code" }))).toBe(
-    true
-  );
-  expect(sensitiveField(field("INPUT", { autocomplete: "cc-number" }))).toBe(true);
-  expect(sensitiveField(field("INPUT", { name: "user_password" }))).toBe(true);
-  expect(sensitiveField(field("INPUT", { type: "email", name: "email" }))).toBe(false);
-  expect(sensitiveField(field("DIV", { type: "password" }))).toBe(false);
-  expect(maskTypedLabel('Type "482913"')).toBe(`Type "${MASKED_TEXT}"`);
-  expect(maskTypedLabel('Type "a" b"" (failed)')).toBe(`Type "${MASKED_TEXT}" (failed)`);
-  expect(maskTypedLabel("Click")).toBe("Click");
+it("knows password, code, key and card fields by their attributes", () => {
+  for (const attributes of [
+    { type: "password", name: "code" },
+    { type: "text", "data-rr-is-password": "true" },
+    { type: "text", autocomplete: "one-time-code" },
+    { autocomplete: "section-a cc-number" },
+    { name: "user_password" },
+    { name: "cardNumber" },
+    { id: "otp_code" },
+    { id: "loginPin" },
+    { name: "card[cvv2]" },
+    { "aria-label": "Verification code" },
+    { placeholder: "API key" },
+  ])
+    expect([attributes, sensitiveField(attributes)]).toEqual([attributes, true]);
+  for (const attributes of [
+    {},
+    { type: "email", name: "email", autocomplete: "email" },
+    { name: "shippingAddress", id: "shipping-address" },
+    { name: "postcode", placeholder: "Discount code" },
+    { name: null, id: { nested: "password" } },
+  ])
+    expect([attributes, sensitiveField(attributes)]).toEqual([attributes, false]);
 });

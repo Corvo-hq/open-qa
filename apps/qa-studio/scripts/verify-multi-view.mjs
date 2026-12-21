@@ -555,6 +555,19 @@ try {
       (await page.locator('[data-view-preview="carol.web"]').count()) === 0 &&
       (await page.locator('[data-view-preview="alice.web"]').count()) === 1
   );
+  // Carol has no step: at 4.5 s Bob's is running and he spoke last, and neither is hers.
+  const caption = page.getByLabel("Replay caption");
+  check(
+    "a view whose actor has no step says so instead of borrowing one",
+    (await caption.innerText()).includes("carol has no step at this time") &&
+      (await page.getByLabel("Run steps").innerText()).includes("carol has no step at this time") &&
+      (await page.locator('button[aria-current="step"]').count()) === 0 &&
+      param("step") === null
+  );
+  check(
+    "a view whose actor said nothing shows no other actor's words",
+    (await page.locator("[data-narration]").innerText()).trim() === ""
+  );
   await capture("five-views-1280-light");
   await visit("broken");
   await page.getByRole("button", { name: "Compare views" }).click();
