@@ -123,7 +123,8 @@ export interface ConductorDeps {
   withHardBudget?(
     runId: string,
     usd: number,
-    run: () => Promise<AttemptRecord>
+    run: () => Promise<AttemptRecord>,
+    onDenied: (message: string) => void
   ): Promise<AttemptRecord>;
   billing?: "metered" | "subscription";
   healBilling?: "metered" | "subscription";
@@ -222,7 +223,12 @@ export async function runFlow(
     if (plan.budget?.enforcement === "hard") {
       if (!deps.withHardBudget || plan.budget.usd === undefined)
         throw new Error("Hard budget requires budget.usd and a supported local API key runtime");
-      record = await deps.withHardBudget(attempt.runId, plan.budget.usd, () => attempt.run(signal));
+      record = await deps.withHardBudget(
+        attempt.runId,
+        plan.budget.usd,
+        () => attempt.run(signal),
+        (message) => attempt.budgetDenied(message)
+      );
     } else record = await attempt.run(signal);
     runs.push(record);
     state = attempt.state;
@@ -464,7 +470,9 @@ class Attempt {
       await this.runSteps();
       this.advance({ type: "steps_done" });
       this.signal.throwIfAborted();
-      this.advance({ type: "judged", steps: this.steps, judges: await this.judges() });
+      const judges = await this.judges();
+      this.advance({ type: "judged", steps: this.steps, judges });
+      if (this.hardDenied) this.advance({ type: "budget" });
     } catch (error) {
       if (this.state.phase !== "cleanup") {
         if (
@@ -540,6 +548,15 @@ class Attempt {
     const limit = this.plan.budget?.enforcement === "hard" ? undefined : this.plan.budget?.usd;
     if (limit !== undefined && this.usage.costUsd !== undefined && this.usage.costUsd >= limit)
       this.interrupt(new Interrupt("budget", `Run exceeded its budget of $${limit}`));
+  }
+
+  private hardDenied = false;
+
+  budgetDenied(message: string): void {
+    if (this.cleanedUp || this.state.phase === "finished" || this.state.attempt !== this.attempt)
+      return;
+    this.hardDenied = true;
+    this.interrupt(new Interrupt("budget", message));
   }
 
   private interrupt(reason: Interrupt): void {
@@ -2442,7 +2459,7 @@ class Attempt {
           };
         }
       }
-      this.signal.throwIfAborted();
+      if (!this.hardDenied) this.signal.throwIfAborted();
       this.judgeResults.set(original.id, result);
       this.log.conductor({
         kind: "judge_result",

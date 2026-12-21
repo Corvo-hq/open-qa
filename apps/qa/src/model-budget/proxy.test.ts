@@ -1,4 +1,4 @@
-import { createServer, type ServerResponse } from "node:http";
+import { createServer, type IncomingHttpHeaders, type ServerResponse } from "node:http";
 import { once } from "node:events";
 import { afterEach, expect, it, vi } from "vitest";
 import { tariffs } from "./ledger";
@@ -7,12 +7,13 @@ import { startBudgetProxy } from "./proxy";
 const price = {
   provider: "openai",
   model: "fixture",
-  input_cost_per_token: 0.001,
+  input_cost_per_token: 0.000004,
   output_cost_per_token: 0.001,
-  cache_read_input_token_cost: 0.0005,
-  cache_creation_input_token_cost: 0.001,
-  max_input_tokens: 8,
+  cache_read_input_token_cost: 0.000002,
+  cache_creation_input_token_cost: 0.000004,
+  max_input_tokens: 200000,
   max_output_tokens: 100,
+  max_image_tokens: 128,
 };
 const key = "synthetic-upstream-key";
 const closes: (() => Promise<void>)[] = [];
@@ -25,6 +26,7 @@ async function setup(
   p = price
 ) {
   const calls: Record<string, unknown>[] = [];
+  const headers: IncomingHttpHeaders[] = [];
   const server = createServer(async (req, res) => {
     expect(req.headers.authorization ?? req.headers["x-api-key"]).toBe(
       p.provider === "openai" ? "Bearer " + key : key
@@ -34,6 +36,7 @@ async function setup(
     for await (const chunk of req) chunks.push(chunk);
     const body = JSON.parse(Buffer.concat(chunks).toString());
     calls.push(body);
+    headers.push(req.headers);
     handler(body, res);
   });
   server.listen(0, "127.0.0.1");
@@ -70,15 +73,21 @@ async function setup(
       body: JSON.stringify({ model: "fixture", ...body }),
       signal,
     });
-  return { proxy, calls, post };
+  return { proxy, calls, headers, post };
 }
 const usage = (res: ServerResponse, input: number, output: number) =>
   res.end(
-    JSON.stringify({ status: "completed", usage: { input_tokens: input, output_tokens: output } })
+    JSON.stringify({
+      status: "completed",
+      usage: { input_tokens: input * 250, output_tokens: output },
+    })
   );
 
 it("rejects a $0.25 input reservation against $0.01 without contacting the provider", async () => {
-  const { post, calls, proxy } = await setup(() => {}, 0.01, { ...price, max_input_tokens: 250 });
+  const { post, calls, proxy } = await setup(() => {}, 0.01, {
+    ...price,
+    input_cost_per_token: 0.000125,
+  });
   expect((await post()).status).toBe(402);
   expect(calls).toHaveLength(0);
   expect(proxy.ledger.snapshot()).toEqual({
@@ -96,10 +105,11 @@ it("admits only one concurrent actor, limits output and reports excess usage in 
   const { post, proxy, calls } = await setup((_, res) => ready(res));
   const ongoing = post();
   const response = await first;
-  expect((await post()).status).toBe(402);
+  const waiting = post();
   expect(calls[0]).toMatchObject({ max_output_tokens: 2 });
   usage(response, 3, 12);
   expect((await ongoing).ok).toBe(true);
+  expect((await waiting).status).toBe(402);
   expect(proxy.ledger.snapshot().spentUsd).toBe(0.015);
   expect((await post()).status).toBe(402);
 });
@@ -112,7 +122,7 @@ it("charges each reviewer batch and refuses an image fallback after an unknown c
   expect(
     (await post({ input: [{ type: "input_image", image_url: "data:image/png;base64,AA==" }] }))
       .status
-  ).toBe(400);
+  ).toBe(415);
   expect((await post({ input: "text-only fallback" })).status).toBe(402);
   expect(calls).toHaveLength(2);
   expect(proxy.ledger.snapshot()).toMatchObject({
@@ -132,7 +142,7 @@ it("retains a canceled reservation until late authoritative usage arrives", asyn
   const response = await first;
   client.abort();
   await canceled;
-  expect((await post()).status).toBe(402);
+  expect(proxy.ledger.snapshot().reservedUsd).toBe(0.01);
   usage(response, 1, 1);
   await expect.poll(() => proxy.ledger.snapshot().spentUsd).toBe(0.002);
   expect(proxy.ledger.snapshot().reservedUsd).toBe(0);
@@ -168,7 +178,9 @@ it.each([true, false])(
         for (const event of [
           {
             type: "message_start",
-            message: { usage: { input_tokens: 2, cache_read_input_tokens: 2, output_tokens: 1 } },
+            message: {
+              usage: { input_tokens: 500, cache_read_input_tokens: 500, output_tokens: 1 },
+            },
           },
           {
             type: "message_delta",
@@ -198,7 +210,7 @@ it("reserves one affordable completion token and settles chat-stream cache usage
       res
         .writeHead(200, { "content-type": "text/event-stream" })
         .end(
-          'data: {"choices":[],"usage":{"prompt_tokens":2,"completion_tokens":1,"prompt_tokens_details":{"cached_tokens":1}}}\n\ndata: [DONE]\n\n'
+          'data: {"choices":[],"usage":{"prompt_tokens":500,"completion_tokens":1,"prompt_tokens_details":{"cached_tokens":250}}}\n\ndata: [DONE]\n\n'
         ),
     0.009
   );
@@ -224,7 +236,7 @@ it("routes the pinned Codex actor with namespaced MCP tools through the Response
   const mcp = await startSmokeMcpServer("fake-mcp-token");
   closes.push(mcp.close);
   const proxy = await startBudgetProxy(
-    0.01,
+    1,
     tariffs(JSON.stringify([{ ...price, model: "gpt-5.4" }])),
     [{ mode: "env", env: { OPENAI_API_KEY: key, OPENAI_BASE_URL: upstream.baseUrl } }]
   );
@@ -240,7 +252,7 @@ it("routes the pinned Codex actor with namespaced MCP tools through the Response
   for await (const event of session.turn("Read the page", AbortSignal.timeout(10000)))
     events.push(event);
   expect(events.at(-1)).toMatchObject({ reason: "done" });
-  expect(upstream.requests[0]?.body).toMatchObject({ max_output_tokens: 2 });
+  expect(upstream.requests[0]?.body).toMatchObject({ max_output_tokens: 100 });
   expect(proxy.ledger.snapshot().reservedUsd).toBe(0);
 });
 
@@ -276,7 +288,7 @@ it("reuses gateway price discovery and rejects a missing alias before forwarding
           provider: "openai",
           model,
           pricing: "gateway",
-          max_input_tokens: 8,
+          max_input_tokens: 200000,
           max_output_tokens: 8,
         },
       ])
@@ -330,7 +342,7 @@ it("bills a native Pi heal call to the same ledger as the actor", async () => {
   const { proxy, calls, post } = await setup((_, res) => {
     res.setHeader("content-type", "text/event-stream");
     res.end(
-      'data: {"choices":[{"index":0,"delta":{"content":"fixed"},"finish_reason":null}]}\n\ndata: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":2,"completion_tokens":1}}\n\ndata: [DONE]\n\n'
+      'data: {"choices":[{"index":0,"delta":{"content":"fixed"},"finish_reason":null}]}\n\ndata: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":500,"completion_tokens":1}}\n\ndata: [DONE]\n\n'
     );
   });
   const session = await new PiRuntime().start({
@@ -392,4 +404,322 @@ it("stops abandoned upstream generation and keeps the full unresolved charge", a
   await closed;
   expect(proxy.ledger.snapshot()).toMatchObject({ spentUsd: 0, reservedUsd: 0.01 });
   expect((await post()).status).toBe(402);
+});
+
+it.each([
+  ["claude-sonnet-5-5", "anthropic", 0.0000025],
+  ["claude-opus-5-5", "anthropic", 0.000005],
+  ["gpt-5.4", "openai", 0.000005],
+] as const)(
+  "admits a 120 KB prompt and 1,000 output tokens under $1 for %s",
+  async (model, provider, rate) => {
+    const { post, calls, proxy } = await setup(
+      (_, res) => res.end(JSON.stringify({ usage: { input_tokens: 30_000, output_tokens: 1000 } })),
+      1,
+      {
+        ...price,
+        model,
+        provider,
+        input_cost_per_token: rate,
+        cache_creation_input_token_cost: rate,
+        output_cost_per_token: 0.00003,
+        max_input_tokens: 1_000_000,
+        max_output_tokens: 8192,
+      }
+    );
+    const text = "ABC ".repeat(30_000);
+    const fields =
+      provider === "openai"
+        ? { input: text, max_output_tokens: 1000 }
+        : { messages: [{ role: "user", content: text }], max_tokens: 1000 };
+    expect((await post({ model, ...fields })).ok).toBe(true);
+    expect(calls[0]).toMatchObject(fields);
+    expect(proxy.ledger.snapshot().spentUsd).toBeCloseTo(rate * 30_000 + 0.03);
+  }
+);
+
+it("waits for another actor to settle and allows cancellation while waiting", async () => {
+  let ready!: (res: ServerResponse) => void;
+  const connected = new Promise<ServerResponse>((resolve) => {
+    ready = resolve;
+  });
+  const { post, proxy, calls } = await setup((_, res) => {
+    if (calls.length === 1) ready(res);
+    else usage(res, 0, 1);
+  });
+  const reservations = vi.spyOn(proxy.ledger, "reserve");
+  const first = post();
+  const upstream = await connected;
+  const cancel = new AbortController();
+  const waiting = post({}, "responses", cancel.signal);
+  await expect.poll(() => reservations.mock.calls.length).toBe(2);
+  const waitingSignal = reservations.mock.calls[1]![4];
+  const admitted = post();
+  await expect.poll(() => reservations.mock.calls.length).toBe(3);
+  expect(calls).toHaveLength(1);
+  cancel.abort();
+  await expect(waiting).rejects.toThrow();
+  await expect.poll(() => waitingSignal.aborted).toBe(true);
+  usage(upstream, 0, 0);
+  expect((await first).ok).toBe(true);
+  expect((await admitted).ok).toBe(true);
+  expect(calls).toHaveLength(2);
+  expect(proxy.ledger.snapshot()).toMatchObject({
+    spentUsd: 0.001,
+    blockedRequests: 0,
+    reservedUsd: 0,
+  });
+});
+
+it.each([400, 401, 404, 429, 529, 500])(
+  "preserves upstream HTTP %i and retry timing",
+  async (status) => {
+    const { post, proxy, calls } = await setup((_, res) =>
+      res
+        .writeHead(status, { "retry-after": "3", "x-litellm-response-cost": "0" })
+        .end("private diagnostics")
+    );
+    for (let i = 0; i < (status === 500 ? 1 : 3); i++) {
+      const response = await post();
+      expect(response.status).toBe(status);
+      expect(response.headers.get("retry-after")).toBe("3");
+      expect(await response.text()).not.toContain("private diagnostics");
+    }
+    expect(calls).toHaveLength(status === 500 ? 1 : 3);
+    expect(proxy.ledger.snapshot()).toMatchObject({
+      spentUsd: 0,
+      reservedUsd: status === 500 ? 0.01 : 0,
+      blockedRequests: 0,
+    });
+  }
+);
+
+it("refunds an unsupported image before a text-only fallback", async () => {
+  const { post, calls, proxy } = await setup((_, res) =>
+    calls.length === 1 ? res.writeHead(400).end("unsupported image") : usage(res, 1, 1)
+  );
+  const image = await post({
+    input: [
+      { role: "user", content: [{ type: "input_image", image_url: "data:image/png;base64,AA==" }] },
+    ],
+  });
+  expect(image.status).toBe(400);
+  expect(await image.text()).toContain("Unsupported images");
+  expect((await post({ input: "text only" })).ok).toBe(true);
+  expect(proxy.ledger.snapshot()).toMatchObject({ spentUsd: 0.002, reservedUsd: 0 });
+});
+
+it("refuses oversized or opaque input before reserving and enforces the thinking minimum", async () => {
+  const { post, calls, proxy } = await setup(() => {}, 0.01, {
+    ...price,
+    provider: "anthropic",
+    max_input_tokens: 40_000,
+  });
+  expect(
+    await (await post({ messages: [{ role: "user", content: "a".repeat(600_000) }] })).text()
+  ).toMatch(/exceeds max_input_tokens/);
+  expect(
+    (
+      await post({
+        messages: [{ content: [{ type: "document", source: { type: "file", file_id: "x" } }] }],
+      })
+    ).status
+  ).toBe(400);
+  expect(
+    (await post({ thinking: { type: "enabled", budget_tokens: 2 }, max_tokens: 8 })).status
+  ).toBe(402);
+  expect(calls).toHaveLength(0);
+  expect(proxy.ledger.snapshot()).toMatchObject({ blockedRequests: 1, reservedUsd: 0 });
+});
+
+it.each([null, { cached_tokens: null }])(
+  "accepts nullable chat cache details %#",
+  async (details) => {
+    const { post, proxy } = await setup((_, res) =>
+      res.end(
+        JSON.stringify({
+          choices: [{ finish_reason: "length" }],
+          usage: { prompt_tokens: 250, completion_tokens: 1, prompt_tokens_details: details },
+        })
+      )
+    );
+    const response = await post({}, "chat/completions");
+    expect(await response.json()).toMatchObject({ choices: [{ finish_reason: "length" }] });
+    expect(proxy.ledger.snapshot()).toMatchObject({ spentUsd: 0.002, reservedUsd: 0 });
+  }
+);
+
+it("relays the terminal truncated stream including message_stop", async () => {
+  const data = [
+    { type: "message_start", message: { usage: { input_tokens: 250, output_tokens: 0 } } },
+    { type: "message_delta", delta: { stop_reason: "max_tokens" }, usage: { output_tokens: 2 } },
+    { type: "message_stop" },
+  ]
+    .map((e) => "data: " + JSON.stringify(e) + "\n\n")
+    .join("");
+  const { post, proxy } = await setup(
+    (_, res) => res.writeHead(200, { "content-type": "text/event-stream" }).end(data),
+    0.01,
+    { ...price, provider: "anthropic" }
+  );
+  expect(await (await post({ stream: true })).text()).toBe(data);
+  expect(proxy.ledger.snapshot().spentUsd).toBe(0.003);
+});
+
+it("reports tariff field and unit errors and accepts precision at $0.03 per million", () => {
+  expect(() => tariffs()).toThrow(/Missing QA_BUDGET_PRICES/);
+  expect(() => tariffs("{")).toThrow(/valid JSON/);
+  expect(() => tariffs(JSON.stringify([{ ...price, input_cost_per_token: 3 }]))).toThrow(
+    /\[0\].*input_cost_per_token.*per token/
+  );
+  expect(() => tariffs(JSON.stringify([{ ...price, typo: 1 }]))).toThrow(/\[0\].*typo/);
+  expect(tariffs(JSON.stringify([{ ...price, input_cost_per_token: 3e-8 }]))[0]).toMatchObject({
+    input_cost_per_token: 30,
+  });
+});
+
+it("runs native Claude Code against loopback Messages with its context edits and beta headers", async () => {
+  const { ClaudeCodeRuntime } = await import("@corvo/qa-agents");
+  const model = "claude-sonnet-4-6";
+  const { proxy, calls, headers } = await setup(
+    (_, res) => {
+      const events = [
+        {
+          type: "message_start",
+          message: {
+            id: "msg_fixture",
+            type: "message",
+            role: "assistant",
+            model,
+            content: [],
+            stop_reason: null,
+            stop_sequence: null,
+            usage: { input_tokens: 50, output_tokens: 0 },
+          },
+        },
+        { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+        { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Done" } },
+        { type: "content_block_stop", index: 0 },
+        {
+          type: "message_delta",
+          delta: { stop_reason: "end_turn", stop_sequence: null },
+          usage: { output_tokens: 1 },
+        },
+        { type: "message_stop" },
+      ];
+      res
+        .writeHead(200, { "content-type": "text/event-stream" })
+        .end(
+          events.map((e) => "event: " + e.type + "\ndata: " + JSON.stringify(e) + "\n\n").join("")
+        );
+    },
+    1,
+    {
+      ...price,
+      provider: "anthropic",
+      model,
+      input_cost_per_token: 0.000003,
+      output_cost_per_token: 0.000015,
+      max_input_tokens: 1_000_000,
+      max_output_tokens: 64_000,
+    }
+  );
+  const session = await new ClaudeCodeRuntime().start({
+    actor: "judge",
+    model,
+    system: "Answer Done.",
+    toolMode: "none",
+    mcp: { url: "", token: "" },
+    access: proxy.access[0],
+  });
+  closes.push(() => session.close());
+  const events = [];
+  for await (const event of session.turn("Complete the check", AbortSignal.timeout(15_000)))
+    events.push(event);
+  expect(events.at(-1)).toMatchObject({ reason: "done" });
+  expect(calls).toHaveLength(1);
+  expect(headers[0]?.["anthropic-beta"]).toBeTruthy();
+  expect(calls[0]?.context_management).toMatchObject({ edits: expect.any(Array) });
+  expect(proxy.ledger.snapshot()).toMatchObject({ spentUsd: 0.000165, reservedUsd: 0 });
+});
+
+it("times out a waiting reservation without spending or reporting budget exhaustion", async () => {
+  const timeout = AbortSignal.timeout.bind(AbortSignal);
+  const timers = vi
+    .spyOn(AbortSignal, "timeout")
+    .mockImplementation((ms) => timeout(ms === 10_000 ? 75 : ms));
+  let ready!: (response: ServerResponse) => void;
+  const connected = new Promise<ServerResponse>((resolve) => {
+    ready = resolve;
+  });
+  try {
+    const { post, calls, proxy } = await setup((_, res) => ready(res));
+    const first = post();
+    const response = await connected;
+    const waiting = await post();
+    expect(waiting.status).toBe(503);
+    expect(waiting.headers.get("retry-after")).toBe("1");
+    expect(calls).toHaveLength(1);
+    expect(proxy.ledger.snapshot()).toMatchObject({ blockedRequests: 0, reservedUsd: 0.01 });
+    usage(response, 1, 1);
+    await first;
+  } finally {
+    timers.mockRestore();
+  }
+});
+
+it("explains why HTTP to a non-loopback upstream is rejected", async () => {
+  await expect(
+    startBudgetProxy(1, tariffs(JSON.stringify([price])), [
+      { mode: "env", env: { OPENAI_API_KEY: key, OPENAI_BASE_URL: "http://gateway.internal/v1" } },
+    ])
+  ).rejects.toThrow(/HTTPS.*HTTP on loopback/);
+});
+
+it("refreshes the five-minute deadline on streaming activity", async () => {
+  let connected!: (res: ServerResponse) => void;
+  const stream = new Promise<ServerResponse>((resolve) => {
+    connected = resolve;
+  });
+  const { post, proxy } = await setup((_, res) => {
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    res.write(": start\n\n");
+    connected(res);
+  });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const request = post({ stream: true });
+    const upstream = await stream;
+    const reader = (await request).body!.getReader();
+    await reader.read();
+    await vi.advanceTimersByTimeAsync(180_000);
+    upstream.write(": heartbeat\n\n");
+    await reader.read();
+    await vi.advanceTimersByTimeAsync(180_000);
+    upstream.end(
+      'data: {"type":"response.completed","response":{"usage":{"input_tokens":250,"output_tokens":1}}}\n\n'
+    );
+    expect(new TextDecoder().decode((await reader.read()).value)).toContain("response.completed");
+    expect(proxy.ledger.snapshot()).toMatchObject({ spentUsd: 0.002, reservedUsd: 0 });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("charges tool-schema text in full even when it resembles an encoded image", async () => {
+  const { post, calls } = await setup(() => {}, 1, { ...price, max_input_tokens: 10000 });
+  expect(
+    (
+      await post({
+        tools: [
+          {
+            type: "function",
+            name: "tool",
+            parameters: { example: { type: "image_url", image_url: "z".repeat(20000) } },
+          },
+        ],
+      })
+    ).status
+  ).toBe(400);
+  expect(calls).toHaveLength(0);
 });

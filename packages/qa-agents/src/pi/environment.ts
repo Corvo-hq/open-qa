@@ -22,7 +22,7 @@ export async function preparePiEnvironment(start: AgentStartOptions, host: NodeJ
   if (key === "OPENAI_API_KEY" && access.env.OPENAI_BASE_URL) gatewayModelSchema.parse(start.model);
   else validateModel(key === "OPENAI_API_KEY" ? "openai" : "anthropic", start.model);
   const baseUrl =
-    key === "OPENAI_API_KEY" ? access.env.OPENAI_BASE_URL : access.env.ANTHROPIC_BASE_URL;
+    key === "OPENAI_API_KEY" ? access.env.OPENAI_BASE_URL : access.env.QA_BUDGET_PROXY_URL;
   if (baseUrl) {
     const url = new URL(baseUrl);
     if (

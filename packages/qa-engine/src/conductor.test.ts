@@ -5214,8 +5214,15 @@ describe("run cost budgets", () => {
     expect(f.executor.handles[0].disposed).toBe(true);
   });
   it("interrupts explicit reported budgets when runtime usage reaches the limit", async () => {
-    const f = setup({ flow: { budget: { usd: 1, enforcement: "reported" } }, deps: {billing:"metered"}, turns: [[{kind:"usage",inputTokens:3,outputTokens:4,costUsd:1},...done]] });
-    expect((await runFlow(f.plan,f.deps)).runs[0]).toMatchObject({verdict:"error",errorReason:"budget"});
+    const f = setup({
+      flow: { budget: { usd: 1, enforcement: "reported" } },
+      deps: { billing: "metered" },
+      turns: [[{ kind: "usage", inputTokens: 3, outputTokens: 4, costUsd: 1 }, ...done]],
+    });
+    expect((await runFlow(f.plan, f.deps)).runs[0]).toMatchObject({
+      verdict: "error",
+      errorReason: "budget",
+    });
   });
   it("gives replacement sessions only the attempt's remaining reported dollars", async () => {
     const f = setup({

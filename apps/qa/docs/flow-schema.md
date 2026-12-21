@@ -561,28 +561,41 @@ and local host placement. Hard mode rejects subscription runs before model execu
 usage has no per-call USD charge.
 
 Set `QA_BUDGET_PRICES` in the process environment or the private project `.env`. It is a JSON array.
-This synthetic example illustrates the format for a gateway with an enforced input ceiling of
-4096 tokens. Supply the exact model ID **sent over HTTP** and replace every number with values
-verified for your provider, deployment, cache policy and context tier.
+Use the exact model ID sent over HTTP in the flow and in the price table. Set a concrete
+Claude model in place of a CLI alias such as `sonnet`. All selected flows and role prices are
+checked before the first stage starts. The following standard text rates were checked on
+2026-12-22 against the [Anthropic pricing table](https://platform.claude.com/docs/en/about-claude/pricing)
+and the [GPT-5.4 model page](https://developers.openai.com/api/docs/models/gpt-5.4).
+Divide each per-million-token price by 1,000,000. For example, Sonnet input at $3 per million
+is $0.000003 per token. Verify the prices for your account and gateway before using them.
 
 ```dotenv
-QA_BUDGET_PRICES='[{"provider":"openai","model":"fixture","max_input_tokens":4096,"max_output_tokens":512,"input_cost_per_token":0.000002,"output_cost_per_token":0.00001,"cache_read_input_token_cost":0.000001,"cache_creation_input_token_cost":0}]'
+QA_BUDGET_PRICES='[{"provider":"anthropic","model":"claude-sonnet-4-6","max_input_tokens":200000,"max_output_tokens":8192,"input_cost_per_token":0.000003,"output_cost_per_token":0.000015,"cache_read_input_token_cost":0.0000003,"cache_creation_input_token_cost":0.00000375},{"provider":"openai","model":"gpt-5.4","max_input_tokens":200000,"max_output_tokens":8192,"input_cost_per_token":0.0000025,"output_cost_per_token":0.000015,"cache_read_input_token_cost":0.00000025,"cache_creation_input_token_cost":0}]'
 ```
 
-For an OpenAI-compatible gateway exposing `model/info`, replace the four rate fields with
-`"pricing":"gateway"` to reuse the Pi adapter’s price snapshot. The exact alias must have
-unambiguous flat prices, including explicit cache rates. Supply the provider limits in either mode.
+These text examples restrict the accepted input to 200,000 tokens and exclude long-context
+premiums, one-hour cache writes and non-standard service tiers. For image requests, also
+configure `max_image_tokens` to a verified upper bound per image at every supported detail
+level on that deployment. For an OpenAI-compatible gateway with `model/info`, replace the four
+rates with `"pricing":"gateway"`. The plan snapshots the gateway prices before execution and
+reuses them on retries. The exact alias must have unambiguous flat prices including cache rates.
 
-Rates use the gateway pricing field names, in USD per token at nanodollar precision. The four rates
-must cover every permitted request to this deployment. Reserve the provider's **entire enforced
-billable input maximum** at the most expensive input rate, including cached tokens, tool definitions,
-images and protocol overhead. A typical or desired prompt size is unsafe. This conservative
-reservation can reject a short prompt. The proxy reduces the output limit to fit the unreserved
-balance and rejects the request if even one output token cannot fit. Update the configuration
-when pricing, model limits or routes change. Tiered prices, variable surcharges, hosted tools,
-priority processing, batch, audio and background jobs are outside this contract. Only use a
-gateway with a fixed flat token tariff, a single model execution per request and enforced token
-limits. Incorrect tariff or routing data invalidates the dollar guarantee.
+For each request, the proxy bounds text and tool history by UTF-8 bytes, adds the per-image
+ceiling and allows 1,024 framing tokens plus 32 per JSON container, with a minimum estimate of
+2,000 input tokens. The flat-token contract requires a byte-based tokenizer and provider overhead
+within these allowances. Opaque provider-side input references cannot be bounded locally.
+When the bound exceeds `max_input_tokens`, the request is rejected. The proxy reserves that
+request's bound at the most expensive input rate and caps generation at the affordable output
+limit. It must fit at least one output token beyond any explicit thinking budget. If another
+in-flight request could release enough funds, the proxy waits up to ten seconds for settlement.
+A wait timeout returns retryable HTTP 503. Confirmed exhaustion returns HTTP 402 and interrupts
+the attempt with `errorReason: "budget"`. Completed failed steps retain their failure verdict.
+
+Use a trusted deployment with a single execution per request, enforced output limits, and rates
+that bound every accepted input, including cached tokens. Extra system prompts at a gateway,
+variable surcharges, server-side tools and undocumented token expansion fall outside this contract.
+Update the configuration when models, pricing, image handling or routing change. The actual
+provider invoice can exceed the configured limit if those conditions do not hold.
 
 The host routes Messages, Responses and Chat Completions over HTTP or SSE. The private upstream key
 stays with the host. Children receive an attempt-scoped loopback URL and credential. Set
@@ -592,6 +605,6 @@ consumer hook code and external tools with independent credentials have their ow
 
 The CLI and `run.json` (`run.metadata.modelBudget`) show the limit, settled spend, outstanding
 reservations and number of denials for insufficient funds. Settled spend uses a final gateway charge
-when provided (rounded up to the nearest nanodollar), otherwise terminal provider usage and the configured rates. Failed requests, disconnects and streams without complete usage can leave
+when provided (rounded up to the nearest nanodollar), otherwise terminal provider usage and the configured rates. HTTP 400, 401, 404, 429 and 529 denote pre-generation rejection and release the reservation. Other provider failures, disconnects and streams without complete usage can leave
 funds reserved. A cancellation may still incur charges. Compare unresolved reservations with the
 provider invoice. If the host dies before saving its final report, the final figures may be missing.

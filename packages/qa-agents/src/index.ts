@@ -5,4 +5,4 @@ export { stageModelAccess } from "./stage-access";
 export { serveAgentWorker } from "./agent-worker";
 
 export { PiRuntime, type PiRuntimeOptions } from "./pi/runtime";
-export { loadPiPrices } from "./pi/pricing";
+export { loadPiPrices, loadPiPriceCatalog } from "./pi/pricing";

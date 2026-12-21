@@ -1,3 +1,4 @@
+import { gitEnvironment } from "./git-environment";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import {
@@ -23,6 +24,7 @@ export async function lastPassedDiff(options: {
   flow: string;
   target: string;
   revision?: string;
+  modelKeys?: readonly string[];
   sourceFiles?: readonly string[];
   redactor: SecretRedactor;
   onUnavailable?: (reason: string) => void;
@@ -37,7 +39,7 @@ export async function lastPassedDiff(options: {
     const current = (
       await execute("git", ["rev-parse", "HEAD"], {
         cwd: options.root,
-        env: { PATH: process.env.PATH },
+        env: gitEnvironment(options.modelKeys),
         timeout: 3000,
       })
     ).stdout.trim();
@@ -47,7 +49,7 @@ export async function lastPassedDiff(options: {
       (
         await execute("git", ["status", "--porcelain"], {
           cwd: options.root,
-          env: { PATH: process.env.PATH },
+          env: gitEnvironment(options.modelKeys),
           timeout: 3000,
         })
       ).stdout.trim()

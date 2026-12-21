@@ -11,12 +11,12 @@ const anthropic = z.object({
 const responses = z.object({
   input_tokens: count,
   output_tokens: count,
-  input_tokens_details: z.object({ cached_tokens: count }).optional(),
+  input_tokens_details: z.object({ cached_tokens: count.nullish() }).nullish(),
 });
 const chat = z.object({
   prompt_tokens: count,
   completion_tokens: count,
-  prompt_tokens_details: z.object({ cached_tokens: count.optional() }).optional(),
+  prompt_tokens_details: z.object({ cached_tokens: count.nullish() }).nullish(),
 });
 export type Route = "messages" | "responses" | "chat/completions";
 export function usageCost(route: Route, usage: unknown, price: Tariff) {
@@ -60,7 +60,6 @@ export class StreamingUsage {
   private partial?: Record<string, unknown>;
   private finalUsage?: unknown;
   private done = false;
-  truncated = false;
   constructor(private route: Route) {}
   event(block: string) {
     const data = block
@@ -78,19 +77,15 @@ export class StreamingUsage {
       if (e.type === "message_start") this.partial = e.message.usage;
       if (e.type === "message_delta" && this.partial && e.usage?.output_tokens !== undefined) {
         this.finalUsage = { ...this.partial, ...e.usage };
-        this.truncated = e.delta?.stop_reason === "max_tokens";
       }
       if (e.type === "message_stop") this.done = true;
     } else if (this.route === "responses") {
       if (e.type === "response.completed" || e.type === "response.incomplete") {
         this.finalUsage = e.response.usage;
         this.done = true;
-        this.truncated = e.type === "response.incomplete";
       }
     } else {
       if (e.usage) this.finalUsage = e.usage;
-      if (e.choices?.some((c: { finish_reason?: string }) => c.finish_reason === "length"))
-        this.truncated = true;
     }
   }
   usage() {

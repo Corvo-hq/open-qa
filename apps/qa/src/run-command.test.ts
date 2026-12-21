@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import {
   appendFile,
   copyFile,
@@ -1729,7 +1730,7 @@ it("keeps the upstream key out of the agent process, output and run data in hard
   const file = join(root, "test.flow.yaml");
   await appendFile(
     file,
-    "budget: { usd: 0.01, enforcement: hard }\nmodelSettings: {provider: anthropic, model: sonnet, auth: api-key}\n"
+    "budget: { usd: 0.01, enforcement: hard }\nmodelSettings: {provider: anthropic, model: claude-sonnet-4-6, auth: api-key}\n"
   );
   vi.stubEnv("ANTHROPIC_API_KEY", key);
   vi.stubEnv(
@@ -1737,10 +1738,10 @@ it("keeps the upstream key out of the agent process, output and run data in hard
     JSON.stringify([
       {
         provider: "anthropic",
-        model: "sonnet",
-        max_input_tokens: 8,
+        model: "claude-sonnet-4-6",
+        max_input_tokens: 100000,
         max_output_tokens: 8,
-        input_cost_per_token: 0.001,
+        input_cost_per_token: 0.000004,
         output_cost_per_token: 0.001,
         cache_read_input_token_cost: 0,
         cache_creation_input_token_cost: 0,
@@ -1752,7 +1753,7 @@ it("keeps the upstream key out of the agent process, output and run data in hard
     calls.push(req.url!);
     if (req.headers["x-api-key"] !== key) return void res.writeHead(401).end();
     res.end(
-      JSON.stringify({ usage: { input_tokens: 2, output_tokens: 1 }, stop_reason: "end_turn" })
+      JSON.stringify({ usage: { input_tokens: 500, output_tokens: 1 }, stop_reason: "end_turn" })
     );
   });
   await new Promise<void>((resolve) => provider.listen(0, "127.0.0.1", resolve));
@@ -1766,7 +1767,7 @@ import { createInterface } from "node:readline";
 for await (const line of createInterface({input:process.stdin})) {
   if (JSON.parse(line).type !== "user") continue;
   appendFileSync(${JSON.stringify(record)},JSON.stringify({env:process.env,argv:process.argv})+'\\n');
-  const response = await fetch(process.env.ANTHROPIC_BASE_URL + "/v1/messages",{method:"POST",headers:{"x-api-key":process.env.ANTHROPIC_API_KEY},body:JSON.stringify({model:"sonnet",messages:[],max_tokens:8})});
+  const response = await fetch(process.env.ANTHROPIC_BASE_URL + "/v1/messages",{method:"POST",headers:{"x-api-key":process.env.ANTHROPIC_API_KEY},body:JSON.stringify({model:"claude-sonnet-4-6",messages:[],max_tokens:8})});
   console.log(JSON.stringify({type:"system",subtype:"init",tools:["mcp__qa__read_screen","mcp__qa__step_blocked","mcp__qa__wait"],mcp_servers:[{name:"qa",status:"connected"}]}));
   console.log(JSON.stringify({type:"result",subtype:response.ok?"success":"error_during_execution",is_error:!response.ok}));
 }`,
@@ -1822,7 +1823,6 @@ it("explains subscription billing and rejects a hard USD limit before provisioni
     )
   ).rejects.toThrow(/does not apply to subscription/);
   expect(executor.handles).toHaveLength(0);
-  expect(lines.join("\n")).toContain("does not apply to subscription");
 });
 
 it.each([true, false])(
@@ -1836,7 +1836,7 @@ it.each([true, false])(
         "    expect:",
         "    judge: The page is ready\n    expect:"
       ) +
-        "budget: { usd: 0.01, enforcement: hard }\nmodelSettings: {provider: anthropic, model: sonnet, auth: api-key}\n"
+        "budget: { usd: 0.01, enforcement: hard }\nmodelSettings: {provider: anthropic, model: claude-sonnet-4-6, auth: api-key}\n"
     );
     vi.stubEnv("ANTHROPIC_API_KEY", "synthetic-budget-upstream");
     vi.stubEnv(
@@ -1844,10 +1844,10 @@ it.each([true, false])(
       JSON.stringify([
         {
           provider: "anthropic",
-          model: "sonnet",
-          max_input_tokens: 8,
+          model: "claude-sonnet-4-6",
+          max_input_tokens: 100000,
           max_output_tokens: 8,
-          input_cost_per_token: 0.001,
+          input_cost_per_token: 0.000004,
           output_cost_per_token: 0.001,
           cache_read_input_token_cost: 0,
           cache_creation_input_token_cost: 0,
@@ -1857,7 +1857,7 @@ it.each([true, false])(
     const calls: string[] = [];
     const provider = createServer((req, res) => {
       calls.push(req.url!);
-      res.end(JSON.stringify({ usage: { input_tokens: 8, output_tokens: 2 } }));
+      res.end(JSON.stringify({ usage: { input_tokens: 2000, output_tokens: 2 } }));
     });
     await new Promise<void>((resolve) => provider.listen(0, "127.0.0.1", resolve));
     vi.stubEnv(
@@ -1875,7 +1875,7 @@ it.each([true, false])(
         const res = await fetch(base + "/v1/messages", {
           method: "POST",
           headers: { "x-api-key": token },
-          body: JSON.stringify({ model: "sonnet", max_tokens: 8, messages: [] }),
+          body: JSON.stringify({ model: "claude-sonnet-4-6", max_tokens: 8, messages: [] }),
           signal,
         });
         if (!res.ok) throw new Error("Model denied");
@@ -1900,7 +1900,7 @@ it.each([true, false])(
       );
       const store = new FileRunStore(root);
       const [run] = await store.listRuns();
-      expect(run.result?.verdict).toBe(passed ? "inconclusive" : "failed");
+      expect(run.result?.verdict).toBe(passed ? "error" : "failed");
       const events = await store.readEvents(run.run.id);
       expect(events).toContainEqual(
         expect.objectContaining({
@@ -1909,13 +1909,150 @@ it.each([true, false])(
         })
       );
       if (passed) expect(roles).toContain("judge");
-      expect(roles).toContain("reviewer");
+      else expect(roles).toContain("reviewer");
+      expect(run.result?.errorReason).toBe("budget");
       expect(calls).toEqual(["/v1/messages"]);
       expect(run.run.metadata?.modelBudget).toMatchObject({
         spentUsd: 0.01,
         blockedRequests: roles.length - 1,
       });
     } finally {
+      provider.closeAllConnections();
+      await new Promise<void>((resolve) => provider.close(() => resolve()));
+    }
+  }
+);
+
+it("preflights all hard-budget flows and reports each unpriced role before provisioning", async () => {
+  const root = await fixture();
+  const original = await readFile(join(root, "test.flow.yaml"), "utf8");
+  await appendFile(
+    join(root, "config.yaml"),
+    "judge: {localModel: {anthropic: claude-judge-fixture}}\n"
+  );
+  for (const [name, usd] of [
+    ["second", ", usd: 1"],
+    ["third", ""],
+  ]) {
+    await writeFile(
+      join(root, name + ".flow.yaml"),
+      original.replace("local.smoke", "local." + name) +
+        "modelSettings: {provider: anthropic, model: claude-actor-fixture, auth: api-key}\nbudget: {enforcement: hard" +
+        usd +
+        "}\n"
+    );
+  }
+  vi.stubEnv("ANTHROPIC_API_KEY", "synthetic-suite-key");
+  vi.stubEnv(
+    "QA_BUDGET_PRICES",
+    JSON.stringify([
+      {
+        provider: "anthropic",
+        model: "claude-other",
+        max_input_tokens: 40000,
+        max_output_tokens: 100,
+        input_cost_per_token: 0.000001,
+        output_cost_per_token: 0.00001,
+        cache_read_input_token_cost: 0,
+        cache_creation_input_token_cost: 0,
+      },
+    ])
+  );
+  const executor = new FakeExecutor();
+  const result = runCommand(root, { root, retries: 0 }, { executor, output: () => {} });
+  await expect(result).rejects.toThrow(
+    /local.second.*actor \(claude-actor-fixture\).*judge \(claude-judge-fixture\)/
+  );
+  await expect(result).rejects.toThrow(/local.third.*budget.usd/);
+  expect(executor.handles).toHaveLength(0);
+});
+
+it.each(["denied", "lost-context"])(
+  "stops a hard-budget actor before upstream generation (%s)",
+  async (mode) => {
+    const root = await fixture();
+    const file = join(root, "test.flow.yaml");
+    await appendFile(
+      file,
+      "budget: {usd: 0.001, enforcement: hard}\nmodelSettings: {provider: anthropic, model: claude-sonnet-4-6, auth: api-key}\n"
+    );
+    const key = "synthetic-actor-budget";
+    vi.stubEnv("ANTHROPIC_API_KEY", key);
+    vi.stubEnv(
+      "QA_BUDGET_PRICES",
+      JSON.stringify([
+        {
+          provider: "anthropic",
+          model: "claude-sonnet-4-6",
+          max_input_tokens: 100000,
+          max_output_tokens: 5000,
+          input_cost_per_token: 0.000003,
+          output_cost_per_token: 0.000015,
+          cache_read_input_token_cost: 0,
+          cache_creation_input_token_cost: 0,
+        },
+      ])
+    );
+    const upstream = vi.fn();
+    const provider = createServer((_req, res) => {
+      upstream();
+      res.writeHead(400).end();
+    });
+    await new Promise<void>((r) => provider.listen(0, "127.0.0.1", r));
+    vi.stubEnv(
+      "ANTHROPIC_BASE_URL",
+      `http://127.0.0.1:${(provider.address() as { port: number }).port}`
+    );
+    const read = AsyncLocalStorage.prototype.getStore;
+    const scope = vi.spyOn(AsyncLocalStorage.prototype, "getStore").mockImplementation(function (
+      this: AsyncLocalStorage<unknown>
+    ) {
+      const current = read.call(this);
+      if (
+        mode === "lost-context" &&
+        current &&
+        typeof current === "object" &&
+        "attempts" in current &&
+        "current" in current
+      )
+        return undefined;
+      return current;
+    });
+    const start = vi.fn<AgentRuntime["start"]>(async (options, signal) => {
+      if (options.access?.mode !== "env") throw new Error("Missing access");
+      const env = options.access.env;
+      await fetch(env.ANTHROPIC_BASE_URL + "/v1/messages", {
+        method: "POST",
+        headers: { "x-api-key": env.ANTHROPIC_API_KEY },
+        body: JSON.stringify({ model: options.model, messages: [], max_tokens: 8 }),
+        signal,
+      });
+      throw new Error("Stopped actor");
+    });
+    try {
+      await runCommand(
+        file,
+        { root, retries: 0 },
+        {
+          executor: new FakeExecutor(),
+          connectStage: () => new FakeStage(),
+          runtime: { id: "claude-code", start },
+          output: () => {},
+        }
+      );
+      const [record] = await new FileRunStore(root).listRuns();
+      expect(record.result?.verdict).toBe("error");
+      expect(upstream).not.toHaveBeenCalled();
+      if (mode === "denied") {
+        expect(start).toHaveBeenCalled();
+        expect(record.result?.errorReason).toBe("budget");
+        expect(record.run.metadata?.modelBudget).toMatchObject({
+          blockedRequests: expect.any(Number),
+          spentUsd: 0,
+        });
+      } else expect(start).not.toHaveBeenCalled();
+    } finally {
+      scope.mockRestore();
       provider.closeAllConnections();
       await new Promise<void>((resolve) => provider.close(() => resolve()));
     }

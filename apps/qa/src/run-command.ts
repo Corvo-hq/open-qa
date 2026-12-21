@@ -31,7 +31,12 @@ import {
 } from "@corvo/qa-engine";
 import { type RunEvent } from "@corvo/qa-engine/protocol";
 import { actorPermissions, resolveSystems, systemSecretValues } from "./system-config";
-import { createEngine, FlowStatusWriteError, type EngineAdapters } from "./engine";
+import {
+  createEngine,
+  preparePlanBudget,
+  FlowStatusWriteError,
+  type EngineAdapters,
+} from "./engine";
 import { findQaRoot, loadConfig, loadFlowDocument, loadFlowDocuments } from "./flow-loader";
 import { FileRunStore } from "./adapters/file-run-store";
 import { hasCode, runDirectory } from "./adapters/local-files";
@@ -169,7 +174,8 @@ export async function runCommand(
         modelEnv,
         options,
         !!adapters.credentials,
-        join(root, ".env")
+        join(root, ".env"),
+        flow.budget?.enforcement === "hard"
       );
       const agentAt = selectAgentPlacement({
         stage: placement,
@@ -200,6 +206,34 @@ export async function runCommand(
       );
     }
   });
+  const budgetRoutes = [];
+  const budgetErrors: string[] = [];
+  for (const [index, { flow }] of flows.entries()) {
+    if (flow.budget?.enforcement !== "hard") {
+      budgetRoutes.push(undefined);
+      continue;
+    }
+    const selection = selections[index];
+    try {
+      budgetRoutes.push(
+        await preparePlanBudget(flow.budget.usd, {
+          ...selection,
+          placement,
+          credentials: adapters.credentials,
+          heal: { ...config.heal, model: selection.healModel },
+          judgeConfig: config.judge,
+          reviewerConfig: config.reviewer,
+          classifierConfig: config.classifier,
+          budgetPrices: modelEnv.QA_BUDGET_PRICES,
+        })
+      );
+    } catch (error) {
+      budgetErrors.push(
+        "Flow " + flow.key + ": " + (error instanceof Error ? error.message : "Invalid hard budget")
+      );
+    }
+  }
+  if (budgetErrors.length) throw new Error(budgetErrors.join("\n"));
   await validateCodexSubscriptionModels(catalog);
   if (adapters.studio)
     adapters.studio.verify(
@@ -321,7 +355,10 @@ export async function runCommand(
     }
   }
   const output = adapters.output ?? console.log;
-  const versions = await sourceVersions(root);
+  const versions = await sourceVersions(
+    root,
+    flows.flatMap(({ flow }) => modelEnv[flow.modelSettings?.keyEnv ?? ""] ?? [])
+  );
   const batchId = `batch_${randomUUID()}`;
   const brief = { qaMd: await optionalText(join(root, "qa.md")), personas };
   output(`${batchId} · ${plans.length} flow(s) · target ${targetName} · stage ${placement}`);
@@ -576,7 +613,7 @@ export async function runCommand(
         },
       };
       const engine = createEngine({
-        budgetPrices: modelEnv.QA_BUDGET_PRICES,
+        budgetRoutes: budgetRoutes[plans.indexOf(plan)],
         onBudget: (id, summary) => {
           output(
             `  ${id} · model budget $${summary.limitUsd} · spent $${summary.spentUsd} · reserved $${summary.reservedUsd} · blocked requests ${summary.blockedRequests}`

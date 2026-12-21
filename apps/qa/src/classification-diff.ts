@@ -1,3 +1,4 @@
+import { gitEnvironment } from "./git-environment";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { SecretRedactor } from "@corvo/qa-engine";
@@ -28,6 +29,7 @@ export async function scopedClassificationDiff(options: {
   root: string;
   baseline: string;
   current: string;
+  modelKeys?: readonly string[];
   sourceFiles?: readonly string[];
   redactor: SecretRedactor;
 }): Promise<string | null> {
@@ -38,7 +40,7 @@ export async function scopedClassificationDiff(options: {
     (
       await execute("git", args, {
         cwd: options.root,
-        env: { PATH: process.env.PATH },
+        env: gitEnvironment(options.modelKeys),
         timeout: 5000,
         maxBuffer: 128_000,
       })

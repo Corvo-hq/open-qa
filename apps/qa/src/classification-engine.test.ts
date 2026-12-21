@@ -340,18 +340,41 @@ async function verifyClassifierBudget(
 ) {
   const key = "synthetic-classifier-budget-key";
   let forwards = 0;
+  let queries = 0;
   const server = createServer((req, res) => {
-    expect(req.headers["x-api-key"]).toBe(key);
+    expect(req.headers.authorization).toBe("Bearer " + key);
+    if (req.url === "/v1/model/info") {
+      if (++queries > 1) {
+        res.writeHead(503).end();
+        return;
+      }
+      res.end(
+        JSON.stringify({
+          data: [
+            {
+              model_name: "gpt-5.4",
+              model_info: {
+                input_cost_per_token: 0.000004,
+                output_cost_per_token: 0.001,
+                cache_read_input_token_cost: 0,
+                cache_creation_input_token_cost: 0,
+              },
+            },
+          ],
+        })
+      );
+      return;
+    }
     forwards++;
     res.end(
       JSON.stringify({
-        usage: { input_tokens: forwards === 1 ? 8 : 1, output_tokens: forwards === 1 ? 2 : 0 },
+        usage: { input_tokens: forwards === 1 ? 2000 : 250, output_tokens: forwards === 1 ? 2 : 0 },
       })
     );
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
-  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/v1`;
   const budget = vi.fn();
   const calls: { actor: string; token: string; status: number }[] = [];
   const actor = engineOptions.runtime!;
@@ -363,40 +386,38 @@ async function verifyClassifierBudget(
       modelAccess: "env",
       credentials: undefined,
       classifier: undefined,
-      model: "sonnet",
-      modelCredentials: { mode: "env", env: { ANTHROPIC_API_KEY: key, ANTHROPIC_BASE_URL: base } },
+      model: "gpt-5.4",
+      modelCredentials: { mode: "env", env: { OPENAI_API_KEY: key, OPENAI_BASE_URL: base } },
       budgetPrices: JSON.stringify([
         {
-          provider: "anthropic",
-          model: "sonnet",
-          max_input_tokens: 8,
+          provider: "openai",
+          model: "gpt-5.4",
+          max_input_tokens: 100000,
           max_output_tokens: 8,
-          input_cost_per_token: 0.001,
-          output_cost_per_token: 0.001,
-          cache_read_input_token_cost: 0,
-          cache_creation_input_token_cost: 0,
+          pricing: "gateway",
         },
       ]),
       retries: 1,
       onBudget: budget,
       runtime: {
-        id: "claude-code",
+        id: "codex",
         async start(start, signal) {
           if (start.access?.mode !== "env") throw new Error("Missing model access");
           const env = start.access.env;
-          const response = await fetch(env.ANTHROPIC_BASE_URL + "/v1/messages", {
+          const response = await fetch(env.OPENAI_BASE_URL + "/responses", {
             method: "POST",
-            headers: { "x-api-key": env.ANTHROPIC_API_KEY },
-            body: JSON.stringify({ model: "sonnet", messages: [] }),
+            headers: { authorization: "Bearer " + env.OPENAI_API_KEY },
+            body: JSON.stringify({ model: "gpt-5.4", input: [] }),
             signal,
           });
-          calls.push({ actor: start.actor, token: env.ANTHROPIC_API_KEY, status: response.status });
+          calls.push({ actor: start.actor, token: env.OPENAI_API_KEY, status: response.status });
           if (!response.ok || start.actor === "classifier")
             throw new Error("Synthetic classification unavailable");
           return actor.start(start, signal);
         },
       },
     }).run({ ...plan, budget: { usd: 0.01, enforcement: "hard" } });
+    expect(queries).toBe(1);
     expect(result.runs.map((run) => run.verdict)).toEqual(["failed", "failed"]);
     expect(calls.map(({ actor, status }) => [actor, status])).toEqual([
       ["visitor", 200],

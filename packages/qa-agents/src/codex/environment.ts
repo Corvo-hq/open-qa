@@ -123,7 +123,7 @@ export async function prepareEnvironment(
     );
     if (login) await writeFile(join(home, "auth.json"), login.authJson, { mode: 0o600 });
     if (apiKey) env.OPENAI_API_KEY = apiKey;
-    const baseUrl = start.access?.mode === "env" && start.access.env.OPENAI_BASE_URL;
+    const baseUrl = start.access?.mode === "env" && start.access.env.QA_BUDGET_PROXY_URL;
     const config = [
       `model = ${tomlString(model)}`,
       `web_search = "disabled"`,

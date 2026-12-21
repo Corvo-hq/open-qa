@@ -1,18 +1,22 @@
-import { loadPiPrices } from "@corvo/qa-agents";
-import type { ModelAccess } from "@corvo/qa-engine";
+import type { loadPiPriceCatalog } from "@corvo/qa-agents";
+import { modelIdSchema } from "@corvo/qa-engine/model-settings";
 import { z } from "zod";
 
 const tokens = z.number().int().positive();
 const rate = z
   .number()
   .nonnegative()
+  .max(0.001, "Use USD per token (divide the per-million price by 1,000,000)")
   .transform((n) => n * 1e9)
+  .refine((n) => Math.abs(n - Math.round(n)) <= 4 * Number.EPSILON * n, "Use nanodollar precision")
+  .transform(Math.round)
   .pipe(z.number().int().nonnegative());
 const tariffSchema = z.strictObject({
   provider: z.enum(["openai", "anthropic"]),
-  model: z.string().min(1),
+  model: modelIdSchema,
   max_input_tokens: tokens,
   max_output_tokens: tokens,
+  max_image_tokens: tokens.optional(),
   input_cost_per_token: rate,
   output_cost_per_token: rate,
   cache_read_input_token_cost: rate,
@@ -20,47 +24,61 @@ const tariffSchema = z.strictObject({
 });
 export type Tariff = z.infer<typeof tariffSchema>;
 const gatewayTariff = tariffSchema
-  .pick({ model: true, max_input_tokens: true, max_output_tokens: true })
+  .pick({ model: true, max_input_tokens: true, max_output_tokens: true, max_image_tokens: true })
   .extend({ provider: z.literal("openai"), pricing: z.literal("gateway") });
 type PriceEntry = Tariff | z.infer<typeof gatewayTariff>;
 export function tariffs(raw?: string): PriceEntry[] {
+  if (!raw) throw new Error("Missing QA_BUDGET_PRICES");
+  let rows: unknown;
   try {
-    return z
-      .array(z.union([tariffSchema, gatewayTariff]))
-      .min(1)
-      .parse(JSON.parse(raw ?? ""));
+    rows = JSON.parse(raw);
   } catch {
-    throw new Error(
-      "Configure QA_BUDGET_PRICES with fixed model rates and provider token limits (see flow-schema.md)."
-    );
+    throw new Error("QA_BUDGET_PRICES must be valid JSON");
   }
+  if (!Array.isArray(rows) || !rows.length)
+    throw new Error("QA_BUDGET_PRICES must be a non-empty array");
+  return rows.map((row, index) => {
+    const schema = row?.pricing === "gateway" ? gatewayTariff : tariffSchema;
+    const parsed = schema.safeParse(row);
+    if (!parsed.success) {
+      const issues = parsed.error.issues.map((issue) => {
+        if (issue.code === "unrecognized_keys")
+          return (
+            "unexpected field " +
+            issue.keys.map((k) => (/^[a-z_]{1,48}$/.test(k) ? k : "(invalid name)")).join(", ")
+          );
+        return [issue.path.join("."), issue.message].filter(Boolean).join(" ");
+      });
+      throw new Error(`QA_BUDGET_PRICES[${index}]: ${issues.join(", ")}`);
+    }
+    return parsed.data;
+  });
 }
 
-export async function resolveTariffs(entries: PriceEntry[], access: ModelAccess, provider: string) {
-  return Promise.all(
-    entries
-      .filter((entry) => entry.provider === provider)
-      .map(async (entry) => {
-        if (!("pricing" in entry)) return entry;
-        const snapshot = await loadPiPrices({ model: entry.model, access });
-        const rates = snapshot?.alias;
-        const parsed = tariffSchema.safeParse({
-          provider,
-          model: entry.model,
-          max_input_tokens: entry.max_input_tokens,
-          max_output_tokens: entry.max_output_tokens,
-          input_cost_per_token: rates?.input_cost_per_token,
-          output_cost_per_token: rates?.output_cost_per_token,
-          cache_read_input_token_cost: rates?.cache_read_input_token_cost,
-          cache_creation_input_token_cost: rates?.cache_creation_input_token_cost,
-        });
-        if (!parsed.success)
-          throw new Error(
-            "Gateway did not provide unambiguous flat model prices. Configure explicit rates in QA_BUDGET_PRICES."
-          );
-        return parsed.data;
-      })
-  );
+export function resolveTariffs(
+  entries: PriceEntry[],
+  catalog?: Awaited<ReturnType<typeof loadPiPriceCatalog>>
+) {
+  return entries.map((entry) => {
+    if (!("pricing" in entry)) return entry;
+    const rates = catalog?.(entry.model)?.alias;
+    const parsed = tariffSchema.safeParse({
+      provider: entry.provider,
+      model: entry.model,
+      max_input_tokens: entry.max_input_tokens,
+      max_output_tokens: entry.max_output_tokens,
+      max_image_tokens: entry.max_image_tokens,
+      input_cost_per_token: rates?.input_cost_per_token,
+      output_cost_per_token: rates?.output_cost_per_token,
+      cache_read_input_token_cost: rates?.cache_read_input_token_cost,
+      cache_creation_input_token_cost: rates?.cache_creation_input_token_cost,
+    });
+    if (!parsed.success)
+      throw new Error(
+        `Gateway did not provide unambiguous flat model prices for ${entry.model}. Configure explicit rates in QA_BUDGET_PRICES.`
+      );
+    return parsed.data;
+  });
 }
 
 export class BudgetError extends Error {}
@@ -75,9 +93,18 @@ export class AttemptLedger {
     this.limit = BigInt(nano);
   }
 
-  reserve(price: Tariff, requested: number) {
+  private pending = 0n;
+  private changes = new EventTarget();
+
+  async reserve(
+    price: Tariff,
+    requested: number,
+    inputTokens: number,
+    minimum: number,
+    signal: AbortSignal
+  ) {
     const input =
-      BigInt(price.max_input_tokens) *
+      BigInt(inputTokens) *
       BigInt(
         Math.max(
           price.input_cost_per_token,
@@ -86,26 +113,49 @@ export class AttemptLedger {
         )
       );
     const output = BigInt(price.output_cost_per_token);
-    const available = this.limit - this.spent - this.held - input;
     const wanted = Math.min(requested, price.max_output_tokens);
-    const allowed =
-      available < 0n ? 0 : output === 0n ? wanted : Math.min(wanted, Number(available / output));
-    if (allowed < 1) {
-      this.blocked++;
-      throw new BudgetError("Attempt USD budget cannot cover input and one output token");
+    const required = input + output * BigInt(minimum);
+    while (true) {
+      signal.throwIfAborted();
+      const balance = this.limit - this.spent - this.held;
+      if (minimum > wanted || balance + this.pending < required) {
+        this.blocked++;
+        throw new BudgetError(
+          "Attempt USD budget cannot cover input and minimum output (including thinking)"
+        );
+      }
+      if (balance >= required) {
+        const allowed =
+          output === 0n ? wanted : Math.min(wanted, Number((balance - input) / output));
+        const amount = input + output * BigInt(allowed);
+        this.held += amount;
+        this.pending += amount;
+        let active = true;
+        const finish = (cost?: bigint) => {
+          if (!active) return;
+          active = false;
+          this.pending -= amount;
+          if (cost !== undefined) {
+            this.held -= amount;
+            this.spent += cost;
+          }
+          this.changes.dispatchEvent(new Event("change"));
+        };
+        return { allowed, settle: (cost: bigint) => finish(cost), unknown: () => finish() };
+      }
+      await new Promise<void>((resolve, reject) => {
+        const wake = () => {
+          signal.removeEventListener("abort", abort);
+          resolve();
+        };
+        const abort = () => {
+          this.changes.removeEventListener("change", wake);
+          reject(signal.reason);
+        };
+        this.changes.addEventListener("change", wake, { once: true });
+        signal.addEventListener("abort", abort, { once: true });
+      });
     }
-    const amount = input + output * BigInt(allowed);
-    this.held += amount;
-    let settled = false;
-    return {
-      allowed,
-      settle: (cost: bigint) => {
-        if (settled) return;
-        settled = true;
-        this.held -= amount;
-        this.spent += cost;
-      },
-    };
   }
 
   snapshot() {
