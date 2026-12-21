@@ -476,8 +476,8 @@ it("checks idle time and typed text against what the recording shows", async () 
   const typed = await adapter.detail(context, "typed");
   if (typed.kind !== "success") throw new Error("detail failed");
   // The page rewrote its own text at 18 s while the agent waited: that is not thinking time.
+  // Typing into Name at 5.1 s also keeps the short gap before it at full speed.
   expect(typed.data.inactivity).toEqual([
-    { start: 4400, end: 5500 },
     { start: 8400, end: 9700 },
     { start: 10300, end: 17700 },
     { start: 18300, end: 30600 },
