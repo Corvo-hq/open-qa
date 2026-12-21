@@ -1632,7 +1632,7 @@ it("applies run --model over the flow model and rejects incompatible and remote 
     });
   const args = ["node", "qa", "run", flow, "--root", root, "--model"];
   await expect(cli().parseAsync([...args, "gpt-5.4"])).rejects.toThrow(
-    /^--model .* does not belong to the anthropic provider/
+    /Flow local\.smoke: --model .* does not belong to the anthropic provider/
   );
   await expect(cli().parseAsync([...args, "opus", "--remote"])).rejects.toThrow(
     "--model requires local execution"
@@ -1698,4 +1698,25 @@ it("rejects a role model missing from the bundled subscription catalog before pr
     "gpt-offline-test-missing is not in the pinned Codex subscription catalog"
   );
   expect(executor.handles).toHaveLength(0);
+});
+
+it("attributes a flow model error to the declaring YAML line", async () => {
+  const root = await fixture();
+  const file = join(root, "test.flow.yaml");
+  await appendFile(file, "modelSettings: {provider: openai, model: opus}\n");
+  await expect(runCommand(root, { root })).rejects.toThrow(
+    /test\.flow\.yaml:\d+.*Flow local\.smoke: modelSettings\.model/s
+  );
+});
+
+it("identifies the flow missing its provider's default key in a suite", async () => {
+  const root = await fixture();
+  vi.stubEnv("OPENAI_API_KEY", "");
+  await appendFile(
+    join(root, "test.flow.yaml"),
+    "modelSettings: {provider: openai, auth: api-key}\n"
+  );
+  await expect(runCommand(root, { root })).rejects.toThrow(
+    "Flow local.smoke: Missing openai API key. Set OPENAI_API_KEY"
+  );
 });

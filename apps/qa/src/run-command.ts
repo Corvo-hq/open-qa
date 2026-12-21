@@ -1,6 +1,6 @@
 import { validateCodexSubscriptionModels } from "@corvo/qa-agents";
-import { readModelEnv, resolveRunModel } from "./run-model";
-import { ModelConfigError, validateModel } from "@corvo/qa-engine/model-settings";
+import { readModelEnv, resolveRunModel, resolveRoleModels } from "./run-model";
+import { ModelConfigError } from "@corvo/qa-engine/model-settings";
 import { resolveAccessBinding } from "./access-binding";
 import { RunSetupError } from "./run-setup-error";
 import { isProtectedTarget } from "@corvo/qa-engine";
@@ -161,6 +161,7 @@ export async function runCommand(
   if (options.repeat !== undefined && flows.length !== 1)
     throw new Error("--repeat requires exactly one selected flow");
   const modelEnv = { ...(await readModelEnv(root)), ...process.env };
+  const catalog = new Map<string, string>();
   const selections = flows.map(({ flow, diagnostic }) => {
     try {
       const selection = resolveRunModel(
@@ -181,49 +182,15 @@ export async function runCommand(
         (selection.runtimeId === "codex" || config.heal?.runtime === "codex")
       )
         throw new Error("Codex requires a host agent");
-      for (const role of ["judge", "reviewer", "classifier"] as const)
-        validateModel(
-          selection.provider,
-          config[role]?.localModel?.[selection.provider],
-          `config.yaml ${role}.localModel.${selection.provider}`
-        );
-      const healRuntime = config.heal?.runtime ?? selection.runtimeId;
-      if (selection.modelCredentials && healRuntime !== selection.runtimeId && healRuntime !== "pi")
-        throw new Error("Heal runtime must match the API key provider");
-      let healCredentials;
-      if (healRuntime === "pi") {
-        const provider = modelEnv.OPENAI_API_KEY ? "openai" : "anthropic";
-        const name = provider === "openai" ? "OPENAI_API_KEY" : "ANTHROPIC_API_KEY";
-        const key = modelEnv[name];
-        if (!key && !adapters.credentials && !adapters.healRuntime)
-          throw new Error(`Pi healing requires ${name} in .env or the process environment`);
-        if (!(provider === "openai" && modelEnv.OPENAI_BASE_URL))
-          validateModel(
-            provider,
-            config.heal?.model,
-            provider === "openai"
-              ? "config.yaml heal.model (Pi selected OpenAI because OPENAI_API_KEY is set)"
-              : "config.yaml heal.model"
-          );
-        healCredentials = {
-          mode: "env" as const,
-          env: {
-            ...(key && { [name]: key }),
-            ...(provider === "openai" &&
-              modelEnv.OPENAI_BASE_URL && { OPENAI_BASE_URL: modelEnv.OPENAI_BASE_URL }),
-          },
-        };
-      } else {
-        validateModel(
-          healRuntime === "codex" ? "openai" : "anthropic",
-          config.heal?.model ?? (healRuntime === selection.runtimeId ? selection.model : undefined),
-          "config.yaml heal.model"
-        );
-      }
-      return { ...selection, agentAt, healCredentials };
+      return {
+        ...selection,
+        agentAt,
+        ...resolveRoleModels(config, selection, modelEnv, flow.key, catalog, adapters),
+      };
     } catch (error) {
-      if (!(error instanceof ModelConfigError) || !error.field?.startsWith("modelSettings."))
-        throw error;
+      if (!(error instanceof ModelConfigError)) throw error;
+      if (!error.field?.startsWith("modelSettings."))
+        throw new ModelConfigError(`Flow ${flow.key}: ${error.message}`, error.field);
       throw new Error(
         diagnostic(
           { path: error.field.split("."), message: `Flow ${flow.key}: ${error.message}` },
@@ -233,24 +200,7 @@ export async function runCommand(
       );
     }
   });
-  const catalogModels = new Set<string>();
-  for (const selection of selections) {
-    if (selection.auth !== "subscription") continue;
-    if (selection.runtimeId === "codex" && !adapters.runtime) {
-      if (selection.model) catalogModels.add(selection.model);
-      for (const role of ["judge", "reviewer", "classifier"] as const) {
-        const model = config[role]?.localModel?.openai;
-        if (model) catalogModels.add(model);
-      }
-    }
-    if (
-      (config.heal?.runtime ?? selection.runtimeId) === "codex" &&
-      config.heal?.model &&
-      !adapters.healRuntime
-    )
-      catalogModels.add(config.heal.model);
-  }
-  await validateCodexSubscriptionModels(catalogModels);
+  await validateCodexSubscriptionModels(catalog);
   if (adapters.studio)
     adapters.studio.verify(
       config,
@@ -427,8 +377,15 @@ export async function runCommand(
       Array.from({ length: repeat }, (_, index) => ({ plan, index: index + 1 }))
     );
     for (const { plan, index } of trials) {
-      const { runtimeId, model, modelAccess, modelCredentials, agentAt, healCredentials } =
-        selections[plans.indexOf(plan)];
+      const {
+        runtimeId,
+        model,
+        modelAccess,
+        modelCredentials,
+        agentAt,
+        healCredentials,
+        healModel,
+      } = selections[plans.indexOf(plan)];
       const subscriptionToken =
         modelAccess === "login" && runtimeId === "claude-code"
           ? process.env.CLAUDE_CODE_OAUTH_TOKEN
@@ -618,7 +575,7 @@ export async function runCommand(
       const engine = createEngine({
         runId: adapters.studio?.runId,
         batchId,
-        heal: config.heal,
+        heal: { ...config.heal, model: healModel },
         replay: options.repeat !== undefined ? "off" : options.replay,
         judgeConfig: config.judge,
         reviewerConfig: config.reviewer,

@@ -1,6 +1,11 @@
 import { readModelEnv, resolveRunModel } from "./run-model";
 import { loadConfig } from "./flow-loader";
-import { gatewayModelSchema, modelIdSchema, modelPresets } from "@corvo/qa-engine/model-settings";
+import {
+  gatewayModelSchema,
+  modelIdSchema,
+  openaiApiKeyPresets,
+  modelPresets,
+} from "@corvo/qa-engine/model-settings";
 import { ClaudeCodeRuntime, CodexRuntime, PiRuntime } from "@corvo/qa-agents";
 import { draftTimeout } from "@corvo/qa-engine";
 import type { Usage } from "@corvo/qa-engine/protocol";
@@ -29,7 +34,12 @@ export async function draftCommand(options: DraftCommandOptions): Promise<number
     ? resolveRunModel({ ...settings, model: options.model ?? settings?.model }, env)
     : undefined;
   const model =
-    selection?.model ?? options.model ?? (selection && modelPresets[selection.provider][0]);
+    selection?.model ??
+    options.model ??
+    (selection &&
+      (selection.provider === "openai" && selection.auth === "api-key"
+        ? openaiApiKeyPresets[0]
+        : modelPresets[selection.provider][0]));
   if (!model) throw new Error("Draft requires --model or a project model default");
   (!selection && env.OPENAI_BASE_URL ? gatewayModelSchema : modelIdSchema).parse(model);
   const access = selection

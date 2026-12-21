@@ -11,9 +11,10 @@ export const gatewayModelSchema = z
   .max(128)
   .refine((id) => !providerKeyPattern.test(id), "Credentials are not model identifiers");
 
+export const openaiApiKeyPresets = ["gpt-5.4", "gpt-5.4-mini"] as const;
 export const modelPresets = {
   anthropic: ["sonnet", "opus", "haiku"],
-  openai: ["gpt-5.4", "gpt-5.4-mini", "gpt-5.6-sol"],
+  openai: ["gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"],
 } as const;
 export type ModelProvider = keyof typeof modelPresets;
 export const modelIdSchema = z

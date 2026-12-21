@@ -1,6 +1,10 @@
 "use client";
 import { useEffect, useState } from "react";
-import { modelPresets, type ModelProvider } from "@corvo/qa-engine/model-settings";
+import {
+  openaiApiKeyPresets,
+  modelPresets,
+  type ModelProvider,
+} from "@corvo/qa-engine/model-settings";
 import { Input } from "@/ui/components/input";
 import { Button } from "@/ui/components/button";
 
@@ -104,7 +108,10 @@ export function ModelForm({ projectId }: { projectId: string }) {
               />
             </label>
             <datalist id="model-presets">
-              {modelPresets[data.provider].map((id) => (
+              {(data.provider === "openai" && data.auth === "api-key"
+                ? openaiApiKeyPresets
+                : modelPresets[data.provider]
+              ).map((id) => (
                 <option key={id} value={id} />
               ))}
             </datalist>

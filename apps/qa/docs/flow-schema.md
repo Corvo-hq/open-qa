@@ -110,7 +110,7 @@ before loading flows. Each configuration layer is validated before merging. Late
 recursively and arrays replace completely (including `[]`). A flow with
 `budget: { minutes: 6 }` gets `{ actions: 40, minutes: 6, usd: 1 }` in this example.
 
-`config.yaml` also accepts top-level `judge: { confidenceThreshold, timeoutMs, model }`: threshold 0–1 (default 0.7), timeout 1–300000 ms (default 60000), and an optional team LiteLLM deployment alias (required for team calls). Local tool-free sessions use the role’s optional provider-specific override (for example, `localModel: { anthropic: opus, openai: gpt-5.4 }`) or the effective flow model. See [independent judge](manual.md#獨立-judge).
+`config.yaml` also accepts top-level `judge: { confidenceThreshold, timeoutMs, model }`: threshold 0–1 (default 0.7), timeout 1–300000 ms (default 60000), and an optional team LiteLLM deployment alias (required for team calls). Local tool-free sessions use the role’s optional provider-specific override (for example, `localModel: { anthropic: opus, openai: gpt-5.6-sol }`) or the effective flow model. See [independent judge](manual.md#獨立-judge).
 
 `config.yaml` also accepts top-level `budgets` keyed by `T1`–`T4`, and `confirmAbove`. Resolve the effective tier from defaults → suite → flow first, then merge each budget field in ascending precedence: `budgets[resolvedTier]` → `defaults.budget` → suite `budget` → flow `budget`. An omitted limit is unrestricted. Every actions limit is a positive integer; minutes and usd are positive finite numbers. Subscription runs have no dollar amount and do not apply usd limits. USD limits stop work once reported spend reaches the limit. Overshoot depends on runtime reporting frequency; there is no 110% guarantee (H96=A). Pre-call hard limits are tracked separately in [#1266](../../../ARCHITECTURE.md).
 
@@ -528,7 +528,7 @@ defaults:
   modelSettings:
     provider: openai
     auth: api-key
-    model: gpt-5.4
+    model: gpt-5.6-sol
     keyEnv: QA_OPENAI_KEY
 ```
 
@@ -539,7 +539,7 @@ Each field resolves in ascending priority: built-in defaults, Studio defaults (`
 | Local caller                        | Model selection                                                                                                                                                                                                                                                       |
 | ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | QA actor                            | Effective flow model, otherwise the selected CLI adapter's default.                                                                                                                                                                                                   |
-| Heal                                | Project `heal.model`, otherwise the actor model when using the same runtime. Explicit Pi healing requires a model and API credentials.                                                                                                                                |
+| Heal                                | Project `heal.model` when compatible. When healing uses the actor runtime, a missing or other-provider model inherits that flow’s model. Explicit Pi healing requires a model and API credentials.                                                                    |
 | Judge, reviewer, failure classifier | Project `judge.localModel`, `reviewer.localModel`, or `classifier.localModel`, respectively. Each is an optional map keyed by `anthropic` and `openai`. A missing provider entry inherits the effective model of that flow. Each starts a separate tool-free session. |
 | Issue draft generation and repair   | Project or Studio model defaults, with `draft --model` taking priority. Without configured defaults, draft uses its existing Pi team-key path and requires an explicit model.                                                                                         |
 

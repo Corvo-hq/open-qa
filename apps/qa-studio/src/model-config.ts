@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { isDeepStrictEqual, parseEnv } from "node:util";
 import { z } from "zod";
 import {
+  type ModelSettings,
   modelMatchesProvider,
   modelSettingsSchema,
   validateModel,
@@ -24,21 +25,25 @@ async function read(root: string): Promise<string> {
     throw error;
   }
 }
-export async function modelSummary(root: string) {
+export async function modelSummary(root: string, project?: ModelSettings) {
   const env = parseEnv(await read(root));
   const parsed = settings.safeParse({
     provider: env.QA_MODEL_PROVIDER || "anthropic",
     auth: env.QA_MODEL_AUTH || "subscription",
     model: env.QA_MODEL_ID || undefined,
   });
+  const provider = project?.provider ?? parsed.data?.provider ?? "anthropic";
+  const model =
+    project?.model ??
+    (!env.QA_MODEL_PROVIDER || provider === parsed.data?.provider ? parsed.data?.model : undefined);
   const invalid =
     !parsed.success ||
-    (!!parsed.data.model && !modelMatchesProvider(parsed.data.provider, parsed.data.model));
+    (!!model && (!!env.QA_MODEL_PROVIDER || !!project) && !modelMatchesProvider(provider, model));
   const mask = (key?: string) =>
     !key ? null : key.length < 12 ? "Configured" : "…" + key.slice(-4);
   return {
     ...(!invalid && parsed.success
-      ? parsed.data
+      ? { provider, auth: project?.auth ?? parsed.data.auth, model }
       : { provider: "anthropic", auth: "subscription", model: undefined, invalid: true }),
     masks: { anthropic: mask(env.ANTHROPIC_API_KEY), openai: mask(env.OPENAI_API_KEY) },
   };

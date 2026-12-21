@@ -3,12 +3,13 @@ import { open, constants } from "node:fs/promises";
 import { join } from "node:path";
 import {
   ModelConfigError,
+  modelMatchesProvider,
   modelSettingsSchema,
   validateModel,
   type ModelSettings,
 } from "@corvo/qa-engine/model-settings";
 import { hasCode } from "./adapters/local-files";
-import type { ModelAccess } from "@corvo/qa-engine";
+import type { ModelAccess, QaConfig } from "@corvo/qa-engine";
 
 export async function readModelEnv(root: string) {
   let file;
@@ -107,4 +108,77 @@ export function resolveRunModel(
     };
   }
   return { provider, auth, model, runtimeId, modelAccess, modelCredentials };
+}
+
+export function resolveRoleModels(
+  config: QaConfig,
+  selection: ReturnType<typeof resolveRunModel>,
+  modelEnv: NodeJS.ProcessEnv,
+  flow: string,
+  catalog: Map<string, string>,
+  injected: { runtime?: unknown; healRuntime?: unknown; credentials?: unknown } = {}
+) {
+  for (const role of ["judge", "reviewer", "classifier"] as const)
+    validateModel(
+      selection.provider,
+      config[role]?.localModel?.[selection.provider],
+      `config.yaml ${role}.localModel.${selection.provider}`
+    );
+  const healRuntime = config.heal?.runtime ?? selection.runtimeId;
+  if (selection.modelCredentials && healRuntime !== selection.runtimeId && healRuntime !== "pi")
+    throw new ModelConfigError("Heal runtime must match the API key provider");
+  let healCredentials;
+  let healModel = config.heal?.model;
+  if (healRuntime === "pi") {
+    const provider = modelEnv.OPENAI_API_KEY ? "openai" : "anthropic";
+    const name = provider === "openai" ? "OPENAI_API_KEY" : "ANTHROPIC_API_KEY";
+    const key = modelEnv[name];
+    if (!key && !injected.credentials && !injected.healRuntime)
+      throw new ModelConfigError(`Pi healing requires ${name} in .env or the process environment`);
+    if (!(provider === "openai" && modelEnv.OPENAI_BASE_URL))
+      validateModel(
+        provider,
+        config.heal?.model,
+        provider === "openai"
+          ? "config.yaml heal.model (Pi selected OpenAI because OPENAI_API_KEY is set)"
+          : "config.yaml heal.model"
+      );
+    healCredentials = {
+      mode: "env" as const,
+      env: {
+        ...(key && { [name]: key }),
+        ...(provider === "openai" &&
+          modelEnv.OPENAI_BASE_URL && { OPENAI_BASE_URL: modelEnv.OPENAI_BASE_URL }),
+      },
+    };
+  } else {
+    if (
+      healRuntime === selection.runtimeId &&
+      (!healModel || !modelMatchesProvider(selection.provider, healModel))
+    )
+      healModel = selection.model;
+    validateModel(
+      healRuntime === "codex" ? "openai" : "anthropic",
+      healModel,
+      "config.yaml heal.model"
+    );
+  }
+
+  if (selection.auth === "subscription") {
+    if (selection.runtimeId === "codex" && !injected.runtime) {
+      if (selection.model) catalog.set(selection.model, `Flow ${flow} actor`);
+      for (const role of ["judge", "reviewer", "classifier"] as const) {
+        const model = config[role]?.localModel?.openai;
+        if (model) catalog.set(model, `Flow ${flow}, config.yaml ${role}.localModel.openai`);
+      }
+    }
+    if (
+      healRuntime === "codex" &&
+      healModel &&
+      config.heal?.model === healModel &&
+      !injected.healRuntime
+    )
+      catalog.set(healModel, `Flow ${flow}, config.yaml heal.model`);
+  }
+  return { healModel, healCredentials };
 }

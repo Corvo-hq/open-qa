@@ -240,3 +240,24 @@ it("preserves a trailing CSS class and masks a provider key after a raw JSON esc
     }
   }
 });
+
+it("masks the full registered gateway token including punctuation across every split", () => {
+  const token = "sk-" + "fixture".repeat(6) + ".suffix+more/end=";
+  const redactor = new SecretRedactor();
+  redactor.add([token]);
+  expect(redactor.text("token " + token + " done")).toBe("token [redacted] done");
+  for (let i = 0; i <= token.length; i++) {
+    const stream = redactor.stream();
+    expect(
+      stream.push("token " + token.slice(0, i)) +
+        stream.push(token.slice(i) + " done") +
+        stream.finish()
+    ).toBe("token [redacted] done");
+  }
+});
+
+it("masks the full provider key even when a shorter prefix was registered", () => {
+  const r = new SecretRedactor();
+  r.add(["sk-proj-"]);
+  expect(r.text("sk-proj-synthetic")).toBe("[redacted]");
+});

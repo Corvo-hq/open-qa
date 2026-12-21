@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SecretRedactor } from "@corvo/qa-engine";
 import { createEngine } from "./engine";
-import { readModelEnv, resolveRunModel } from "./run-model";
+import { readModelEnv, resolveRunModel, resolveRoleModels } from "./run-model";
 import { modelSettingsSchema } from "@corvo/qa-engine/model-settings";
 import { parseYamlSource } from "./flow-source";
 import { qaConfigSchema, suiteSchema, resolveFlowDefaults } from "@corvo/qa-engine";
@@ -116,4 +116,17 @@ it("allows ordinary sk labels in QA source and reads historical team deployment 
       heal: { runtime: "pi", model: "team model @east" },
     }).heal?.model
   ).toBe("team model @east");
+});
+
+it("uses each flow's compatible heal override or actor model for a mixed suite", () => {
+  const config = qaConfigSchema.parse({ heal: { model: "opus" } });
+  const catalog = new Map<string, string>();
+  for (const [provider, model, heal] of [
+    ["anthropic", "sonnet", "opus"],
+    ["openai", "gpt-5.6-sol", "gpt-5.6-sol"],
+  ] as const) {
+    const selected = resolveRunModel({ provider, model }, {});
+    expect(resolveRoleModels(config, selected, {}, provider, catalog).healModel).toBe(heal);
+  }
+  expect([...catalog.keys()]).toEqual(["gpt-5.6-sol"]);
 });

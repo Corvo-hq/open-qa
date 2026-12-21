@@ -64,8 +64,18 @@ export class SecretRedactor {
     this.forms = [...new Set(this.secrets.flatMap(secretForms))].sort(
       (a, b) => b.length - a.length
     );
-    const literals = this.forms.map((form) => form.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-    this.pattern = new RegExp([providerKeyPattern.source, ...literals].join("|"), "g");
+    // Prefer complete registered values with punctuation, but a short registered
+    // prefix such as "sk-proj-" must not truncate a longer provider key.
+    const literals: string[] = [];
+    const keyPrefixes: string[] = [];
+    for (const form of this.forms) {
+      const group = /^s(?:k(?:-[A-Za-z0-9_-]*)?)?$/.test(form) ? keyPrefixes : literals;
+      group.push(form.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    }
+    this.pattern = new RegExp(
+      [...literals, providerKeyPattern.source, ...keyPrefixes].join("|"),
+      "g"
+    );
   }
   values(): readonly string[] {
     return this.secrets;
@@ -87,7 +97,13 @@ export class SecretRedactor {
           suppressKeyTail = false;
         }
         const result = this.replace(pending + chunk);
-        if (result.pending.startsWith("sk-") && providerKeyPattern.test(result.pending)) {
+        if (
+          result.pending.startsWith("sk-") &&
+          providerKeyPattern.test(result.pending) &&
+          !this.forms.some(
+            (form) => form.length > result.pending.length && form.startsWith(result.pending)
+          )
+        ) {
           suppressKeyTail = true;
           pending = "";
           return result.text + this.replacement;

@@ -1,3 +1,5 @@
+import { modelPresets } from "@corvo/qa-engine/model-settings";
+import { validateCodexSubscriptionModels } from "./environment";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
@@ -428,21 +430,31 @@ it.each(["abort", "close", "early-exit"])(
   10_000
 );
 
-it("isolates API credentials and keeps keys out of argv and config for a custom model", async () => {
-  const key = "sk-proj-fake-only-for-test";
-  const f = await fake({ turns: [{ lines: [began, message(key), complete()] }] });
-  await rm(f.login, { recursive: true });
-  const events = await collect(
-    await f.open({
-      ...start,
-      model: "custom-qa",
-      access: { mode: "env", env: { OPENAI_API_KEY: key, ANTHROPIC_API_KEY: "unrelated" } },
-    })
-  );
-  const call = (await f.record()).calls[0]!;
-  expect(call.env.OPENAI_API_KEY).toBe(key);
-  expect(call.env.ANTHROPIC_API_KEY).toBeUndefined();
-  expect(call.auth).toBeNull();
-  expect(JSON.stringify([call.args, call.config, events])).not.toContain(key);
-  expect(events.at(-1)).toMatchObject({ reason: "done" });
+it.each([undefined, "custom-qa"])(
+  "isolates API credentials and selects the API model (%s)",
+  async (model) => {
+    const key = "sk-proj-fake-only-for-test";
+    const f = await fake({ turns: [{ lines: [began, message(key), complete()] }] });
+    await rm(f.login, { recursive: true });
+    const events = await collect(
+      await f.open({
+        ...start,
+        model,
+        access: { mode: "env", env: { OPENAI_API_KEY: key, ANTHROPIC_API_KEY: "unrelated" } },
+      })
+    );
+    const call = (await f.record()).calls[0]!;
+    expect(call.config).toContain(`model = "${model ?? "gpt-5.4"}"`);
+    expect(call.env.OPENAI_API_KEY).toBe(key);
+    expect(call.env.ANTHROPIC_API_KEY).toBeUndefined();
+    expect(call.auth).toBeNull();
+    expect(JSON.stringify([call.args, call.config, events])).not.toContain(key);
+    expect(events.at(-1)).toMatchObject({ reason: "done" });
+  }
+);
+
+it("offers subscription presets from the pinned bundled catalog", async () => {
+  await expect(
+    validateCodexSubscriptionModels(new Set(modelPresets.openai))
+  ).resolves.toBeUndefined();
 });

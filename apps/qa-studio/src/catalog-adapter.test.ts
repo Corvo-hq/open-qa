@@ -328,3 +328,19 @@ it.each([
   expect(result.data.targets).toMatchObject([{ name: "local" }]);
   expect(JSON.stringify(result)).not.toContain("SECRET_SENTINEL");
 });
+
+it("checks the inherited environment model against the effective project provider", async () => {
+  const { root, adapter } = await fixture(
+    "projectId: demo\ndefaults: {modelSettings: {provider: openai}}\n"
+  );
+  await writeFile(join(root, ".env"), "QA_MODEL_ID=gpt-5.6-sol");
+  const result = await adapter.configuration(context);
+  expect(result).toMatchObject({
+    data: {
+      settings: expect.arrayContaining([
+        expect.objectContaining({ label: "Model provider", value: "OpenAI" }),
+        expect.objectContaining({ label: "Model", value: "gpt-5.6-sol" }),
+      ]),
+    },
+  });
+});

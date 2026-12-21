@@ -161,7 +161,8 @@ export class CatalogAdapter {
     }
   }
   private async modelRows(config: QaConfig): Promise<Setting[]> {
-    const local = await modelSummary(this.qaRoot).catch(() => undefined);
+    const project = config.defaults?.modelSettings;
+    const local = await modelSummary(this.qaRoot, project ?? {}).catch(() => undefined);
     if (!local || ("invalid" in local && local.invalid)) {
       const value = local
         ? "Invalid model settings in .qa/.env"
@@ -172,10 +173,7 @@ export class CatalogAdapter {
         source: ".qa/.env",
       }));
     }
-    const project = config.defaults?.modelSettings;
-    const provider = project?.provider ?? local.provider;
-    const auth = project?.auth ?? local.auth;
-    const model = project?.model ?? (provider === local.provider ? local.model : undefined);
+    const { provider, auth, model } = local;
     return [
       {
         label: "Model provider",

@@ -1,4 +1,5 @@
-import { readModelEnv, resolveRunModel } from "./run-model";
+import { validateCodexSubscriptionModels } from "@corvo/qa-agents";
+import { readModelEnv, resolveRunModel, resolveRoleModels } from "./run-model";
 import { createHash } from "node:crypto";
 import { join, resolve } from "node:path";
 import { compile, isProtectedTarget, targetAllowsUrl } from "@corvo/qa-engine";
@@ -42,16 +43,12 @@ export async function reviewFlow(
   const doc = await loadFlowDocument(resolve(root, source), root);
   if (createHash("sha256").update(doc.flow.key).digest("hex") !== id)
     throw new StudioError("Configuration changed; review again.");
-  const { model, provider, auth } = resolveRunModel(
-    doc.flow.modelSettings,
-    {
-      ...(await readModelEnv(root)),
-      ...process.env,
-    },
-    {},
-    false,
-    join(root, ".env")
-  );
+  const env = { ...(await readModelEnv(root)), ...process.env };
+  const selection = resolveRunModel(doc.flow.modelSettings, env, {}, false, join(root, ".env"));
+  const catalog = new Map<string, string>();
+  resolveRoleModels(config, selection, env, doc.flow.key, catalog);
+  await validateCodexSubscriptionModels(catalog);
+  const { model, provider, auth } = selection;
   const plan = compile(doc.flow, undefined, { providers: doc.providers });
   const estimate: string[] = [];
   let prompt = "";
