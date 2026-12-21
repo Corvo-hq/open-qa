@@ -128,7 +128,9 @@ export interface EngineOptions extends EngineAdapters {
   stage?: LocalHostExecutorOptions;
   env?: NodeJS.ProcessEnv;
   subscriptionToken?: string;
-  runtimeId?: "claude-code" | "codex";
+  runtimeId?: "claude-code" | "codex" | "pi";
+  /** Main agent model; required by Pi and used by heal when no heal runtime is configured. */
+  model?: string;
   retries?: 0 | 1;
   level?: ConductorDeps["level"];
   replay?: "off";
@@ -216,7 +218,11 @@ export function createEngine(options: EngineOptions) {
   ]);
   const runtime =
     options.runtime ??
-    (options.runtimeId === "codex" ? new CodexRuntime() : new ClaudeCodeRuntime());
+    (options.runtimeId === "codex"
+      ? new CodexRuntime()
+      : options.runtimeId === "pi"
+        ? new PiRuntime()
+        : new ClaudeCodeRuntime());
   const credentials = options.credentials ?? new LocalCredentialResolver();
   const observation: ExecutionObservation = {
     runtime: null,
@@ -439,7 +445,8 @@ export function createEngine(options: EngineOptions) {
     },
     runtime: wrapRuntime(runtime),
     healRuntime: wrapRuntime(healRuntime, false),
-    healModel: options.heal?.model,
+    model: options.model,
+    healModel: options.heal?.model ?? (options.heal?.runtime ? undefined : options.model),
     healModelAccess: healRuntime.id === "pi" ? "env" : modelAccess,
     principalId: options.principalId,
     store: classifying?.store ?? store,

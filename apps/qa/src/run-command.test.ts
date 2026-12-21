@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 import { LocalHostExecutor, type LocalHostStageHandle } from "./local-host-executor";
 import { afterEach, expect, it, vi } from "vitest";
 import { FakeExecutor, FakeStage, FakeClock, ScriptedRuntime } from "@corvo/qa-engine/testing";
-import { CodexRuntime } from "@corvo/qa-agents";
+import { CodexRuntime, PiRuntime } from "@corvo/qa-agents";
 import { runCommand } from "./run-command";
 import { openCommand } from "./open-command";
 import { FixedLeasePool } from "./adapters/fixed-lease-pool";
@@ -847,6 +847,63 @@ it("selects Codex and records its runtime without forwarding Claude credentials"
   expect(await readFile(join(root, "runs", run.run.id, "report.html"), "utf8")).toContain(
     '"runtime":"codex","modelAccess":"login"'
   );
+});
+
+it("selects Pi with an explicit model and OpenAI-compatible env credentials", async () => {
+  vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", "fake-claude-token");
+  vi.stubEnv("ANTHROPIC_AUTH_TOKEN", "");
+  vi.stubEnv("OPENAI_API_KEY", "fake-openai-key");
+  vi.stubEnv("OPENAI_BASE_URL", "https://gateway.example.test/v1");
+  const root = await fixture();
+  const scripted = new ScriptedRuntime([[{ kind: "turn_end", reason: "done" }]]);
+  const started = vi
+    .spyOn(PiRuntime.prototype, "start")
+    .mockImplementation((options) => scripted.start(options));
+  const lines: string[] = [];
+  expect(
+    await runCommand(
+      root,
+      { root, runtime: "pi", model: "Kimi-K3.1-Pro" },
+      {
+        executor: new FakeExecutor(),
+        connectStage: () => new FakeStage(undefined, [{ passed: true, evidence: {} }]),
+        output: (line) => lines.push(line),
+      }
+    )
+  ).toBe(0);
+  expect(started).toHaveBeenCalledOnce();
+  expect(scripted.starts[0].model).toBe("Kimi-K3.1-Pro");
+  expect(scripted.starts[0].access).toEqual({
+    mode: "env",
+    env: { OPENAI_API_KEY: "fake-openai-key", OPENAI_BASE_URL: "https://gateway.example.test/v1" },
+  });
+  expect(lines.join("\n")).toContain("pi Kimi-K3.1-Pro (env)");
+  expect(lines.join("\n")).not.toContain("fake-claude-token");
+  const [run] = await new FileRunStore(root).listRuns();
+  expect(run.run.metadata).toMatchObject({ runtime: "pi", modelAccess: "env" });
+});
+
+it.each([
+  [{ runtime: "pi" }, /--runtime pi requires --model/],
+  [{ model: "Kimi-K3.1-Pro" }, /--model requires --runtime pi/],
+  [{ runtime: "pi", model: "Kimi-K3.1-Pro", modelAccess: "login" }, /Pi supports env/],
+])("rejects invalid Pi options %o before provisioning", async (options, message) => {
+  vi.stubEnv("OPENAI_API_KEY", "fake-openai-key");
+  const root = await fixture();
+  const executor = new FakeExecutor();
+  await expect(runCommand(root, { root, ...options }, { executor })).rejects.toThrow(message);
+  expect(executor.provisions).toEqual([]);
+});
+
+it("requires a Pi API key before provisioning", async () => {
+  vi.stubEnv("OPENAI_API_KEY", "");
+  vi.stubEnv("ANTHROPIC_API_KEY", "");
+  const root = await fixture();
+  const executor = new FakeExecutor();
+  await expect(
+    runCommand(root, { root, runtime: "pi", model: "Kimi-K3.1-Pro" }, { executor })
+  ).rejects.toThrow(/OPENAI_API_KEY or ANTHROPIC_API_KEY/);
+  expect(executor.provisions).toEqual([]);
 });
 
 it("requires an explicit persistent projectId before provisioning", async () => {

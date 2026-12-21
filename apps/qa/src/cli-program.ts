@@ -82,7 +82,8 @@ export function createCli(
     .description("Run a flow or suite directory")
     .option("--root <directory>", ".qa configuration directory")
     .option("--target <name>", "Target from config.yaml", "local")
-    .option("--runtime <runtime>", "Agent runtime (claude-code|codex)", "claude-code")
+    .option("--runtime <runtime>", "Agent runtime (claude-code|codex|pi)", "claude-code")
+    .option("--model <id>", "Model for --runtime pi, as named by the OpenAI-compatible gateway")
     .option("--model-access <mode>", "Local login/env (default login) or remote personal/team")
     .option("--agent-at <placement>", "Agent placement (host|stage); CLI defaults to host")
     .option("--remote", "Queue a published flow ID on qa-server")
@@ -105,6 +106,8 @@ export function createCli(
       if (options.remote) {
         if (options.repeat !== undefined)
           throw new Error("--repeat requires local execution; --remote only queues a batch");
+        if (options.model !== undefined)
+          throw new Error("--model requires local execution with --runtime pi");
         if (options.executor !== "local-host")
           throw new Error("--executor cannot be combined with --remote");
         const remoteRun = overrides.remoteRun ?? (await commands()).remoteRunCommand;

@@ -56,6 +56,7 @@ export interface RunOptions {
   root?: string;
   target?: string;
   runtime?: string;
+  model?: string;
   modelAccess?: string;
   headed?: boolean;
   level?: string;
@@ -96,14 +97,26 @@ export async function runCommand(
     throw new Error("--executor must be local-host or e2b");
   const placement = options.executor === "e2b" ? "e2b" : "local-host";
   const notificationChannel = healNotificationChannel(process.env);
-  if (options.runtime && options.runtime !== "claude-code" && options.runtime !== "codex")
-    throw new Error("--runtime must be claude-code or codex");
-  const runtimeId = options.runtime === "codex" ? "codex" : "claude-code";
+  if (
+    options.runtime &&
+    options.runtime !== "claude-code" &&
+    options.runtime !== "codex" &&
+    options.runtime !== "pi"
+  )
+    throw new Error("--runtime must be claude-code, codex or pi");
+  const runtimeId =
+    options.runtime === "codex" || options.runtime === "pi" ? options.runtime : "claude-code";
+  const model = options.model?.trim() || undefined;
+  if (runtimeId === "pi" && !model) throw new Error("--runtime pi requires --model");
+  if (runtimeId !== "pi" && options.model !== undefined)
+    throw new Error("--model requires --runtime pi");
+  if (runtimeId === "pi" && options.modelAccess === "login")
+    throw new Error("Pi supports env model access only; omit --model-access or pass env");
   if (options.agentAt && options.agentAt !== "host" && options.agentAt !== "stage")
     throw new Error("--agent-at must be host or stage");
   if (options.modelAccess && options.modelAccess !== "login" && options.modelAccess !== "env")
     throw new Error("--model-access must be login or env");
-  const modelAccess = options.modelAccess === "env" ? "env" : "login";
+  const modelAccess = options.modelAccess === "env" || runtimeId === "pi" ? "env" : "login";
   const agentAt = selectAgentPlacement({
     stage: placement,
     origin: "cli",
@@ -118,13 +131,23 @@ export async function runCommand(
       ? {
           mode: "env" as const,
           env: Object.fromEntries(
-            ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"].flatMap((key) =>
-              process.env[key] ? [[key, process.env[key]!]] : []
-            )
+            (runtimeId === "pi"
+              ? ["OPENAI_API_KEY", "OPENAI_BASE_URL", "ANTHROPIC_API_KEY"]
+              : ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"]
+            ).flatMap((key) => (process.env[key] ? [[key, process.env[key]!]] : []))
           ),
         }
       : undefined;
   if (
+    runtimeId === "pi" &&
+    modelCredentials &&
+    !adapters.credentials &&
+    !modelCredentials.env.OPENAI_API_KEY &&
+    !modelCredentials.env.ANTHROPIC_API_KEY
+  )
+    throw new Error("--runtime pi requires OPENAI_API_KEY or ANTHROPIC_API_KEY");
+  if (
+    runtimeId !== "pi" &&
     modelCredentials &&
     !adapters.credentials &&
     !modelCredentials.env.ANTHROPIC_API_KEY &&
@@ -298,7 +321,7 @@ export async function runCommand(
   const batchId = `batch_${randomUUID()}`;
   const brief = { qaMd: await optionalText(join(root, "qa.md")), personas };
   output(
-    `${batchId} · ${plans.length} flow(s) · target ${targetName} · ${runtimeId} (${modelAccess === "login" ? "subscription login" : "env"}) · stage ${placement} · agent ${agentAt}`
+    `${batchId} · ${plans.length} flow(s) · target ${targetName} · ${runtimeId}${model ? ` ${model}` : ""} (${modelAccess === "login" ? "subscription login" : "env"}) · stage ${placement} · agent ${agentAt}`
   );
   const controller = new AbortController();
   const cancel = () => controller.abort(new Error("Run canceled"));
@@ -584,6 +607,7 @@ export async function runCommand(
         env,
         subscriptionToken,
         runtimeId,
+        ...(model && { model }),
         retries,
         level: options.level,
         runStore,
