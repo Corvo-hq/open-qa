@@ -1,10 +1,11 @@
-import { modelPresets } from "@corvo/qa-engine/model-settings";
+import { ModelConfigError, modelPresets } from "@corvo/qa-engine/model-settings";
 import { execFile } from "node:child_process";
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type { AgentStartOptions } from "@corvo/qa-engine";
+import { codexCommand } from "./command";
 import { readInheritedLogin } from "./credentials";
 import { checkWrapper, wrapperScript } from "./wrapper";
 
@@ -34,6 +35,39 @@ export interface EnvironmentOptions {
   killGraceMs: number;
 }
 
+async function bundledModels(
+  command: string,
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+  signal?: AbortSignal
+) {
+  const { stdout } = await promisify(execFile)(command, ["debug", "models", "--bundled"], {
+    cwd,
+    env,
+    signal,
+    timeout: 10_000,
+    maxBuffer: 8 * 1024 * 1024,
+  });
+  return (JSON.parse(stdout) as { models: Record<string, unknown>[] }).models;
+}
+
+// Discover the pinned binary's local catalog once for the selected suite, without reading a login.
+export async function validateCodexSubscriptionModels(requested: ReadonlySet<string>) {
+  if (!requested.size) return;
+  const home = await mkdtemp(join(tmpdir(), "open-qa-codex-catalog-"));
+  try {
+    const entries = await bundledModels(codexCommand(), home, { HOME: home, CODEX_HOME: home });
+    for (const model of requested) {
+      if (!entries.some((entry) => entry.slug === model))
+        throw new ModelConfigError(
+          `Model ${model} is not in the pinned Codex subscription catalog. Choose a bundled model or use API key authentication.`
+        );
+    }
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+}
+
 export async function prepareEnvironment(
   start: AgentStartOptions,
   options: EnvironmentOptions,
@@ -61,19 +95,8 @@ export async function prepareEnvironment(
     // Fail before installing credentials if the temp filesystem cannot execute the wrapper.
     await checkWrapper(wrapper, env, signal);
     // Catalog discovery runs without credentials or the developer's config.
-    const { stdout } = await promisify(execFile)(
-      options.command,
-      ["debug", "models", "--bundled"],
-      {
-        cwd,
-        env,
-        signal,
-        timeout: 10_000,
-        maxBuffer: 8 * 1024 * 1024,
-      }
-    );
+    const models = await bundledModels(options.command, cwd, env, signal);
     const model = start.model ?? (apiKey ? modelPresets.openai[0] : DEFAULT_CODEX_MODEL);
-    const models = (JSON.parse(stdout) as { models?: Record<string, unknown>[] }).models;
     const entry =
       models?.find((candidate) => candidate.slug === model) ??
       (apiKey && models?.find((candidate) => candidate.slug === DEFAULT_CODEX_MODEL));

@@ -2,14 +2,13 @@ import { parseEnv } from "node:util";
 import { open, constants } from "node:fs/promises";
 import { join } from "node:path";
 import {
+  ModelConfigError,
   modelSettingsSchema,
   validateModel,
   type ModelSettings,
 } from "@corvo/qa-engine/model-settings";
 import { hasCode } from "./adapters/local-files";
 import type { ModelAccess } from "@corvo/qa-engine";
-
-class EnvPermissionError extends Error {}
 
 export async function readModelEnv(root: string) {
   let file;
@@ -21,15 +20,15 @@ export async function readModelEnv(root: string) {
     const info = await file.stat();
     if (!info.isFile() || info.size > 65536) throw new Error();
     if (process.platform !== "win32" && info.mode & 0o077)
-      throw new EnvPermissionError(
+      throw new ModelConfigError(
         `Model credentials must be private; run chmod 600 ${JSON.stringify(join(root, ".env"))}`
       );
     return parseEnv(await file.readFile("utf8"));
   } catch (error) {
-    if (error instanceof EnvPermissionError) throw error;
+    if (error instanceof ModelConfigError) throw error;
     if (hasCode(error, "ENOENT")) return {};
-    // eslint-disable-next-line preserve-caught-error -- dotenv parser errors can include credential values.
-    throw new Error("Cannot read project .env");
+    // Parser errors may include credential values.
+    throw new ModelConfigError("Cannot read project .env. Use a regular file of at most 64 KiB.");
   } finally {
     await file?.close();
   }
@@ -47,7 +46,10 @@ export function resolveRunModel(
     model: env.QA_MODEL_ID || undefined,
     auth: env.QA_MODEL_AUTH || undefined,
   });
-  if (!stored.success) throw new Error("Invalid model settings in the environment");
+  if (!stored.success)
+    throw new ModelConfigError(
+      "Invalid model settings in the environment. Check QA_MODEL_PROVIDER, QA_MODEL_ID and QA_MODEL_AUTH."
+    );
   const provider = cli.runtime
     ? cli.runtime === "codex"
       ? "openai"
@@ -78,17 +80,24 @@ export function resolveRunModel(
     const gateway = cli.modelAccess === "env" && !settings?.keyEnv && provider === "anthropic";
     const token = gateway && env.ANTHROPIC_AUTH_TOKEN;
     if (!key?.trim() && !token && !injected)
-      throw new Error(
-        `Missing ${provider} API key. Set ${name} in ${envFile} or the process environment`
+      throw new ModelConfigError(
+        `Missing ${provider} API key. Set ${name} in ${envFile} or the process environment`,
+        settings?.keyEnv ? "modelSettings.keyEnv" : undefined
       );
     if (
       settings?.keyEnv &&
       key &&
       !(provider === "anthropic" ? /^sk-ant-api[\w-]+$/ : /^sk-(?!ant-)[\w-]+$/).test(key)
     )
-      throw new Error(`${name} (modelSettings.keyEnv) must contain a ${provider} API key`);
+      throw new ModelConfigError(
+        `${name} (modelSettings.keyEnv) must contain a ${provider} API key`,
+        "modelSettings.keyEnv"
+      );
     if (key?.startsWith("sk-") && key.startsWith("sk-ant-") !== (provider === "anthropic"))
-      throw new Error(`API key in ${name} does not match the ${provider} provider`);
+      throw new ModelConfigError(
+        `API key in ${name} does not match the ${provider} provider`,
+        settings?.keyEnv ? "modelSettings.keyEnv" : undefined
+      );
     modelCredentials = {
       mode: "env",
       env: {

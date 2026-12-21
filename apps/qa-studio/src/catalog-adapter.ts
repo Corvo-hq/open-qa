@@ -160,39 +160,54 @@ export class CatalogAdapter {
       return { ...metadata, completeness: "partial", kind: "error", code: "unavailable" };
     }
   }
+  private async modelRows(config: QaConfig): Promise<Setting[]> {
+    const local = await modelSummary(this.qaRoot).catch(() => undefined);
+    if (!local || ("invalid" in local && local.invalid)) {
+      const value = local
+        ? "Invalid model settings in .qa/.env"
+        : "Cannot read .qa/.env (expected a regular file of at most 64 KiB)";
+      return ["Model provider", "Model access", "Model"].map((label) => ({
+        label,
+        value,
+        source: ".qa/.env",
+      }));
+    }
+    const project = config.defaults?.modelSettings;
+    const provider = project?.provider ?? local.provider;
+    const auth = project?.auth ?? local.auth;
+    const model = project?.model ?? (provider === local.provider ? local.model : undefined);
+    return [
+      {
+        label: "Model provider",
+        value: provider === "openai" ? "OpenAI" : "Anthropic",
+        source: project?.provider
+          ? "config.yaml at defaults.modelSettings.provider"
+          : "Local model defaults",
+      },
+      {
+        label: "Model access",
+        value: auth === "api-key" ? "API key" : "Subscription login",
+        source: project?.auth
+          ? "config.yaml at defaults.modelSettings.auth"
+          : "Local model defaults",
+      },
+      {
+        label: "Model",
+        value: model ?? "Runtime default",
+        source: project?.model
+          ? "config.yaml at defaults.modelSettings.model"
+          : "Local model defaults",
+      },
+    ];
+  }
   async configuration(context: ReadContext): Promise<ReadResult<Configuration>> {
     return this.read(context, async () => {
       const config = await this.config();
       if (!config) return { state: "missing", settings: [], targets: [] };
-      const local = await modelSummary(this.qaRoot);
-      const project = config.defaults?.modelSettings;
-      const provider = project?.provider ?? local.provider;
-      const auth = project?.auth ?? local.auth;
-      const model = project?.model ?? (provider === local.provider ? local.model : undefined);
       return {
         state: "available",
         settings: [
-          {
-            label: "Model provider",
-            value: provider === "openai" ? "OpenAI" : "Anthropic",
-            source: project?.provider
-              ? "config.yaml at defaults.modelSettings.provider"
-              : "Local model defaults",
-          },
-          {
-            label: "Model access",
-            value: auth === "api-key" ? "API key" : "Subscription login",
-            source: project?.auth
-              ? "config.yaml at defaults.modelSettings.auth"
-              : "Local model defaults",
-          },
-          {
-            label: "Model",
-            value: model ?? "Runtime default",
-            source: project?.model
-              ? "config.yaml at defaults.modelSettings.model"
-              : "Local model defaults",
-          },
+          ...(await this.modelRows(config)),
           { label: "Project", value: this.projectId, source: "config.yaml at projectId" },
           {
             label: "Time zone",

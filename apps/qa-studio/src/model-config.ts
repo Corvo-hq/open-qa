@@ -5,7 +5,11 @@ import { open, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { isDeepStrictEqual, parseEnv } from "node:util";
 import { z } from "zod";
-import { modelSettingsSchema, validateModel } from "@corvo/qa-engine/model-settings";
+import {
+  modelMatchesProvider,
+  modelSettingsSchema,
+  validateModel,
+} from "@corvo/qa-engine/model-settings";
 import { assertDirectory, readSafeFile } from "./files.mjs";
 
 const settings = modelSettingsSchema
@@ -27,10 +31,13 @@ export async function modelSummary(root: string) {
     auth: env.QA_MODEL_AUTH || "subscription",
     model: env.QA_MODEL_ID || undefined,
   });
+  const invalid =
+    !parsed.success ||
+    (!!parsed.data.model && !modelMatchesProvider(parsed.data.provider, parsed.data.model));
   const mask = (key?: string) =>
     !key ? null : key.length < 12 ? "Configured" : "…" + key.slice(-4);
   return {
-    ...(parsed.success
+    ...(!invalid && parsed.success
       ? parsed.data
       : { provider: "anthropic", auth: "subscription", model: undefined, invalid: true }),
     masks: { anthropic: mask(env.ANTHROPIC_API_KEY), openai: mask(env.OPENAI_API_KEY) },
@@ -92,7 +99,12 @@ export async function saveModelConfig(root: string, input: unknown) {
       stdio: ["ignore", "ignore", "ignore", lock.fd],
       env: { PATH: "/usr/bin:/bin", NODE_ENV: "production" },
     });
-    const [code] = await once(child, "exit");
+    const [code] = await once(child, "exit").catch(() => {
+      throw new ModelSettingsError(
+        "Cannot start flock. Install util-linux with flock in /usr/bin or /bin.",
+        503
+      );
+    });
     if (code === 75)
       throw new ModelSettingsError("Another project write is in progress. Try again.", 409);
     if (code !== 0) throw new Error("Could not lock project directory");

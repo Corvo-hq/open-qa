@@ -12,7 +12,9 @@ export const judgeConfigSchema = z.strictObject({
   timeoutMs: z.number().int().min(1).max(300_000).default(60_000),
   // A proxy deployment alias, deliberately explicit for team calls.
   model: gatewayModelSchema.optional(),
-  localModel: modelIdSchema.optional(),
+  localModel: z
+    .strictObject({ anthropic: modelIdSchema.optional(), openai: modelIdSchema.optional() })
+    .optional(),
   screenshots: z.boolean().default(true),
 });
 export type JudgeConfig = z.input<typeof judgeConfigSchema>;

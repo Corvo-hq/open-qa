@@ -300,3 +300,31 @@ it.each(["", ", prodSafeOnly: false"])(
     }
   }
 );
+
+it.each([
+  ["linked", "Cannot read .qa/.env"],
+  ["invalid", "Invalid model settings in .qa/.env"],
+  ["mismatched", "Invalid model settings in .qa/.env"],
+])("retains project and target settings with a %s model environment", async (kind, message) => {
+  const { root, adapter } = await fixture(
+    "projectId: demo\ntimeZone: Asia/Taipei\ntargets: {local: {url: 'http://localhost', allow: [localhost]}}"
+  );
+  if (kind === "linked") await symlink("config.yaml", join(root, ".env"));
+  else if (kind === "mismatched")
+    await writeFile(join(root, ".env"), "QA_MODEL_PROVIDER=openai\nQA_MODEL_ID=opus");
+  else await writeFile(join(root, ".env"), "QA_MODEL_PROVIDER=SECRET_SENTINEL");
+  const result = await adapter.configuration(context);
+  expect(result.kind).toBe("success");
+  if (result.kind !== "success") throw new Error("Expected a configuration");
+  for (const label of ["Model provider", "Model access", "Model"])
+    expect(result.data.settings).toContainEqual({
+      label,
+      value: expect.stringContaining(message),
+      source: ".qa/.env",
+    });
+  expect(result.data.settings).toContainEqual(
+    expect.objectContaining({ label: "Time zone", value: "Asia/Taipei" })
+  );
+  expect(result.data.targets).toMatchObject([{ name: "local" }]);
+  expect(JSON.stringify(result)).not.toContain("SECRET_SENTINEL");
+});

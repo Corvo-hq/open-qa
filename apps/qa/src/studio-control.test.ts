@@ -1,5 +1,5 @@
 import { randomUUID, createHash } from "node:crypto";
-import { mkdtemp, writeFile, readFile, unlink, rm, symlink } from "node:fs/promises";
+import { chmod, mkdtemp, writeFile, readFile, unlink, rm, symlink } from "node:fs/promises";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -104,6 +104,48 @@ it("keeps the replacement owner's lock when an earlier worker exits", async () =
     await expect(readFile(lock)).rejects.toMatchObject({ code: "ENOENT" });
     await releaseNext();
   } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("returns safe, actionable model errors in the Studio review response", async () => {
+  const root = await mkdtemp(join(tmpdir(), "studio-model-review-"));
+  const studio = await listenStudio(root);
+  const flow =
+    "key: smoke\nname: Smoke\nstory: Read the page\nactors: {reader: {views: [web]}}\nviews: {web: {surface: web}}\nsteps: [{do: Read}]\n";
+  const source = "test.flow.yaml";
+  const review = {
+    action: "review",
+    project: "demo",
+    target: "local",
+    source,
+    flowId: createHash("sha256").update("smoke").digest("hex"),
+  };
+  const file = join(root, ".env");
+  try {
+    await writeFile(
+      join(root, "config.yaml"),
+      "projectId: demo\ntargets: {local: {url: 'http://localhost', allow: [localhost]}}\n"
+    );
+    await writeFile(
+      join(root, source),
+      flow + "modelSettings: {provider: openai, auth: api-key, keyEnv: QA_STUDIO_TEST_MISSING}\n"
+    );
+    expect((await post(studio.path, review)).data.error).toContain(
+      `Set QA_STUDIO_TEST_MISSING in ${file}`
+    );
+    await writeFile(join(root, source), flow + "modelSettings: {provider: openai, model: opus}\n");
+    expect((await post(studio.path, review)).data.error).toContain(
+      "does not belong to the openai provider"
+    );
+    await writeFile(file, "ANTHROPIC_API_KEY=synthetic-private-value");
+    await chmod(file, 0o644);
+    const denied = await post(studio.path, review);
+    expect(denied.status).toBe(400);
+    expect(denied.data.error).toContain("chmod 600");
+    expect(JSON.stringify(denied)).not.toContain("synthetic-private-value");
+  } finally {
+    await studio.close();
     await rm(root, { recursive: true, force: true });
   }
 });

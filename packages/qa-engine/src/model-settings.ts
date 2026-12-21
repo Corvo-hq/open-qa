@@ -3,7 +3,7 @@ import { z } from "zod";
 // Match provider prefixes with a payload, opaque legacy keys, or long key material.
 // Short hyphenated field names and bare format prefixes also appear in public metadata.
 export const providerKeyPattern =
-  /\bsk-(?:(?:ant-(?:api|oat)\d+-|proj-|svcacct-|admin-)[A-Za-z0-9_-]+|[A-Za-z0-9_-]{32,})/;
+  /(?:\b|(?<=\\[nrt]))sk-(?:(?:ant-(?:api|oat)\d+-|proj-|svcacct-|admin-)[A-Za-z0-9_-]+|[A-Za-z0-9_-]{32,})/;
 
 export const gatewayModelSchema = z
   .string()
@@ -30,6 +30,15 @@ export const modelSettingsSchema = z.strictObject({
     .optional(),
 });
 export type ModelSettings = z.infer<typeof modelSettingsSchema>;
+// Only safe configuration diagnostics from this class may be shown in Studio.
+export class ModelConfigError extends Error {
+  constructor(
+    message: string,
+    readonly field?: string
+  ) {
+    super(message);
+  }
+}
 export function validateModel(
   provider: ModelProvider,
   model?: string,
@@ -37,9 +46,16 @@ export function validateModel(
 ) {
   if (!model) return;
   if (!modelIdSchema.safeParse(model).success)
-    throw new Error(`Invalid model identifier in ${field}`);
+    throw new ModelConfigError(`Invalid model identifier in ${field}`, field);
+  if (!modelMatchesProvider(provider, model))
+    throw new ModelConfigError(
+      `${field} (${model}) does not belong to the ${provider} provider`,
+      field
+    );
+}
+
+export function modelMatchesProvider(provider: ModelProvider, model: string): boolean {
   const anthropic = /^(?:anthropic\/|claude(?:-|$)|sonnet$|opus$|haiku$)/i.test(model);
   const openai = /^(?:openai\/|gpt-|o[1-9](?:-|$)|chatgpt-|codex-|ft:gpt-)/i.test(model);
-  if ((provider === "openai" && anthropic) || (provider === "anthropic" && openai))
-    throw new Error(`${field} (${model}) does not belong to the ${provider} provider`);
+  return provider === "openai" ? !anthropic : !openai;
 }

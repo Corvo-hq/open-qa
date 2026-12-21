@@ -97,8 +97,11 @@ export class SecretRedactor {
       },
       finish: (): string => {
         suppressKeyTail = false;
-        const result =
-          pending.length < 4 && !this.contains(pending) ? pending : pending ? this.replacement : "";
+        const unfinishedSecret =
+          pending.length >= 4 &&
+          (this.forms.some((form) => form.startsWith(pending)) ||
+            /^sk-(?:[A-Za-z0-9_]+$|ant-|proj-|svcacct-|admin-)/.test(pending));
+        const result = unfinishedSecret || this.contains(pending) ? this.replacement : pending;
         pending = "";
         return result;
       },
@@ -108,7 +111,8 @@ export class SecretRedactor {
     // Only a proper prefix at the tail can continue in the next chunk. The body
     // uses the same bulk regex as text(), rather than checking every form per byte.
     const tailStart = (start: number): number => {
-      const keyTail = /\bs(?:k(?:-[A-Za-z0-9_-]*)?)?$/.exec(value);
+      // Hold a trailing raw escape until we know whether a key follows it.
+      const keyTail = /(?:(?:\b|(?<=\\[nrt]))s(?:k(?:-[A-Za-z0-9_-]*)?)?|\\[nrt]?)$/.exec(value);
       let end = keyTail && keyTail.index >= start ? keyTail.index : value.length;
       for (const form of this.forms) {
         let index = value.indexOf(form[0]!, Math.max(start, value.length - form.length + 1));

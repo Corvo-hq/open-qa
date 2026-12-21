@@ -1,6 +1,6 @@
 import { readModelEnv, resolveRunModel } from "./run-model";
 import { createHash } from "node:crypto";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { compile, isProtectedTarget, targetAllowsUrl } from "@corvo/qa-engine";
 import { loadConfig, loadFlowDocument, type LoadedFlow } from "./flow-loader";
 import { confirmRunEstimate } from "./budget-confirmation";
@@ -42,10 +42,16 @@ export async function reviewFlow(
   const doc = await loadFlowDocument(resolve(root, source), root);
   if (createHash("sha256").update(doc.flow.key).digest("hex") !== id)
     throw new StudioError("Configuration changed; review again.");
-  const { model, provider, auth } = resolveRunModel(doc.flow.modelSettings, {
-    ...(await readModelEnv(root)),
-    ...process.env,
-  });
+  const { model, provider, auth } = resolveRunModel(
+    doc.flow.modelSettings,
+    {
+      ...(await readModelEnv(root)),
+      ...process.env,
+    },
+    {},
+    false,
+    join(root, ".env")
+  );
   const plan = compile(doc.flow, undefined, { providers: doc.providers });
   const estimate: string[] = [];
   let prompt = "";

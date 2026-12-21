@@ -1,5 +1,6 @@
+import { validateCodexSubscriptionModels } from "@corvo/qa-agents";
 import { readModelEnv, resolveRunModel } from "./run-model";
-import { validateModel } from "@corvo/qa-engine/model-settings";
+import { ModelConfigError, validateModel } from "@corvo/qa-engine/model-settings";
 import { resolveAccessBinding } from "./access-binding";
 import { RunSetupError } from "./run-setup-error";
 import { isProtectedTarget } from "@corvo/qa-engine";
@@ -183,8 +184,8 @@ export async function runCommand(
       for (const role of ["judge", "reviewer", "classifier"] as const)
         validateModel(
           selection.provider,
-          config[role]?.localModel,
-          `config.yaml ${role}.localModel`
+          config[role]?.localModel?.[selection.provider],
+          `config.yaml ${role}.localModel.${selection.provider}`
         );
       const healRuntime = config.heal?.runtime ?? selection.runtimeId;
       if (selection.modelCredentials && healRuntime !== selection.runtimeId && healRuntime !== "pi")
@@ -197,7 +198,13 @@ export async function runCommand(
         if (!key && !adapters.credentials && !adapters.healRuntime)
           throw new Error(`Pi healing requires ${name} in .env or the process environment`);
         if (!(provider === "openai" && modelEnv.OPENAI_BASE_URL))
-          validateModel(provider, config.heal?.model, "config.yaml heal.model");
+          validateModel(
+            provider,
+            config.heal?.model,
+            provider === "openai"
+              ? "config.yaml heal.model (Pi selected OpenAI because OPENAI_API_KEY is set)"
+              : "config.yaml heal.model"
+          );
         healCredentials = {
           mode: "env" as const,
           env: {
@@ -209,22 +216,41 @@ export async function runCommand(
       } else {
         validateModel(
           healRuntime === "codex" ? "openai" : "anthropic",
-          config.heal?.model ?? (healRuntime === selection.runtimeId ? selection.model : undefined)
+          config.heal?.model ?? (healRuntime === selection.runtimeId ? selection.model : undefined),
+          "config.yaml heal.model"
         );
       }
       return { ...selection, agentAt, healCredentials };
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Invalid model configuration";
-      const field = message.includes("keyEnv") || message.includes("API key") ? "keyEnv" : "model";
+      if (!(error instanceof ModelConfigError) || !error.field?.startsWith("modelSettings."))
+        throw error;
       throw new Error(
         diagnostic(
-          { path: ["modelSettings", field], message: `Flow ${flow.key}: ${message}` },
+          { path: error.field.split("."), message: `Flow ${flow.key}: ${error.message}` },
           "model"
         ),
         { cause: error }
       );
     }
   });
+  const catalogModels = new Set<string>();
+  for (const selection of selections) {
+    if (selection.auth !== "subscription") continue;
+    if (selection.runtimeId === "codex" && !adapters.runtime) {
+      if (selection.model) catalogModels.add(selection.model);
+      for (const role of ["judge", "reviewer", "classifier"] as const) {
+        const model = config[role]?.localModel?.openai;
+        if (model) catalogModels.add(model);
+      }
+    }
+    if (
+      (config.heal?.runtime ?? selection.runtimeId) === "codex" &&
+      config.heal?.model &&
+      !adapters.healRuntime
+    )
+      catalogModels.add(config.heal.model);
+  }
+  await validateCodexSubscriptionModels(catalogModels);
   if (adapters.studio)
     adapters.studio.verify(
       config,

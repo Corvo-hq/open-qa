@@ -224,3 +224,19 @@ it("preserves all entries when credential-shaped field names collide with litera
   expect(r.contains("sk-proj-fixture_a")).toBe(true);
   expect(r.contains(".sk-fading-circle sk-xxxxxxxxxxxxxxxx")).toBe(false);
 });
+
+it("preserves a trailing CSS class and masks a provider key after a raw JSON escape", () => {
+  const redactor = new SecretRedactor();
+  for (const [source, expected] of [
+    ["spinner sk-fading-circle", "spinner sk-fading-circle"],
+    [String.raw`line\nsk-proj-synthetic`, String.raw`line\n[redacted]`],
+  ] as const) {
+    expect(redactor.text(source)).toBe(expected);
+    for (let split = 0; split <= source.length; split++) {
+      const stream = redactor.stream();
+      expect(
+        stream.push(source.slice(0, split)) + stream.push(source.slice(split)) + stream.finish()
+      ).toBe(expected);
+    }
+  }
+});

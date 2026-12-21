@@ -20,6 +20,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { FakeExecutor, FakeStage, FakeClock, ScriptedRuntime } from "@corvo/qa-engine/testing";
 import { CodexRuntime } from "@corvo/qa-agents";
 import { runCommand } from "./run-command";
+import { createCli } from "./cli-program";
 import { openCommand } from "./open-command";
 import { FixedLeasePool } from "./adapters/fixed-lease-pool";
 import { FileRunStore } from "./adapters/file-run-store";
@@ -1611,4 +1612,90 @@ it("runs with a flow-selected model and only its aliased API key, and redacts pe
   const store = new FileRunStore(root);
   const [run] = await store.listRuns();
   expect(JSON.stringify([lines, run, await store.readEvents(run.run.id)])).not.toContain(key);
+});
+
+it("applies run --model over the flow model and rejects incompatible and remote overrides before execution", async () => {
+  const root = await fixture();
+  const flow = join(root, "test.flow.yaml");
+  await appendFile(flow, "modelSettings: {provider: anthropic, model: sonnet}\n");
+  const executor = new FakeExecutor();
+  const runtime = new ScriptedRuntime([[{ kind: "turn_end", reason: "done" }]]);
+  const cli = () =>
+    createCli({
+      run: (path, options) =>
+        runCommand(path, options, {
+          executor,
+          runtime,
+          connectStage: () => new FakeStage(undefined, [{ passed: true, evidence: {} }]),
+          output: () => {},
+        }),
+    });
+  const args = ["node", "qa", "run", flow, "--root", root, "--model"];
+  await expect(cli().parseAsync([...args, "gpt-5.4"])).rejects.toThrow(
+    /^--model .* does not belong to the anthropic provider/
+  );
+  await expect(cli().parseAsync([...args, "opus", "--remote"])).rejects.toThrow(
+    "--model requires local execution"
+  );
+  expect(executor.handles).toHaveLength(0);
+  await cli().parseAsync([...args, "opus"]);
+  expect(runtime.starts[0].model).toBe("opus");
+});
+
+it("selects a role's model per provider and inherits the flow model when its entry is absent", async () => {
+  const root = await fixture();
+  await appendFile(
+    join(root, "config.yaml"),
+    "judge: {localModel: {anthropic: opus}, screenshots: false}\n"
+  );
+  const file = join(root, "test.flow.yaml");
+  const source = (await readFile(file, "utf8")).replace(
+    "    expect:",
+    "    judge: The page is ready\n    expect:"
+  );
+  await writeFile(file, source + "modelSettings: {provider: anthropic, model: sonnet}\n");
+  await writeFile(
+    join(root, "second.flow.yaml"),
+    source.replace("local.smoke", "other.smoke") +
+      "modelSettings: {provider: openai, model: gpt-5.4}\n"
+  );
+  const runtime = new ScriptedRuntime([[{ kind: "turn_end", reason: "done" }]]);
+  await runCommand(
+    root,
+    { root, retries: 0 },
+    {
+      runtime,
+      executor: new FakeExecutor(),
+      connectStage: () =>
+        Object.assign(new FakeStage(undefined, [{ passed: true, evidence: {} }]), {
+          captureEvidence: async () => ({
+            views: [{ view: "web", text: "Ready", truncated: false, unavailable: false }],
+          }),
+        }),
+      output: () => {},
+    }
+  );
+  expect(
+    runtime.starts
+      .filter((x) => x.actor === "judge")
+      .map((x) => x.model)
+      .sort()
+  ).toEqual(["gpt-5.4", "opus"]);
+});
+
+it("rejects a role model missing from the bundled subscription catalog before provisioning", async () => {
+  const root = await fixture();
+  await appendFile(
+    join(root, "config.yaml"),
+    "judge: {localModel: {openai: gpt-offline-test-missing}}\n"
+  );
+  await appendFile(
+    join(root, "test.flow.yaml"),
+    "modelSettings: {provider: openai, auth: subscription}\n"
+  );
+  const executor = new FakeExecutor();
+  await expect(runCommand(root, { root }, { executor })).rejects.toThrow(
+    "gpt-offline-test-missing is not in the pinned Codex subscription catalog"
+  );
+  expect(executor.handles).toHaveLength(0);
 });

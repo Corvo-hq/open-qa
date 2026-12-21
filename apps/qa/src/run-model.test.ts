@@ -91,18 +91,20 @@ it("registers an opaque gateway credential before any session starts but keeps i
   const redactor = new SecretRedactor();
   const url = "https://fixture.invalid";
   const token = "synthetic-gateway-credential";
+  const healToken = "synthetic-heal-credential";
   createEngine({
     root: "/unused",
     allowConsumerHooks: false,
     brief: { qaMd: "", personas: {} },
     target: { url },
     redactor,
+    healCredentials: { mode: "env", env: { OPENAI_API_KEY: healToken } },
     modelCredentials: {
       mode: "env",
       env: { ANTHROPIC_BASE_URL: url, ANTHROPIC_AUTH_TOKEN: token },
     },
   });
-  expect(redactor.text(url + " " + token)).toBe(url + " [redacted]");
+  expect(redactor.text([url, token, healToken].join(" "))).toBe(url + " [redacted] [redacted]");
 });
 it("allows ordinary sk labels in QA source and reads historical team deployment names", () => {
   expect(

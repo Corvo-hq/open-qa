@@ -227,6 +227,7 @@ export function createEngine(options: EngineOptions) {
   const runtime =
     options.runtime ??
     (options.runtimeId === "codex" ? new CodexRuntime() : new ClaudeCodeRuntime());
+  const provider = (options.runtimeId ?? runtime.id) === "codex" ? "openai" : "anthropic";
   const credentials = options.credentials ?? new LocalCredentialResolver();
   const observation: ExecutionObservation = {
     runtime: null,
@@ -385,7 +386,7 @@ export function createEngine(options: EngineOptions) {
               redactor,
               purpose: "classifier",
               model: options.classifierConfig?.model,
-              localModel: options.classifierConfig?.localModel ?? options.model,
+              localModel: options.classifierConfig?.localModel?.[provider] ?? options.model,
               subscriptionToken: options.subscriptionToken,
               localAccess: modelAccess === "env" ? options.modelCredentials : undefined,
               requireTeam: options.origin === "server",
@@ -395,7 +396,7 @@ export function createEngine(options: EngineOptions) {
               modelVersion:
                 options.origin === "server"
                   ? options.classifierConfig?.model
-                  : (options.classifierConfig?.localModel ?? options.model),
+                  : (options.classifierConfig?.localModel?.[provider] ?? options.model),
               scope,
               redactor,
             }
@@ -477,7 +478,7 @@ export function createEngine(options: EngineOptions) {
           runtime,
           redactor,
           model: options.judgeConfig?.model,
-          localModel: options.judgeConfig?.localModel ?? options.model,
+          localModel: options.judgeConfig?.localModel?.[provider] ?? options.model,
           subscriptionToken: options.subscriptionToken,
           localAccess: modelAccess === "env" ? options.modelCredentials : undefined,
           requireTeam: options.origin === "server",
@@ -495,7 +496,7 @@ export function createEngine(options: EngineOptions) {
           redactor,
           purpose: "reviewer",
           model: options.reviewerConfig?.model,
-          localModel: options.reviewerConfig?.localModel ?? options.model,
+          localModel: options.reviewerConfig?.localModel?.[provider] ?? options.model,
           subscriptionToken: options.subscriptionToken,
           localAccess: modelAccess === "env" ? options.modelCredentials : undefined,
           requireTeam: options.origin === "server",
