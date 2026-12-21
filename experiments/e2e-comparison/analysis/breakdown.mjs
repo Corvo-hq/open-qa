@@ -127,8 +127,8 @@ const lines = (dir) => {
   const ls = files.map((f) => readFileSync(f, "utf8").split("\n").filter((l) => l.trim()).length);
   return `${files.length} 支，中位 ${q(ls, 0.5)} 行（${Math.min(...ls)}–${Math.max(...ls)}）`;
 };
-out.push(`- L0：${lines("tests/playwright")}`);
-out.push(`- L1：${lines("tests/pw-agents")}`);
+for (const t of ["playwright", "playwright-kimi", "pw-agents", "pw-agents-healed"])
+  if (existsSync(join(ROOT, "tests", t))) out.push(`- ${NAME[t]}：${lines(`tests/${t}`)}`);
 out.push("- Midscene、Browser Use：直接吃需求原文，沒有另寫的測試碼", "");
 
 const md = out.join("\n");
