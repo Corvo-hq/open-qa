@@ -82,6 +82,7 @@ export function resolveTariffs(
 }
 
 export class BudgetError extends Error {}
+export class BudgetConfigurationError extends Error {}
 export class AttemptLedger {
   private readonly limit: bigint;
   private spent = 0n;
@@ -94,7 +95,7 @@ export class AttemptLedger {
   }
 
   private pending = 0n;
-  private changes = new EventTarget();
+  private readonly waiters = new Set<() => void>();
 
   async reserve(
     price: Tariff,
@@ -114,11 +115,15 @@ export class AttemptLedger {
       );
     const output = BigInt(price.output_cost_per_token);
     const wanted = Math.min(requested, price.max_output_tokens);
+    if (minimum > wanted)
+      throw new BudgetConfigurationError(
+        "The thinking budget requires a larger max_output_tokens and request output limit"
+      );
     const required = input + output * BigInt(minimum);
     while (true) {
       signal.throwIfAborted();
       const balance = this.limit - this.spent - this.held;
-      if (minimum > wanted || balance + this.pending < required) {
+      if (balance + this.pending < required) {
         this.blocked++;
         throw new BudgetError(
           "Attempt USD budget cannot cover input and minimum output (including thinking)"
@@ -126,7 +131,13 @@ export class AttemptLedger {
       }
       if (balance >= required) {
         const allowed =
-          output === 0n ? wanted : Math.min(wanted, Number((balance - input) / output));
+          output === 0n
+            ? wanted
+            : Math.min(
+                wanted,
+                Math.max(minimum, Number(this.limit / 4n / output)),
+                Number((balance - input) / output)
+              );
         const amount = input + output * BigInt(allowed);
         this.held += amount;
         this.pending += amount;
@@ -139,20 +150,21 @@ export class AttemptLedger {
             this.held -= amount;
             this.spent += cost;
           }
-          this.changes.dispatchEvent(new Event("change"));
+          for (const wake of this.waiters) wake();
         };
         return { allowed, settle: (cost: bigint) => finish(cost), unknown: () => finish() };
       }
       await new Promise<void>((resolve, reject) => {
         const wake = () => {
+          this.waiters.delete(wake);
           signal.removeEventListener("abort", abort);
           resolve();
         };
         const abort = () => {
-          this.changes.removeEventListener("change", wake);
+          this.waiters.delete(wake);
           reject(signal.reason);
         };
-        this.changes.addEventListener("change", wake, { once: true });
+        this.waiters.add(wake);
         signal.addEventListener("abort", abort, { once: true });
       });
     }

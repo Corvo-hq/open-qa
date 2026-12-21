@@ -64,7 +64,6 @@
     "@google-cloud/storage": "^8.4.0"
   },
   "devDependencies": {
-    "@anthropic-ai/claude-code": "2.1.353",
     "@cfworker/json-schema": "4.1.1",
     "@corvo/eslint-config": "workspace:*",
     "@corvo/tsconfig": "workspace:*",

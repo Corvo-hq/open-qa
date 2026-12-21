@@ -211,9 +211,6 @@ importers:
         specifier: "catalog:"
         version: 4.4.3
     devDependencies:
-      "@anthropic-ai/claude-code":
-        specifier: 2.1.353
-        version: 2.1.353
       "@cfworker/json-schema":
         specifier: 4.1.1
         version: 4.1.1
@@ -595,6 +592,11 @@ importers:
         specifier: "catalog:"
         version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@22.19.19)(happy-dom@20.14.6)(msw@2.14.2(@types/node@22.19.19)(typescript@6.0.3))(vite@8.0.10(@types/node@22.19.19)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.22.0)(yaml@2.9.1))
   packages/tsconfig: {}
+  testing/model-cli:
+    devDependencies:
+      "@anthropic-ai/claude-code":
+        specifier: 2.1.353
+        version: 2.1.353
 packages:
   "@anthropic-ai/claude-code-darwin-arm64@2.1.353":
     resolution: {integrity: sha512-o5vzf9VKgwPGl5M3l9OFogz26AI/xo+bL+jjc4WxizIz2wy/gGIojT3ea1nX3UaGDK9ay5Ul1G0pKhJ781eE1g==}

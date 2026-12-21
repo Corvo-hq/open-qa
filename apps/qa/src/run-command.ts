@@ -433,8 +433,6 @@ export async function runCommand(
         );
       if (subscriptionToken && index === 1)
         output("Using CLAUDE_CODE_OAUTH_TOKEN for subscription login");
-      if (plan.budget?.usd !== undefined && modelAccess === "login")
-        output("A USD limit does not apply to subscription model calls.");
       const context = { runtime: runtimeId, modelAccess, agentAt } as const;
       const reporter = new TerminalReporter(plan, output);
       const redactor = new SecretRedactor();

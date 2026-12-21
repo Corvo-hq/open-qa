@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { rename, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -122,6 +122,14 @@ it.each([
       );
       await commit();
       const current = await git("rev-parse", "HEAD");
+      // Every classifier Git command needs both variables, including rev-parse,
+      // status and the scoped ls-tree/diff reader. PATH alone cannot find this repo.
+      if (mode === "product-result") {
+        await rename(join(root, ".git"), join(root, "cache-git"));
+        vi.stubEnv("GIT_DIR", join(root, "cache-git"));
+        vi.stubEnv("GIT_WORK_TREE", root);
+        await writeFile(join(root, "cache-git/info/exclude"), "cache-git/\n");
+      }
       const predictions = new Map<string, Classification>();
       const classifications: ClassificationStore = {
         saveClassification: async (id, prediction) => {
@@ -328,6 +336,7 @@ it.each([
       });
       expect(await git("status", "--porcelain")).toBe("");
     } finally {
+      vi.unstubAllEnvs();
       await rm(root, { recursive: true, force: true });
     }
   }
@@ -378,6 +387,11 @@ async function verifyClassifierBudget(
   const budget = vi.fn();
   const calls: { actor: string; token: string; status: number }[] = [];
   const actor = engineOptions.runtime!;
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const persist = vi.fn(async () => {
+    throw new Error("synthetic write failure");
+  });
+  Object.assign(engineOptions.runStore!, { recordBudget: persist });
   try {
     const result = await createEngine({
       ...engineOptions,
@@ -417,6 +431,9 @@ async function verifyClassifierBudget(
         },
       },
     }).run({ ...plan, budget: { usd: 0.01, enforcement: "hard" } });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("Configure max_image_tokens"));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("Could not persist"));
+    expect(persist).toHaveBeenCalledTimes(2);
     expect(queries).toBe(1);
     expect(result.runs.map((run) => run.errorReason)).toEqual(["budget", undefined]);
     expect(result.runs.map((run) => run.verdict)).toEqual(["failed", "failed"]);
@@ -440,6 +457,7 @@ async function verifyClassifierBudget(
       ],
     ]);
   } finally {
+    warn.mockRestore();
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }

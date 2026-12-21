@@ -47,6 +47,7 @@ it("uses an explicit subscription token without inheriting host API credentials"
   vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-oat01-fake-ci-subscription");
   vi.stubEnv("ANTHROPIC_API_KEY", "fake-personal-api-key");
   const root = await fixture();
+  await appendFile(join(root, "test.flow.yaml"), "budget: { usd: 1 }\n");
   const lines: string[] = [];
   const runtime = new ScriptedRuntime([
     [
@@ -66,6 +67,7 @@ it("uses an explicit subscription token without inheriting host API credentials"
       }
     )
   ).toBe(0);
+  expect(lines.join("\n")).not.toContain("A USD limit");
   expect(lines.join("\n")).toContain("Using CLAUDE_CODE_OAUTH_TOKEN for subscription login");
   expect(lines.join("\n")).not.toContain("sk-ant-oat01-fake-ci-subscription");
   expect(runtime.starts[0].access).toEqual({
@@ -74,6 +76,7 @@ it("uses an explicit subscription token without inheriting host API credentials"
   });
   const store = new FileRunStore(root);
   const [run] = await store.listRuns();
+  expect(run.run.metadata).not.toHaveProperty("modelBudget");
   expect(JSON.stringify(run)).not.toContain("sk-ant-oat01");
   const events = await store.readEvents(run.run.id);
   expect(JSON.stringify(events)).toContain("Credential: [redacted]");

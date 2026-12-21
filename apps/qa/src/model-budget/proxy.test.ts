@@ -1,4 +1,5 @@
 import { createServer, type IncomingHttpHeaders, type ServerResponse } from "node:http";
+import { existsSync } from "node:fs";
 import { once } from "node:events";
 import { fileURLToPath } from "node:url";
 import { afterEach, expect, it, vi } from "vitest";
@@ -230,11 +231,23 @@ it("routes the pinned Codex actor with namespaced MCP tools through the Response
   const { startSmokeMcpServer } =
     await import("../../../../packages/qa-agents/scripts/smoke-mcp-server");
   const upstream = await startFakeResponses(
-    [{ kind: "message", text: "done" }],
+    [
+      {
+        kind: "call",
+        name: "read_screen",
+        namespace: "mcp__qa",
+        args: {},
+        encryptedReasoning: "opaque-fixture",
+      },
+      { kind: "message", text: "done" },
+    ],
     (auth) => auth === "Bearer " + key
   );
   closes.push(upstream.close);
-  const mcp = await startSmokeMcpServer("fake-mcp-token");
+  const mcp = await startSmokeMcpServer(
+    "fake-mcp-token",
+    "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAEElEQVR4nGNgGAWjYBTAAAADEAABPywr7AAAAABJRU5ErkJggg=="
+  );
   closes.push(mcp.close);
   const proxy = await startBudgetProxy(
     1,
@@ -253,6 +266,16 @@ it("routes the pinned Codex actor with namespaced MCP tools through the Response
   for await (const event of session.turn("Read the page", AbortSignal.timeout(10000)))
     events.push(event);
   expect(events.at(-1)).toMatchObject({ reason: "done" });
+  expect(mcp.calls).toEqual(["read_screen"]);
+  expect(upstream.requests[1]?.body.input).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ type: "reasoning", encrypted_content: "opaque-fixture" }),
+      expect.objectContaining({
+        type: "function_call_output",
+        output: expect.arrayContaining([expect.objectContaining({ type: "input_image" })]),
+      }),
+    ])
+  );
   expect(upstream.requests[0]?.body).toMatchObject({ max_output_tokens: 100 });
   expect(proxy.ledger.snapshot().reservedUsd).toBe(0);
 });
@@ -340,27 +363,53 @@ it.each(["header", "usage"])(
 
 it("bills a native Pi heal call to the same ledger as the actor", async () => {
   const { PiRuntime } = await import("@corvo/qa-agents");
-  const { proxy, calls, post } = await setup((_, res) => {
-    res.setHeader("content-type", "text/event-stream");
-    res.end(
-      'data: {"choices":[{"index":0,"delta":{"content":"fixed"},"finish_reason":null}]}\n\ndata: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":500,"completion_tokens":1}}\n\ndata: [DONE]\n\n'
-    );
-  });
+  const { startSmokeMcpServer } =
+    await import("../../../../packages/qa-agents/scripts/smoke-mcp-server");
+  const mcp = await startSmokeMcpServer("fixture-token");
+  closes.push(mcp.close);
+  const { proxy, calls } = await setup((_, res) => {
+    const tool = calls.length === 1;
+    const deltas = tool
+      ? [
+          {
+            tool_calls: [
+              {
+                index: 0,
+                id: "call_fixture",
+                type: "function",
+                function: { name: "mcp__qa__read_screen", arguments: "{}" },
+              },
+            ],
+          },
+        ]
+      : [{ content: "fixed" }];
+    const stream = [
+      ...deltas.map((delta) => ({ choices: [{ index: 0, delta, finish_reason: null }] })),
+      {
+        choices: [{ index: 0, delta: {}, finish_reason: tool ? "tool_calls" : "stop" }],
+        usage: { prompt_tokens: 500, completion_tokens: 1 },
+      },
+    ];
+    res
+      .writeHead(200, { "content-type": "text/event-stream" })
+      .end(stream.map((e) => "data: " + JSON.stringify(e) + "\n\n").join("") + "data: [DONE]\n\n");
+  }, 1);
   const session = await new PiRuntime().start({
     actor: "heal",
     system: "Fix the step",
     model: "fixture",
-    toolMode: "none",
-    mcp: { url: "", token: "" },
+
+    mcp: { url: mcp.url, token: "fixture-token" },
     access: proxy.access[0],
   });
   closes.push(() => session.close());
   const events = [];
   for await (const event of session.turn("Repair", AbortSignal.timeout(10000))) events.push(event);
   expect(events.at(-1)).toMatchObject({ reason: "done" });
-  expect(calls).toHaveLength(1);
-  expect(proxy.ledger.snapshot().spentUsd).toBe(0.003);
-  expect((await post()).status).toBe(402);
+  expect(calls).toHaveLength(2);
+  expect(JSON.stringify(calls[1]?.messages)).toContain(mcp.number);
+  expect(mcp.calls).toEqual(["read_screen"]);
+  expect(proxy.ledger.snapshot().spentUsd).toBe(0.006);
 });
 
 it("rejects a foreign token and never follows an upstream redirect", async () => {
@@ -581,9 +630,21 @@ it("reports tariff field and unit errors and accepts precision at $0.03 per mill
 
 it("runs native Claude Code against loopback Messages with its context edits and beta headers", async () => {
   const { ClaudeCodeRuntime } = await import("@corvo/qa-agents");
+  const { startSmokeMcpServer } =
+    await import("../../../../packages/qa-agents/scripts/smoke-mcp-server");
+  const mcp = await startSmokeMcpServer("fixture-token");
+  closes.push(mcp.close);
   const model = "claude-sonnet-4-6";
   const { proxy, calls, headers } = await setup(
     (_, res) => {
+      const tool = calls.length === 1;
+      if (
+        (calls.at(-1)?.thinking as { display?: string })?.display === "updates" &&
+        !headers.at(-1)?.["anthropic-beta"]?.includes("thinking-display-updates-2026-08-18")
+      ) {
+        res.writeHead(400).end();
+        return;
+      }
       const events = [
         {
           type: "message_start",
@@ -598,12 +659,24 @@ it("runs native Claude Code against loopback Messages with its context edits and
             usage: { input_tokens: 50, output_tokens: 0 },
           },
         },
-        { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
-        { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Done" } },
+        {
+          type: "content_block_start",
+          index: 0,
+          content_block: tool
+            ? { type: "tool_use", id: "toolu_fixture", name: "mcp__qa__read_screen", input: {} }
+            : { type: "text", text: "" },
+        },
+        {
+          type: "content_block_delta",
+          index: 0,
+          delta: tool
+            ? { type: "input_json_delta", partial_json: "{}" }
+            : { type: "text_delta", text: "Done" },
+        },
         { type: "content_block_stop", index: 0 },
         {
           type: "message_delta",
-          delta: { stop_reason: "end_turn", stop_sequence: null },
+          delta: { stop_reason: tool ? "tool_use" : "end_turn", stop_sequence: null },
           usage: { output_tokens: 1 },
         },
         { type: "message_stop" },
@@ -625,13 +698,15 @@ it("runs native Claude Code against loopback Messages with its context edits and
       max_output_tokens: 64_000,
     }
   );
-  const command = fileURLToPath(new URL("./testing/claude.mjs", import.meta.url));
+  const command = fileURLToPath(
+    new URL("../../../../testing/model-cli/claude.mjs", import.meta.url)
+  );
   const session = await new ClaudeCodeRuntime({ command }).start({
     actor: "judge",
     model,
     system: "Answer Done.",
-    toolMode: "none",
-    mcp: { url: "", token: "" },
+
+    mcp: { url: mcp.url, token: "fixture-token" },
     access: proxy.access[0],
   });
   closes.push(() => session.close());
@@ -639,37 +714,24 @@ it("runs native Claude Code against loopback Messages with its context edits and
   for await (const event of session.turn("Complete the check", AbortSignal.timeout(15_000)))
     events.push(event);
   expect(events.at(-1)).toMatchObject({ reason: "done" });
-  expect(calls).toHaveLength(1);
+  expect(calls).toHaveLength(2);
+  expect(JSON.stringify(calls[1]?.messages)).toContain(mcp.number);
+  expect(mcp.calls).toEqual(["read_screen"]);
   expect(headers[0]?.["anthropic-beta"]).toBeTruthy();
   expect(calls[0]?.context_management).toMatchObject({ edits: expect.any(Array) });
-  expect(proxy.ledger.snapshot()).toMatchObject({ spentUsd: 0.000165, reservedUsd: 0 });
+  expect(proxy.ledger.snapshot()).toMatchObject({ spentUsd: 0.00033, reservedUsd: 0 });
 });
 
-it("times out a waiting reservation without spending or reporting budget exhaustion", async () => {
-  const timeout = AbortSignal.timeout.bind(AbortSignal);
-  const timers = vi
-    .spyOn(AbortSignal, "timeout")
-    .mockImplementation((ms) => timeout(ms === 10_000 ? 75 : ms));
-  let ready!: (response: ServerResponse) => void;
-  const connected = new Promise<ServerResponse>((resolve) => {
-    ready = resolve;
-  });
-  try {
-    const { post, calls, proxy } = await setup((_, res) => ready(res));
-    const first = post();
-    const response = await connected;
-    const waiting = await post();
-    expect(waiting.status).toBe(503);
-    expect(waiting.headers.get("retry-after")).toBe("1");
-    expect(calls).toHaveLength(1);
-    expect(proxy.ledger.snapshot()).toMatchObject({ blockedRequests: 0, reservedUsd: 0.01 });
-    usage(response, 1, 1);
-    await first;
-  } finally {
-    timers.mockRestore();
-  }
+it("keeps Claude out of the installed product workspace bins", () => {
+  for (const relative of [
+    "../../../../node_modules/.bin/claude",
+    "../../../node_modules/.bin/claude",
+    "../../node_modules/.bin/claude",
+    "../../node_modules/.bin/claude.cmd",
+    "../../../../node_modules/.bin/claude.cmd",
+  ])
+    expect(existsSync(new URL(relative, import.meta.url))).toBe(false);
 });
-
 it("explains why HTTP to a non-loopback upstream is rejected", async () => {
   await expect(
     startBudgetProxy(1, tariffs(JSON.stringify([price])), [
@@ -724,4 +786,106 @@ it("charges tool-schema text in full even when it resembles an encoded image", a
     ).status
   ).toBe(400);
   expect(calls).toHaveLength(0);
+});
+
+it.each(["header", "usage", "stream"])(
+  "settles a low gateway %s fee at the token price",
+  async (source) => {
+    const { post, proxy } = await setup((_, res) => {
+      const usage = { input_tokens: 2000, output_tokens: 2, cost: 0 };
+      if (source === "stream")
+        res
+          .writeHead(200, { "content-type": "text/event-stream" })
+          .end(
+            "data: " + JSON.stringify({ type: "response.completed", response: { usage } }) + "\n\n"
+          );
+      else {
+        if (source === "header") res.setHeader("x-litellm-response-cost", "0");
+        res.end(JSON.stringify({ usage }));
+      }
+    });
+    expect((await (await post({ stream: source === "stream" })).text()).length).toBeGreaterThan(0);
+    expect(proxy.ledger.snapshot().spentUsd).toBe(0.01);
+    expect((await post()).status).toBe(402);
+  }
+);
+it("uses a cost-only gateway report when tokens are absent", async () => {
+  const { post, proxy } = await setup((_, res) =>
+    res.end(JSON.stringify({ usage: { cost: 0.003 } }))
+  );
+  expect((await post()).ok).toBe(true);
+  expect(proxy.ledger.snapshot().spentUsd).toBe(0.003);
+});
+it("retains starting cache usage through terminal nulls", async () => {
+  const { post, proxy } = await setup(
+    (_, res) =>
+      res.writeHead(200, { "content-type": "text/event-stream" }).end(
+        [
+          {
+            type: "message_start",
+            message: {
+              usage: { input_tokens: 250, cache_creation_input_tokens: 500, output_tokens: 0 },
+            },
+          },
+          {
+            type: "message_delta",
+            usage: { input_tokens: null, cache_creation_input_tokens: null, output_tokens: 1 },
+          },
+          { type: "message_stop" },
+        ]
+          .map((e) => "data: " + JSON.stringify(e) + "\n\n")
+          .join("")
+      ),
+    0.01,
+    { ...price, provider: "anthropic" }
+  );
+  expect(await (await post({ stream: true })).text()).toContain("message_stop");
+  expect(proxy.ledger.snapshot().spentUsd).toBe(0.004);
+});
+it("reports an incompatible thinking configuration without recording a budget denial", async () => {
+  const { post, calls, proxy } = await setup(() => {}, 100, { ...price, provider: "anthropic" });
+  const response = await post({
+    thinking: { type: "enabled", budget_tokens: 31999 },
+    max_tokens: 64000,
+  });
+  expect(response.status).toBe(400);
+  expect(await response.text()).toContain("max_output_tokens");
+  expect(calls).toHaveLength(0);
+  expect(proxy.ledger.snapshot().blockedRequests).toBe(0);
+});
+it("keeps capacity for another request after an uncertain 500", async () => {
+  const { post, proxy, calls } = await setup(
+    (_, res) => (calls.length === 1 ? res.writeHead(500).end() : usage(res, 1, 1)),
+    0.1
+  );
+  expect((await post()).status).toBe(500);
+  expect(calls[0]?.max_output_tokens).toBe(25);
+  expect((await post()).ok).toBe(true);
+  expect(proxy.ledger.snapshot()).toMatchObject({ reservedUsd: 0.033, spentUsd: 0.002 });
+});
+
+it("lets a dozen queued requests finish after a slow reservation settles", async () => {
+  const timeout = AbortSignal.timeout.bind(AbortSignal);
+  const shortWait = vi
+    .spyOn(AbortSignal, "timeout")
+    .mockImplementation((ms) => timeout(ms === 10000 ? 5 : ms));
+  let release!: (res: ServerResponse) => void;
+  const first = new Promise<ServerResponse>((resolve) => {
+    release = resolve;
+  });
+  const { post, proxy, calls } = await setup((_, res) =>
+    calls.length === 1 ? release(res) : usage(res, 0, 0)
+  );
+  try {
+    const reservations = vi.spyOn(proxy.ledger, "reserve");
+    const requests = Array.from({ length: 13 }, () => post());
+    const upstream = await first;
+    await expect.poll(() => reservations.mock.calls.length).toBe(13);
+    expect(calls).toHaveLength(1);
+    usage(upstream, 0, 0);
+    expect((await Promise.all(requests)).map((r) => r.status)).toEqual(Array(13).fill(200));
+    expect(proxy.ledger.snapshot().reservedUsd).toBe(0);
+  } finally {
+    shortWait.mockRestore();
+  }
 });

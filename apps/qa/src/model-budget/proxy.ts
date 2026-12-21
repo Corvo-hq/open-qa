@@ -5,7 +5,13 @@ import { z } from "zod";
 import type { ModelAccess } from "@corvo/qa-engine";
 import { loadPiPriceCatalog } from "@corvo/qa-agents";
 import { modelIdSchema } from "@corvo/qa-engine/model-settings";
-import { AttemptLedger, BudgetError, resolveTariffs, type tariffs } from "./ledger";
+import {
+  AttemptLedger,
+  BudgetError,
+  BudgetConfigurationError,
+  resolveTariffs,
+  type tariffs,
+} from "./ledger";
 import { inputBound } from "./input-bound";
 import { StreamingUsage, usageCost, type Route } from "./usage";
 
@@ -147,7 +153,7 @@ async function relay(
   if (!response.headers.get("content-type")?.includes("text/event-stream")) {
     const text = await bounded(response.body, touch);
     const body = JSON.parse(text);
-    if (body.usage) settle(body.usage);
+    settle(body.usage ?? {});
     res.setHeader("content-type", "application/json");
     res.end(text);
     return;
@@ -301,24 +307,7 @@ export async function openBudgetProxy(
     let reservation: Awaited<ReturnType<AttemptLedger["reserve"]>> | undefined;
     try {
       const signal = AbortSignal.any([disconnected.signal, lifetime.signal, idle.signal]);
-      const wait = AbortSignal.timeout(10_000);
-      try {
-        reservation = await ledger.reserve(
-          price,
-          requested,
-          bound,
-          minimum,
-          AbortSignal.any([signal, wait])
-        );
-      } catch (error) {
-        if (wait.aborted && !signal.aborted) {
-          res
-            .writeHead(503, { "retry-after": "1" })
-            .end("Timed out waiting for budget reservations");
-          return;
-        }
-        throw error;
-      }
+      reservation = await ledger.reserve(price, requested, bound, minimum, signal);
       if (signal.aborted || performance.now() >= expiresAt) {
         reservation.settle(0n);
         signal.throwIfAborted();
@@ -333,7 +322,7 @@ export async function openBudgetProxy(
           .split(",")
           .map((s) => s.trim())
           .filter((s) =>
-            /^(?:interleaved-thinking|context-management|fine-grained-tool-streaming|prompt-caching|claude-code|effort|structured-outputs|adaptive-thinking)-\d{4}-\d{2}-\d{2}$/.test(
+            /^(?:thinking-display-updates|interleaved-thinking|context-management|fine-grained-tool-streaming|prompt-caching|claude-code|effort|structured-outputs|adaptive-thinking)-\d{4}-\d{2}-\d{2}$/.test(
               s
             )
           );
@@ -352,17 +341,14 @@ export async function openBudgetProxy(
       // Only successful, non-streaming responses can attest to the final billed amount.
       // Stream headers precede generation and cannot attest to the final charge.
       const header = response.headers.get("x-litellm-response-cost");
-      if (
-        response.ok &&
-        header !== null &&
+      const headerUsd =
+        header?.trim() &&
         !body.stream &&
-        !response.headers.get("content-type")?.includes("text/event-stream")
-      ) {
-        const cost = Number(header);
-        const nano = Math.ceil(cost * 1e9);
-        if (header.trim() && Number.isSafeInteger(nano) && cost >= 0)
-          reservation.settle(BigInt(nano));
-      }
+        !response.headers.get("content-type")?.includes("text/event-stream") &&
+        Number.isSafeInteger(Math.ceil(Number(header) * 1e9)) &&
+        Number(header) >= 0
+          ? Number(header)
+          : undefined;
       if (!response.ok) {
         const rejected = [400, 401, 404, 429, 529].includes(response.status);
         if (rejected) reservation.settle(0n);
@@ -388,7 +374,10 @@ export async function openBudgetProxy(
         response,
         res,
         route,
-        (usage) => reservation!.settle(usageCost(route, usage, price)),
+        (usage) => {
+          if (headerUsd !== undefined || Object.keys(usage ?? {}).length)
+            reservation!.settle(usageCost(route, usage, price, headerUsd));
+        },
         signal,
         touch
       );
@@ -405,12 +394,18 @@ export async function openBudgetProxy(
         if (error instanceof BudgetError) onDenied?.(error.message);
         if (res.headersSent || res.destroyed) return res.destroy();
         const status =
-          error instanceof BudgetError ? 402 : error instanceof RequestError ? 400 : 502;
+          error instanceof BudgetError
+            ? 402
+            : error instanceof RequestError || error instanceof BudgetConfigurationError
+              ? 400
+              : 502;
         res.writeHead(status, { "content-type": "application/json" }).end(
           JSON.stringify({
             error: {
               message:
-                error instanceof BudgetError || error instanceof RequestError
+                error instanceof BudgetError ||
+                error instanceof RequestError ||
+                error instanceof BudgetConfigurationError
                   ? error.message
                   : "Budget proxy could not complete request",
             },

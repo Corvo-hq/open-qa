@@ -47,6 +47,7 @@ import { ClassifyingRuns, lastPassedDiff } from "./classify-runs";
 import { ModelClassifier } from "./classification-model";
 import { IndependentModelCaller } from "./independent-model";
 import { loadReplayImage } from "./replay-image";
+import { leaseChildEnvironment } from "./adapters/lease-transaction";
 import { runDirectory } from "./adapters/local-files";
 import { HookRegistry } from "./hooks/registry";
 import { readConsumerManifest } from "./hooks/consumer";
@@ -226,6 +227,18 @@ export async function preparePlanBudget(
           .join(", ") +
         ". Claude CLI aliases require a concrete model ID."
     );
+  for (const { provider, model } of roles.filter((r) =>
+    r.role === "judge"
+      ? options.judgeConfig?.screenshots !== false
+      : r.role === "reviewer" && options.reviewerConfig?.screenshots !== false
+  )) {
+    if (!prices.find((p) => p.provider === provider && p.model === model)?.max_image_tokens) {
+      console.warn(
+        `Configure max_image_tokens for ${model} to allow assessment screenshots in hard budget mode.`
+      );
+      break;
+    }
+  }
   return prepareBudgetRoutes(
     prices,
     heal ? [primary, heal] : [primary],
@@ -544,7 +557,9 @@ export function createEngine(options: EngineOptions) {
       const proxy = await openBudgetProxy(usd, scope.routes, onDenied);
       scope.attempts.set(id, { proxy, created: false });
       for (const access of proxy.access) redactor.add(modelSecrets(access));
-      return account.run({ ...scope, current: proxy }, run);
+      return leaseChildEnvironment.run({ PATH: process.env.PATH }, () =>
+        account.run({ ...scope, current: proxy }, run)
+      );
     },
     healBilling: healRuntime.id === "pi" ? "metered" : undefined,
     executor: {
@@ -684,7 +699,14 @@ export function createEngine(options: EngineOptions) {
         for (const [id, { proxy, created }] of attempts) {
           const summary = proxy.ledger.snapshot();
           options.onBudget?.(id, summary);
-          if (created) await physicalStore.recordBudget?.(id, summary);
+          if (created)
+            try {
+              await physicalStore.recordBudget?.(id, summary);
+            } catch {
+              console.warn(
+                `Could not persist the model budget for attempt ${id}; see the CLI summary.`
+              );
+            }
         }
       }
       for (const run of result.runs) {
