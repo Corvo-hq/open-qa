@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { inject, afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { JsonObject } from "@corvo/qa-engine/protocol";
 import { stageConfigSchema } from "./config";
 import { startStageServer, type RunningStage } from "./server";
@@ -80,7 +80,7 @@ beforeEach(async () => {
     if (req.url === "/network") {
       res.setHeader("content-type", "text/html");
       res.end(`<body><img src="http://localhost:${(fixture.address() as AddressInfo).port}/image"><iframe src="/chain"></iframe><script>
-      Promise.all(['POST','PUT','PATCH','DELETE'].map(method=>fetch('/mutate',{method}).catch(()=>{}))).then(()=>{const p=document.createElement('p');p.textContent='Requests settled';document.body.append(p)});
+      Promise.all(['HEAD','OPTIONS','POST','PUT','PATCH','DELETE'].map(method=>fetch('/mutate',{method}).catch(()=>{}))).then(()=>{const p=document.createElement('p');p.textContent='Requests settled';document.body.append(p)});
       new WebSocket('ws://127.0.0.1:${(fixture.address() as AddressInfo).port}/socket');
       const worker = new Worker('/worker.js'); worker.onmessage = event => {const p=document.createElement('p');p.textContent=event.data;document.body.append(p)};
       window.open('/popup-chain');
@@ -114,6 +114,7 @@ async function start(target = "dev") {
       port: 0,
       dir,
       page: {
+        isolation: inject("isolation"),
         target,
         allowedOrigins: [origin],
         timeoutMs: 5000,
@@ -150,7 +151,10 @@ async function open(extra: JsonObject = {}) {
   return response.json();
 }
 async function call(name: string, args: JsonObject = {}) {
-  const result = await client.callTool({ name, arguments: { view: "web", ...args } });
+  const result = await client.callTool({
+    name,
+    arguments: name === "view_list" ? {} : { view: "web", ...args },
+  });
   const content = result.content as Array<{ type: string; text?: string }>;
   return JSON.parse(content.find((item) => item.type === "text")!.text!) as {
     ok: boolean;
@@ -169,6 +173,15 @@ async function ref(name: string) {
 }
 
 describe("real page views and MCP tools", () => {
+  it("applies a per-view override without exposing it in actor tools", async () => {
+    await start();
+    const isolation = inject("isolation") === "context" ? "process" : "context";
+    expect(await open({ isolation })).toMatchObject({ isolation });
+    expect(stage.log.after(0).find((e) => e.kind === "view_opened")).toMatchObject({ isolation });
+    const listed = await call("view_list");
+    expect(listed.ok).toBe(true);
+    expect(JSON.stringify(listed.data)).not.toContain("isolation");
+  });
   it("completes a form using snapshots and refs, with semantic action evidence", async () => {
     await start();
     await open();

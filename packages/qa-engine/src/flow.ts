@@ -10,7 +10,12 @@ import {
 } from "./protocol/acceptance";
 import type { ProgramContext, ProgramRun } from "./program-flow";
 import { projectIdSchema, timeZoneSchema } from "./execution-snapshot";
-import { webDeviceSchema, webEvidenceParameters, webPopupSchema } from "./protocol/web";
+import {
+  browserIsolationSchema,
+  webDeviceSchema,
+  webEvidenceParameters,
+  webPopupSchema,
+} from "./protocol/web";
 import { quarantinePolicySchema } from "./flow-status";
 
 export const FLOW_SCHEMA_VERSION = 2;
@@ -174,6 +179,7 @@ const viewSchema = z.strictObject({
   start: text.optional(),
   chat: text.optional(),
   owner: text.optional(),
+  isolation: browserIsolationSchema.optional(),
   device: webDeviceSchema.optional(),
   popup: webPopupSchema.optional(),
 });

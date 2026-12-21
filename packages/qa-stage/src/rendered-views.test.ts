@@ -5,7 +5,7 @@ import { gunzipSync } from "node:zlib";
 import sharp from "sharp";
 import { replayEventSchema, replayIndexSchema } from "@corvo/qa-engine/protocol";
 import { offlinePlayer } from "./replay-test-player";
-import { afterEach, expect, it } from "vitest";
+import { inject, afterEach, expect, it } from "vitest";
 import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -27,6 +27,7 @@ async function fixture() {
       port: 0,
       ...TEST_TOKENS,
       page: {
+        isolation: inject("isolation"),
         target: "dev",
         allowedOrigins: ["http://127.0.0.1:1"],
         timeoutMs: 5000,

@@ -10,6 +10,8 @@ const size = z.strictObject({
   width: z.number().int().min(1).max(2560),
   height: z.number().int().min(1).max(2560),
 });
+export const browserCloseReasonSchema = z.enum(["context_close_timeout", "browser_disconnected"]);
+export const browserIsolationSchema = z.enum(["context", "process"]);
 const browser = z.literal("chromium", { error: "Only Chromium is supported for Web views" });
 const preset = z.enum(["desktop", "mobile"]);
 const locale = z

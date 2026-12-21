@@ -86,6 +86,7 @@ export class StageRecorder {
         const view = await stage.openView(request, signal);
         this.record({
           kind: "view_opened",
+          ...(view.isolation && { isolation: view.isolation }),
           by,
           actor: view.actor,
           view: view.view,
@@ -102,7 +103,12 @@ export class StageRecorder {
           this.recording.delete(closed.view);
           this.record({ kind: "record_stopped", by, view: closed.view, format: "rrweb", index });
         }
-        this.record({ kind: "view_closed", by, view: closed.view });
+        this.record({
+          kind: "view_closed",
+          by,
+          view: closed.view,
+          ...(closed.reason && { reason: closed.reason }),
+        });
         return closed;
       },
       expect: async (request, signal) => {

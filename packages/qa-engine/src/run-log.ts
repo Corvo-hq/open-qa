@@ -38,7 +38,7 @@ export class RunLog {
 
   private write(event: Omit<RunEvent, "seq">): void {
     const entry = parseRunEvent(
-      this.redactor.json({ ...event, seq: this.seq + 1, t: Math.max(this.t, event.t) }),
+      this.redactor.event({ ...event, seq: this.seq + 1, t: Math.max(this.t, event.t) }),
       "Run log"
     );
     // Reject invalid input before enqueuing it so cleanup can still persist a failed verdict.

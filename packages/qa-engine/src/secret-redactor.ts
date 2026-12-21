@@ -1,4 +1,5 @@
 import { actionTargetSchema, runPhaseSchema, verdictSchema } from "./protocol/common";
+import { browserCloseReasonSchema, browserIsolationSchema } from "./protocol/web";
 import { runEventSchema } from "./protocol/events";
 
 const REDACTED = "[redacted]";
@@ -120,6 +121,25 @@ export class SecretRedactor {
       }
     return { text: this.text(value.slice(0, end)), pending: value.slice(end) };
   }
+  // Only trusted event-log boundaries call this method. Tool data and nested
+  // objects always use ordinary recursive redaction, even if they look like events.
+  event<T extends { kind: string }>(event: T): T {
+    const masked = this.json(event);
+    if (
+      event.kind === "view_opened" &&
+      "isolation" in event &&
+      browserIsolationSchema.safeParse(event.isolation).success
+    )
+      return { ...masked, isolation: event.isolation };
+    if (
+      event.kind === "view_closed" &&
+      "reason" in event &&
+      browserCloseReasonSchema.safeParse(event.reason).success
+    )
+      return { ...masked, reason: event.reason };
+    return masked;
+  }
+
   json<T>(value: T): T {
     if (typeof value === "string") {
       const masked = this.text(value);

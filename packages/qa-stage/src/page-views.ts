@@ -1,7 +1,8 @@
+import { BrowserPool, type BrowserLease, type BrowserCloseReason } from "./browser-pool";
 import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { chromium, devices, type Browser, type BrowserContext, type Page } from "playwright";
+import { devices, type Browser, type BrowserContext, type Page } from "playwright";
 import sharp from "sharp";
 import type { ViewObservation } from "./surface-adapter";
 import { unsupportedWebStorage, observedWebDeviceSchema } from "@corvo/qa-engine/protocol";
@@ -38,24 +39,14 @@ import { RENDERED_PATH, renderContent } from "./rendered";
 export const MAX_PAGE_VIEWS_PER_ACTOR = 4;
 export const MAX_PAGE_VIEWS_PER_STAGE = 8;
 const MAX_DIAGNOSTIC_VIEWS = 16;
-export const BROWSER_ENVIRONMENT_KEYS = [
-  "PATH",
-  "HOME",
-  "TMPDIR",
-  "DISPLAY",
-  "XAUTHORITY",
-  "LANG",
-  "LD_LIBRARY_PATH",
-  "XDG_CONFIG_HOME",
-  "XDG_CACHE_HOME",
-  "XDG_RUNTIME_DIR",
-  "WAYLAND_DISPLAY",
-] as const;
+export { BROWSER_ENVIRONMENT_KEYS } from "./browser-pool";
 export const PAGE_VIEWPORT = { width: 1568, height: 980 };
 export interface PageView {
   info: OpenViewResponse;
   browser: Browser;
   context: BrowserContext;
+  close(): Promise<void>;
+  closeReason?: BrowserCloseReason;
   page: Page;
   emit: DriverContext["emit"];
   diagnostics: PageDiagnostics;
@@ -78,6 +69,10 @@ export class PageViews implements ViewDriver {
   private readonly evidenceViews: PageView[] = [];
   private readonly entries = new Map<string, PageView>();
   private readonly opening = new Map<string, string>();
+  private readonly pool = new BrowserPool((browser, reason) => {
+    for (const entry of this.entries.values())
+      if (entry.browser === browser) this.retire(entry, reason);
+  });
   private readonly launches = new Set<Promise<unknown>>();
   private readonly steps = new Map<string, string>();
   private readonly stateValues = new Set<string>();
@@ -144,10 +139,9 @@ export class PageViews implements ViewDriver {
           await this.closeChildren(entry, context);
           await this.lifecycle?.closing(view);
         } finally {
-          await entry.browser.close();
+          await entry.close();
         }
-        this.retire(entry);
-        return { view, closed: true };
+        return { view, closed: true, ...(entry.closeReason && { reason: entry.closeReason }) };
       },
     };
   }
@@ -165,20 +159,26 @@ export class PageViews implements ViewDriver {
   ): JsonObject[string] {
     return redactExpectEvidence(value, [...this.stateValues, ...secrets], options);
   }
-  private retire(entry: PageView) {
+  private retire(entry: PageView, reason?: BrowserCloseReason) {
     if (this.entries.get(entry.info.view) !== entry) return;
+    entry.closeReason = reason;
     this.entries.delete(entry.info.view);
     for (const child of this.entries.values())
-      if (child.owner === entry) void child.browser.close().catch(() => {});
+      if (child.owner === entry) void child.close().catch(() => {});
     try {
-      entry.emit({ kind: "view_closed", by: "conductor", view: entry.info.view });
+      entry.emit({
+        kind: "view_closed",
+        by: "conductor",
+        view: entry.info.view,
+        ...(reason && { reason }),
+      });
     } catch {
       // The server's event sink marks recording unhealthy. Never throw from
       // Playwright's disconnected event or leave a dead view occupying a slot.
     }
   }
   list(): OpenViewResponse[] {
-    return [...this.entries.values()].map(({ info, page }) => ({
+    return [...this.entries.values()].map(({ info: { isolation: _isolation, ...info }, page }) => ({
       ...info,
       viewport: { ...info.viewport! },
       url: page.url(),
@@ -253,20 +253,26 @@ export class PageViews implements ViewDriver {
       throw new StageError(400, "invalid_storage_state", "Invalid browser storage state");
     if (parsed?.data) this.rememberState(parsed.data);
     this.opening.set(request.view, request.actor);
-    let browser: Browser | undefined;
+    const isolation =
+      request.isolation ?? owner?.info.isolation ?? this.config.isolation ?? "process";
+    let lease: BrowserLease | undefined;
+    let context: BrowserContext | undefined;
+    let entry: PageView | undefined;
+    let closing: Promise<void> | undefined;
+    const dispose = async () => {
+      try {
+        if (context && lease)
+          await lease.closeContext(context, this.config.contextCloseTimeoutMs ?? 5000);
+      } finally {
+        if (entry) this.retire(entry);
+        await lease?.release();
+      }
+    };
+    const close = () => (closing ??= dispose());
+    const cancelOpen = () => void close().catch(() => {});
     try {
-      // One browser process per view gives headed views independent windows and
-      // prevents background-tab throttling. Only browser runtime env is inherited.
-      browser = await chromium.launch({
-        headless: !this.config.headed,
-        timeout: this.config.timeoutMs,
-        env: Object.fromEntries(
-          Object.entries(process.env).filter(
-            ([name, value]) =>
-              value !== undefined && (BROWSER_ENVIRONMENT_KEYS as readonly string[]).includes(name)
-          )
-        ) as Record<string, string>,
-      });
+      lease = await this.pool.acquire(isolation, this.config);
+      const { browser } = lease;
       driver.signal.throwIfAborted();
       const device = request.type === "page" ? request.device : undefined;
       const preset = device?.preset ?? "desktop";
@@ -275,7 +281,7 @@ export class PageViews implements ViewDriver {
       const hasTouch = device?.hasTouch ?? mobile?.hasTouch ?? false;
       const isMobile = device?.isMobile ?? mobile?.isMobile ?? false;
       const colorScheme = device?.colorScheme ?? "light";
-      const context = await browser.newContext({
+      context = await browser.newContext({
         viewport,
         userAgent: device?.userAgent ?? mobile?.userAgent,
         hasTouch,
@@ -287,6 +293,8 @@ export class PageViews implements ViewDriver {
         serviceWorkers: "block",
         acceptDownloads: false,
       });
+      driver.signal.throwIfAborted();
+      driver.signal.addEventListener("abort", cancelOpen, { once: true });
       context.setDefaultTimeout(this.config.timeoutMs);
       context.setDefaultNavigationTimeout(this.config.timeoutMs);
       const page = await context.newPage();
@@ -344,7 +352,8 @@ export class PageViews implements ViewDriver {
               }))),
             })
           : undefined;
-      const entry: PageView = {
+      entry = {
+        close,
         browser,
         context,
         page,
@@ -357,6 +366,7 @@ export class PageViews implements ViewDriver {
           ? { template: request.template, source: request.source, email: request.email }
           : {}),
         info: {
+          isolation,
           actor: request.actor,
           view: request.view,
           type: request.type,
@@ -379,6 +389,7 @@ export class PageViews implements ViewDriver {
       if (this.stopped || (owner && this.entries.get(owner.info.view) !== owner))
         throw new Error("View owner is closing");
       const info: OpenViewResponse = {
+        isolation,
         actor: request.actor,
         view: request.view,
         browser: `Chromium ${browser.version()}`,
@@ -393,6 +404,7 @@ export class PageViews implements ViewDriver {
       eventUrl.hash = "";
       driver.emit({
         kind: "view_opened",
+        isolation,
         by: "conductor",
         actor: info.actor,
         view: info.view,
@@ -402,15 +414,15 @@ export class PageViews implements ViewDriver {
       entry.info = info;
       this.opening.delete(request.view);
       this.entries.set(request.view, entry);
-      browser.on("disconnected", () => this.retire(entry));
-      if (!browser.isConnected()) this.retire(entry);
+      if (!browser.isConnected()) this.retire(entry, "browser_disconnected");
       return { ...info };
     } catch (error) {
-      await browser?.close();
+      await close();
       if (error instanceof StageError) throw error;
       // Playwright errors can embed storageState and call arguments.
       throw new StageError(500, "view_open_failed", "Could not open browser view");
     } finally {
+      driver.signal.removeEventListener("abort", cancelOpen);
       this.opening.delete(request.view);
     }
   }
@@ -471,15 +483,20 @@ export class PageViews implements ViewDriver {
   async close() {
     this.stopped = true;
     await Promise.allSettled([...this.launches]);
-    await Promise.all(
-      [...this.entries.values()].map(async ({ info, browser }) => {
-        try {
-          await this.lifecycle?.closing(info.view);
-        } finally {
-          await browser.close();
-        }
-      })
-    );
+    try {
+      const results = await Promise.allSettled(
+        [...this.entries.values()].map(async (entry) => {
+          try {
+            await this.lifecycle?.closing(entry.info.view);
+          } finally {
+            await entry.close();
+          }
+        })
+      );
+      for (const result of results) if (result.status === "rejected") throw result.reason;
+    } finally {
+      await this.pool.close();
+    }
     this.entries.clear();
   }
   async run<T>(
@@ -496,7 +513,7 @@ export class PageViews implements ViewDriver {
     const abort = (reason: "canceled" | "timeout") => {
       interrupted ??= reason;
       controller.abort();
-      closing ??= entry.browser.close();
+      closing ??= entry.close();
     };
     const cancel = () => abort("canceled");
     const timer = setTimeout(() => abort("timeout"), this.config.timeoutMs * 3);

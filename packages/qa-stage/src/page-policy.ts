@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { BrowserContext, Page } from "playwright";
-import { accessHeadersSchema, idSchema } from "@corvo/qa-engine/protocol";
+import { browserIsolationSchema, accessHeadersSchema, idSchema } from "@corvo/qa-engine/protocol";
 import { targetSchema, targetAllowsUrl } from "@corvo/qa-engine";
 import { StageError } from "./drivers";
 
@@ -26,6 +26,9 @@ export const pageConfigSchema = z
       })
       .optional(),
     accessHeaders: accessHeadersSchema.optional(),
+    isolation: browserIsolationSchema.optional(),
+    browserIdleMs: z.number().int().min(0).max(600000).optional(),
+    contextCloseTimeoutMs: z.number().int().positive().max(60000).optional(),
     headed: z.boolean().default(false),
     timeoutMs: z.number().int().min(100).max(60000).default(10000),
     permissions: z.record(idSchema, z.array(idSchema)).default({}),
@@ -93,7 +96,7 @@ export async function installPagePolicy(
         throw new Error("Unmanaged popup navigation");
       assertPageUrl(request.url(), config);
       if (request.isNavigationRequest()) assertWindowOrigin(request.url(), windowOrigins);
-      if (config.target === "prod" && !["GET", "HEAD", "OPTIONS"].includes(request.method())) {
+      if (config.target === "prod" && request.method() !== "GET") {
         await route.abort("blockedbyclient");
         return;
       }

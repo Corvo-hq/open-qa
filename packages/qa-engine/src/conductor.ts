@@ -831,6 +831,7 @@ class Attempt {
             {
               actor,
               view: id,
+              ...(spec.isolation && { isolation: spec.isolation }),
               type: "rendered",
               template: "telegram",
               telegram,
@@ -847,6 +848,7 @@ class Attempt {
             ? {
                 actor,
                 view: id,
+                ...(spec.isolation && { isolation: spec.isolation }),
                 type: "rendered",
                 template: "email",
                 email: { address: emailLease(this.leases, actor, this.marker) },
@@ -855,6 +857,7 @@ class Attempt {
               ? {
                   actor,
                   view: id,
+                  ...(spec.isolation && { isolation: spec.isolation }),
                   type: "rendered",
                   template: "chat",
                   source: { surface: "discord", channel: spec.chat! },
@@ -862,6 +865,7 @@ class Attempt {
               : {
                   actor,
                   view: id,
+                  ...(spec.isolation && { isolation: spec.isolation }),
                   type: "page",
                   url: new URL(spec.start ?? "/", this.deps.target.url).href,
                   ...(spec.device && { device: spec.device }),

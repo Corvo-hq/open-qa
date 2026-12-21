@@ -192,6 +192,9 @@ export class PageRecording implements PageViewLifecycle {
           view.bases.set(next, message.url ?? source.frame.url());
           view.manifest!.segments.push({
             document: next,
+            ...(entry.info.isolation !== view.manifest!.isolation && {
+              isolation: entry.info.isolation,
+            }),
             firstSeq: view.writer!.seq + 1,
             lastSeq: view.writer!.seq,
             missing: [],
@@ -273,6 +276,7 @@ export class PageRecording implements PageViewLifecycle {
     view.manifest ??= {
       view: view.entry.info.view,
       index: view.writer.path,
+      isolation: view.entry.info.isolation,
       browser: `Chromium ${view.entry.browser.version()}`,
       viewport: view.entry.info.viewport!,
       ...(view.entry.info.browserSettings && {
@@ -341,7 +345,7 @@ export class PageRecording implements PageViewLifecycle {
   private async bounded<T>(
     view: RecordingView,
     operation: Promise<T>,
-    closeBrowser = true
+    closeView = true
   ): Promise<T> {
     let timer: NodeJS.Timeout | undefined;
     try {
@@ -349,8 +353,7 @@ export class PageRecording implements PageViewLifecycle {
         operation,
         new Promise<never>((_, reject) => {
           timer = setTimeout(() => {
-            if (closeBrowser)
-              void view.entry.browser.close().catch((error: unknown) => this.warn(error));
+            if (closeView) void view.entry.close().catch((error: unknown) => this.warn(error));
             reject(new Error("Replay browser deadline exceeded"));
           }, 5000);
         }),

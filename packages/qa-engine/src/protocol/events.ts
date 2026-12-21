@@ -12,6 +12,7 @@ import {
   verdictSchema,
 } from "./common";
 
+import { browserCloseReasonSchema, browserIsolationSchema } from "./web";
 import { reviewerResultSchema } from "./reviewer";
 
 const context = {
@@ -107,12 +108,18 @@ export const runEventSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     ...context,
     kind: z.literal("view_opened"),
+    isolation: browserIsolationSchema.optional(),
     actor: idSchema,
     view: idSchema,
     type: z.enum(["page", "rendered"]),
     url: z.url(),
   }),
-  z.strictObject({ ...context, kind: z.literal("view_closed"), view: idSchema }),
+  z.strictObject({
+    ...context,
+    kind: z.literal("view_closed"),
+    view: idSchema,
+    reason: browserCloseReasonSchema.optional(),
+  }),
   z.strictObject({
     ...context,
     kind: z.literal("step_phase"),

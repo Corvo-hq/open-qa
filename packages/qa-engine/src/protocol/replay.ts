@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { observedWebDeviceSchema } from "./web";
+import { browserIsolationSchema, observedWebDeviceSchema } from "./web";
 import { idSchema, jsonObjectSchema, millisecondsSchema } from "./common";
 
 export const rrwebEventSchema = jsonObjectSchema.and(
@@ -99,7 +99,13 @@ const replayManifestV2Schema = replayManifestV1Schema.extend({
   schemaVersion: z.literal(2),
   views: z.array(
     replayManifestV1Schema.shape.views.element.extend({
+      isolation: browserIsolationSchema.optional(),
       browserSettings: observedWebDeviceSchema.optional(),
+      segments: z.array(
+        replayManifestV1Schema.shape.views.element.shape.segments.element.extend({
+          isolation: browserIsolationSchema.optional(),
+        })
+      ),
     })
   ),
 });

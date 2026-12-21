@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { inject, afterEach, beforeEach, expect, it, vi } from "vitest";
 import { FakeClock, FakeStage } from "@corvo/qa-engine/testing";
 import { chromium } from "playwright";
 import { PageViews, MAX_PAGE_VIEWS_PER_ACTOR, MAX_PAGE_VIEWS_PER_STAGE } from "./page-views";
@@ -34,7 +34,12 @@ afterEach(async () => {
 });
 function create(fallback?: PixelFallback) {
   pages = new PageViews(
-    pageConfigSchema.parse({ target: "dev", allowedOrigins: [origin], timeoutMs: 5000 }),
+    pageConfigSchema.parse({
+      isolation: inject("isolation"),
+      target: "dev",
+      allowedOrigins: [origin],
+      timeoutMs: 5000,
+    }),
     dir,
     ["alice", "bob", "charlie"],
     fallback
@@ -103,7 +108,7 @@ it("rejects duplicate opens and closes all isolated contexts on shutdown", async
   await pages.open({ ...request, actor: "bob", view: "other" }, context);
   const one = pages.entry("web");
   const two = pages.entry("other");
-  expect(one.browser).not.toBe(two.browser);
+  expect(one.browser === two.browser).toBe(inject("isolation") === "context");
   expect(one.context).not.toBe(two.context);
   await one.context.addCookies([{ name: "isolated", value: "yes", url: origin }]);
   expect(await two.context.cookies()).toEqual([]);
@@ -113,7 +118,7 @@ it("rejects duplicate opens and closes all isolated contexts on shutdown", async
   expect(pages.list()).toEqual([]);
 });
 
-it("terminates a hung browser before releasing a canceled operation", async () => {
+it("closes the affected context before releasing a canceled operation", async () => {
   const { context, request } = create();
   await pages.open(request, context);
   const controller = new AbortController();
@@ -130,7 +135,7 @@ it("terminates a hung browser before releasing a canceled operation", async () =
   await ready;
   controller.abort();
   await rejected;
-  expect(browser.isConnected()).toBe(false);
+  expect(browser.isConnected()).toBe(inject("isolation") === "context");
   expect(pages.list()).toEqual([]);
   pages.config.timeoutMs = 5000;
   await pages.open(request, context);
@@ -153,7 +158,7 @@ it("terminates a hung operation at its deadline", async () => {
   await expect(
     pages.run("web", { actor: "alice" }, (page) => page.evaluate(() => new Promise<void>(() => {})))
   ).rejects.toThrow();
-  expect(browser.isConnected()).toBe(false);
+  expect(browser.isConnected()).toBe(inject("isolation") === "context");
   expect(pages.list()).toEqual([]);
   pages.config.timeoutMs = 5000;
   await pages.open(request, context);
@@ -186,6 +191,7 @@ it("reserves both actor and stage capacity before concurrent launches and releas
   const pending = new Promise<void>((resolve) => {
     release = resolve;
   });
+  vi.stubEnv("QA_STAGE_CONFIG", "fake-stage-token");
   vi.stubEnv("NODE_EXTRA_CA_CERTS", "/private-ca.pem");
   vi.stubEnv("WAYLAND_DISPLAY", "test-wayland");
   vi.stubEnv("XDG_RUNTIME_DIR", "/test-runtime");
@@ -208,7 +214,10 @@ it("reserves both actor and stage capacity before concurrent launches and releas
   await expect(
     pages.open({ ...request, actor: "charlie", view: "excess-stage" }, context)
   ).rejects.toMatchObject({ code: "view_limit" });
-  expect(launch).toHaveBeenCalledTimes(MAX_PAGE_VIEWS_PER_STAGE);
+  expect(launch).toHaveBeenCalledTimes(
+    inject("isolation") === "context" ? 1 : MAX_PAGE_VIEWS_PER_STAGE
+  );
+  expect(launch.mock.calls[0]![0]!.env).not.toHaveProperty("QA_STAGE_CONFIG");
   expect(launch.mock.calls[0]![0]!.env).not.toHaveProperty("NODE_EXTRA_CA_CERTS");
   expect(launch.mock.calls[0]![0]!.env).toMatchObject({
     WAYLAND_DISPLAY: "test-wayland",
