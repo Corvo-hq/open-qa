@@ -52,6 +52,25 @@ standalone installed CLI project. `@corvo/qa`, `@corvo/qa-engine`, `open-qa` and
 first version remain owner decisions. Override imports/commands when packaging
 under different names; this example does not prescribe or change them.
 
+## Studio replay demo
+
+`replay-demo.ts` records a model-free, two-view run made for Studio's replay
+player: a visitor fills in a booking form (including a practice password) and an
+organizer refreshes the reservation list. Choose a new output directory, then
+open it in Studio:
+
+```bash
+pnpm --filter @corvo/qa exec tsx examples/local-web/replay-demo.ts "$HOME/.cache/open-qa-replay"
+pnpm qa studio --root "$HOME/.cache/open-qa-replay" --no-open
+```
+
+The player shows the cursor, an action label, a zoom toward the target and the
+agent's narration. A label shows typed text only when the recording shows that
+text in a plain field; password fields, sensitive field names, secrets and keys
+typed into an unknown target show `••••`. **Before and after** opens the action's
+stored screenshots. Those PNGs are not masked: they show the page exactly as it
+was captured, so share them only where the run itself may be shared.
+
 ## Recording and cleanup
 
 Both flows explicitly opt in with `record: [rrweb]`; use `record: []` for no

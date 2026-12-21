@@ -4,7 +4,12 @@ import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
 
 /** Local fake data only. Shared by the reader contract and browser verification. */
-export async function runFixture(root, id = "checkout", failureView = "web") {
+/**
+ * `extras.selfUpdate` adds a DOM update the page makes on its own while the agent waits.
+ * `extras.typing` adds three typed actions: plain text the recording shows, a password field with
+ * a plain name that rrweb recorded as asterisks, and keys sent without a known target.
+ */
+export async function runFixture(root, id = "checkout", failureView = "web", extras = {}) {
   const directory = join(root, "runs", id),
     stage = join(directory, "stage");
   await mkdir(join(stage, "views/web"), { recursive: true });
@@ -112,6 +117,19 @@ export async function runFixture(root, id = "checkout", failureView = "web") {
       },
     },
   ];
+  const mutation = (timestamp, value) => ({
+    type: 3,
+    timestamp,
+    data: { source: 0, texts: [{ id: 9, value }], attributes: [], removes: [], adds: [] },
+  });
+  if (extras.selfUpdate) records.push(mutation(118000, "Still checking stock"));
+  if (extras.typing)
+    records.push(
+      // Input can land well before the logged start: evidence capture adds to the logged time.
+      { type: 3, timestamp: 105100, data: { source: 5, id: 16, text: "Ada", isChecked: false } },
+      { type: 3, timestamp: 107050, data: { source: 5, id: 16, text: "******", isChecked: false } }
+    );
+  records.sort((a, b) => a.timestamp - b.timestamp);
   const rows = records.map((event, i) => ({
     seq: i + 1,
     t: event.timestamp - 100000,
@@ -209,6 +227,23 @@ export async function runFixture(root, id = "checkout", failureView = "web") {
       ok: true,
       ms: 250,
     },
+    ...(extras.typing
+      ? [6000, 7000, 8000].map((t, i) => ({
+          kind: "action",
+          by: "agent",
+          actor: "visitor",
+          step: "checkout",
+          view: "web",
+          t,
+          tool: i === 2 ? "screen_type" : "web_fill",
+          args: i === 2 ? { text: "hunter2" } : { ref: "e1", value: i ? "482913" : "Ada" },
+          ...(i < 2 && {
+            target: { layer: "semantic", role: "textbox", name: i ? "Code" : "Name" },
+          }),
+          ok: true,
+          ms: 100,
+        }))
+      : []),
     {
       kind: "console",
       by: "system",

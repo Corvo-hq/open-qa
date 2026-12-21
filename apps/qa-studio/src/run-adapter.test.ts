@@ -451,3 +451,46 @@ it("projects heal evidence and authorizes only referenced, bounded PNG screensho
   await symlink(join(root, "config.yaml"), join(stage, "shots/before.png"));
   await expect(adapter.shot(context, "heal", "3", "before")).rejects.toThrow();
 });
+
+it("checks idle time and typed text against what the recording shows", async () => {
+  const root = await mkdtemp(join(process.cwd(), ".next-run-test-"));
+  roots.push(root);
+  await writeFile(join(root, "config.yaml"), "projectId: fixture\n");
+  await runFixture(root, "plain");
+  await runFixture(root, "typed", "web", { selfUpdate: true, typing: true });
+  const adapter = new RunAdapter(root, "fixture"),
+    context = { principal: "local-owner", projectId: "fixture" } as const;
+  const plain = await adapter.detail(context, "plain");
+  if (plain.kind !== "success") throw new Error("detail failed");
+  // Idle from 4.4 s to 30.6 s and 32.4 s to 41.6 s, except where the recorded pointer moved
+  // (10 s), the viewport changed (38 s) and the page text changed (39 s).
+  const tail = [
+    { start: 32400, end: 37700 },
+    { start: 39300, end: 41600 },
+  ];
+  expect(plain.data.inactivity).toEqual([
+    { start: 4400, end: 9700 },
+    { start: 10300, end: 30600 },
+    ...tail,
+  ]);
+  const typed = await adapter.detail(context, "typed");
+  if (typed.kind !== "success") throw new Error("detail failed");
+  // The page rewrote its own text at 18 s while the agent waited: that is not thinking time.
+  // Typing into Name at 5.1 s also keeps the short gap before it at full speed.
+  expect(typed.data.inactivity).toEqual([
+    { start: 8400, end: 9700 },
+    { start: 10300, end: 17700 },
+    { start: 18300, end: 30600 },
+    ...tail,
+  ]);
+  // Shown: text the recording shows in a plain field. Masked: a password field named "Code"
+  // (rrweb recorded asterisks) and keys typed with no known target.
+  expect(
+    typed.data.actions?.filter((a) => a.kind === "type").map((a) => [a.name, a.label])
+  ).toEqual([
+    ["Name", 'Type "Ada"'],
+    ["Code", 'Type "••••"'],
+    [null, 'Type "••••"'],
+  ]);
+  expect(JSON.stringify(typed.data)).not.toMatch(/482913|hunter2/);
+});

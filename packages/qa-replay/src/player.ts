@@ -4,15 +4,49 @@
 import { Replayer } from "@rrweb/replay";
 import "@rrweb/replay/dist/style.css";
 import "./cursor.css";
+import { replayWindow, nativePointer, checkpointTimes, focusAt, type ReplayView } from "./index";
+import { actionMoment, maskTypedLabel, sensitiveField, type ReplayAction } from "./actions";
+import { cameraAt, cameraShots, shotAt, type Box, type CameraShot } from "./camera";
 import {
-  replayWindow,
-  replayCursorPoints,
-  checkpointTimes,
-  cursorAt,
-  CURSOR_PATH,
-  type CursorPoint,
-  type ReplayView,
-} from "./index";
+  cursorEffects,
+  cursorPosition,
+  cursorTrack,
+  EFFECT_MS,
+  type CursorTrack,
+  type TrackPoint,
+} from "./cursor";
+import { OVERLAY_DEFAULTS, paintOverlay, type OverlayFrame, type OverlayOptions } from "./overlay";
+
+const FOCUS_KINDS = new Set(["click", "dblclick", "drag", "type", "press", "select"]);
+const KEYBOARD_KINDS = new Set(["type", "press", "select"]);
+const INTERACTIVE =
+  "a,button,input,select,textarea,summary,label,img,svg,[role],[tabindex],[contenteditable],[onclick]";
+// Labels appear just before an action and stay as long as its click ring.
+const LABEL_LEAD_MS = 150;
+
+/** Recorded views carry actions; older bundles only carry semantic cursor points. */
+function viewActions(view: ReplayView): ReplayAction[] {
+  if (view.actions) return [...view.actions].sort((a, b) => a.start - b.start);
+  return (view.timeline?.cursors ?? []).map((p, i) => ({
+    seq: -(i + 1),
+    view: view.index.view,
+    step: null,
+    actor: null,
+    start: p.t,
+    end: p.t,
+    tool: p.click ? "web_click" : "web_point",
+    kind: p.click ? ("click" as const) : ("other" as const),
+    label: p.click ? "Click" : "",
+    point: { x: p.x, y: p.y },
+    to: null,
+    role: null,
+    name: null,
+    ok: true,
+    before: false,
+    after: false,
+    changed: null,
+  }));
+}
 
 export class ViewPlayer {
   private player?: Replayer;
@@ -26,20 +60,36 @@ export class ViewPlayer {
   private lastTime = 0;
   private continuous = false;
   private closed = false;
-  private readonly points: CursorPoint[];
   private animation = 0;
   private cursorTime = 0;
   private readonly checkpoints: number[];
   private cursorAtWallTime = 0;
-  private cursor?: HTMLElement;
+  private overlay?: HTMLElement;
+  private readonly actions: ReplayAction[];
+  private readonly track: CursorTrack;
+  private readonly focus: { t: number; id: number | null }[];
+  private readonly shots: CameraShot[];
+  private readonly boxes = new Map<number, Box | null>();
+  private options: OverlayOptions;
+  private refreshTimer?: ReturnType<typeof setTimeout>;
   constructor(
     private readonly root: HTMLElement,
     private readonly view: ReplayView,
     private readonly onViewport?: (width: number, height: number) => void,
-    private readonly onCursor?: (point: Omit<CursorPoint, "t">) => void,
-    previousCursor?: CursorPoint
+    private readonly onOverlay?: (frame: OverlayFrame) => void,
+    previousCursor?: TrackPoint,
+    options?: Partial<OverlayOptions>
   ) {
-    this.points = replayCursorPoints(view, previousCursor);
+    // The offline report draws inside the scaled wrapper and has no camera.
+    this.options = { ...OVERLAY_DEFAULTS, ...(onOverlay ? {} : { camera: false }), ...options };
+    this.actions = viewActions(view);
+    this.shots = cameraShots(this.actions);
+    const native = nativePointer(view);
+    this.focus = native.focus;
+    // The previous window's cursor only seeds a window with no pointer data of its own yet.
+    const seed =
+      previousCursor && !native.points.some((p) => p.t <= previousCursor.t) ? [previousCursor] : [];
+    this.track = cursorTrack([...seed, ...native.points], this.actions, native.presses);
     this.checkpoints = onViewport ? checkpointTimes(view) : [];
     if (!onViewport) {
       this.resize = new ResizeObserver(() => this.fit());
@@ -48,6 +98,7 @@ export class ViewPlayer {
   }
   seek(t: number, playing = false) {
     cancelAnimationFrame(this.animation);
+    clearTimeout(this.refreshTimer);
     this.frameSize.disconnect();
     this.resize?.observe(this.root);
     const timeline = this.view.timeline;
@@ -65,7 +116,7 @@ export class ViewPlayer {
     this.player?.destroy();
     this.player = undefined;
     this.root.replaceChildren();
-    this.cursor = undefined;
+    this.overlay = undefined;
     const events = replayWindow(this.view, t, playing, !!this.onViewport);
     if (events.length < 2) {
       this.root.textContent = "Waiting for recording";
@@ -132,26 +183,19 @@ export class ViewPlayer {
     if (wrapper) {
       for (const mouse of wrapper.querySelectorAll<HTMLElement>(".replayer-mouse"))
         mouse.style.visibility = "hidden";
-      if (!this.onCursor) {
-        this.cursor = document.createElement("div");
-        this.cursor.className = "open-qa-cursor";
-        const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-        svg.setAttribute("viewBox", "0 0 32 32");
-        const arrow = document.createElementNS(svg.namespaceURI, "path");
-        arrow.setAttribute("d", CURSOR_PATH);
-        svg.append(arrow);
-        this.cursor.append(svg);
-        this.cursor.setAttribute("aria-hidden", "true");
-        wrapper.append(this.cursor);
+      if (!this.onOverlay) {
+        this.overlay = document.createElement("div");
+        this.overlay.setAttribute("aria-hidden", "true");
+        wrapper.append(this.overlay);
       }
       this.updateCursorTime(t);
-      this.drawCursor(t);
+      this.draw(t);
+      // Embedded stylesheets can still move elements after the first paused frame.
+      if (!playing) this.refreshTimer = setTimeout(() => this.refresh(), 450);
       if (playing) {
         const draw = () => {
           if (!this.player) return;
-          this.drawCursor(
-            this.cursorTime + (performance.now() - this.cursorAtWallTime) * this.speed
-          );
+          this.draw(this.cursorTime + (performance.now() - this.cursorAtWallTime) * this.speed);
           this.animation = requestAnimationFrame(draw);
         };
         this.animation = requestAnimationFrame(draw);
@@ -186,22 +230,176 @@ export class ViewPlayer {
     // When rrweb finishes a chunk its clock stops. The run clock can continue quietly.
     const target = Math.min(t, this.lastTime);
     const rendered = Math.min(this.firstTime + this.player.getCurrentTime(), this.lastTime);
-    if (Math.abs(rendered - target) > 100) this.player.play(Math.max(0, target - this.firstTime));
+    // Compressed idle time plays fast; allow the clock the drift of one parent tick.
+    const tolerance = Math.max(100, 150 * this.speed);
+    if (Math.abs(rendered - target) > tolerance)
+      this.player.play(Math.max(0, target - this.firstTime));
   }
-  cursorBefore(t: number) {
-    return this.points.findLast((point) => point.t <= t);
+  /** Cursor position at t, to continue the motion in the next checkpoint's player. */
+  cursorBefore(t: number): TrackPoint | undefined {
+    const point = cursorPosition(this.track.points, t);
+    return point ? { t, ...point, source: "action" } : undefined;
+  }
+  setOptions(options: Partial<OverlayOptions>) {
+    this.options = { ...this.options, ...options };
+    this.refresh();
+  }
+  /** Draws the paused frame again, e.g. after stylesheets moved the page. */
+  refresh() {
+    this.boxes.clear();
+    if (this.player && !this.continuous) this.draw(this.cursorTime);
   }
   private updateCursorTime(t: number) {
     this.cursorTime = t;
     this.cursorAtWallTime = performance.now();
   }
-  private drawCursor(t: number) {
-    const point = cursorAt(this.points, t);
-    this.onCursor?.(point);
-    if (!this.cursor) return;
-    this.cursor.style.left = `${point.x}px`;
-    this.cursor.style.top = `${point.y}px`;
-    this.cursor.dataset.click = String(point.click);
+  /** Maps a recorded element's client rect into recorded viewport pixels. */
+  private viewportRect(element: Element): Box | null {
+    const surface = this.root.querySelector<HTMLElement>("[data-rrweb-surface]");
+    const rect = element.getBoundingClientRect();
+    if (!(rect.width > 0 && rect.height > 0)) return null;
+    if (!surface) return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+    const origin = surface.getBoundingClientRect();
+    const scale = surface.offsetWidth > 0 ? origin.width / surface.offsetWidth : 1;
+    if (!(scale > 0)) return null;
+    return {
+      x: (rect.x - origin.x) / scale,
+      y: (rect.y - origin.y) / scale,
+      width: rect.width / scale,
+      height: rect.height / scale,
+    };
+  }
+  private scope(): ParentNode | null {
+    const surface = this.root.querySelector<HTMLElement>("[data-rrweb-surface]");
+    if (surface?.shadowRoot) return surface.shadowRoot;
+    try {
+      return this.root.querySelector("iframe")?.contentDocument ?? null;
+    } catch {
+      return null;
+    }
+  }
+  /** The smallest interactive recorded element under an action point. */
+  private targetBox(action: ReplayAction): Box | null {
+    const point = action.point!;
+    const viewport = this.currentSize();
+    const scope = this.scope();
+    if (!scope) return null;
+    let best: Box | null = null;
+    const elements = scope.querySelectorAll(INTERACTIVE);
+    for (let i = 0; i < elements.length && i < 5000; i++) {
+      const box = this.viewportRect(elements[i]);
+      if (
+        !box ||
+        point.x < box.x - 2 ||
+        point.y < box.y - 2 ||
+        point.x > box.x + box.width + 2 ||
+        point.y > box.y + box.height + 2 ||
+        box.width * box.height > 0.4 * viewport.width * viewport.height
+      )
+        continue;
+      if (!best || box.width * box.height < best.width * best.height) best = box;
+    }
+    return best;
+  }
+  private boxFor(action: ReplayAction) {
+    if (!this.boxes.has(action.seq)) {
+      const box = this.player ? this.targetBox(action) : null;
+      // An empty DOM (still loading) is retried on the next frame.
+      if (box || this.scope()?.querySelector("body *")) this.boxes.set(action.seq, box);
+      return box;
+    }
+    return this.boxes.get(action.seq) ?? null;
+  }
+  /** The replayed element that has keyboard focus at t. */
+  private focusedElement(t: number): Element | null {
+    const id = focusAt(this.focus, t);
+    const node = id === null || !this.player ? null : this.player.getMirror().getNode(id);
+    return node && node.nodeType === 1 ? (node as Element) : null;
+  }
+  private focusBox(t: number): Box | null {
+    const element = this.focusedElement(t);
+    return element ? this.viewportRect(element) : null;
+  }
+  private currentSize() {
+    return this.sizes.findLast((s) => s.t <= this.cursorTime) ?? this.view.viewport;
+  }
+  /** The latest action whose label is still on screen at t; actions are sorted by start. */
+  private activeAction(t: number) {
+    let lo = 0,
+      hi = this.actions.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (this.actions[mid].start - LABEL_LEAD_MS <= t) lo = mid + 1;
+      else hi = mid;
+    }
+    // Labels last EFFECT_MS past the end, so only recent actions can still be showing.
+    for (let i = lo - 1; i >= 0 && i >= lo - 64; i--) {
+      const action = this.actions[i];
+      if (t < Math.max(action.end, actionMoment(action)) + EFFECT_MS) return action;
+    }
+    return undefined;
+  }
+  frameAt(t: number): OverlayFrame {
+    const viewport = this.currentSize();
+    const cursor = cursorPosition(this.track.points, t);
+    const effects = this.options.effects
+      ? cursorEffects(this.track, t)
+      : { ripples: [], drags: [], pressed: false };
+    let active = this.options.effects ? this.activeAction(t) : undefined;
+    let label: OverlayFrame["label"] = null;
+    let highlight: OverlayFrame["highlight"] = null;
+    if (active?.label && active.kind === "type") {
+      // The replayed field decides too: a password input is masked whatever the log says.
+      const field = this.focusedElement(t);
+      if (field && sensitiveField(field))
+        active = { ...active, label: maskTypedLabel(active.label) };
+    }
+    if (active?.label) {
+      if (active.point && cursor) label = { text: active.label, ...cursor, anchor: "cursor" };
+      else {
+        const focus = KEYBOARD_KINDS.has(active.kind) ? this.focusBox(t) : null;
+        label = focus
+          ? { text: active.label, x: focus.x, y: focus.y + focus.height, anchor: "focus" }
+          : cursor && !KEYBOARD_KINDS.has(active.kind)
+            ? { text: active.label, ...cursor, anchor: "cursor" }
+            : { text: active.label, x: 0, y: viewport.height, anchor: "corner" };
+      }
+    }
+    if (active?.point && FOCUS_KINDS.has(active.kind)) {
+      const box = this.boxFor(active);
+      const caption =
+        active.role && active.name
+          ? `${active.role} “${active.name}”`
+          : (active.name ?? active.role ?? null);
+      if (box) highlight = { ...box, caption };
+    }
+    let camera = { scale: 1, x: viewport.width / 2, y: viewport.height / 2 };
+    if (this.options.camera) {
+      // Only the shot on screen needs element boxes; shots were grouped once.
+      const boxes = new Map<number, Box>();
+      for (const action of shotAt(this.shots, t)?.actions ?? []) {
+        const box = this.boxFor(action as ReplayAction);
+        if (box) boxes.set(action.seq, box);
+      }
+      camera = cameraAt({ shots: this.shots }, t, viewport, boxes);
+    }
+    return {
+      cursor,
+      pressed: effects.pressed,
+      ripples: effects.ripples,
+      drags: effects.drags,
+      label,
+      highlight,
+      camera,
+    };
+  }
+  private draw(t: number) {
+    const frame = this.frameAt(t);
+    this.onOverlay?.(frame);
+    if (!this.overlay) return;
+    const wrapper = this.overlay.parentElement;
+    const scale = Number(wrapper?.style.getPropertyValue("--replay-display-scale")) || 1;
+    paintOverlay(this.overlay, frame, scale);
   }
   setSpeed(speed: number) {
     this.speed = speed;
@@ -235,6 +433,7 @@ export class ViewPlayer {
   }
   destroy() {
     cancelAnimationFrame(this.animation);
+    clearTimeout(this.refreshTimer);
     try {
       this.player?.destroy();
     } finally {

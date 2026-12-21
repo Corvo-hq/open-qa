@@ -259,7 +259,8 @@ try {
   };
   await page.setViewportSize({ width: 1280, height: 1000 });
   await visit("multi", "?t=18000");
-  await ready(1);
+  // Desktop focus keeps the other views mounted as live thumbnails.
+  await ready(4);
   const beforeDesktopIndexes = indexRequests.length;
   await page.getByRole("button", { name: "Compare views" }).click();
   await ready(4);
@@ -337,15 +338,15 @@ try {
       };
     });
   check(
-    "clicked arrow is 28–32 screen pixels in Compare",
-    arrow.width >= 28 && arrow.width <= 32.1
+    "clicked arrow is 24–28 screen pixels in Compare",
+    arrow.width >= 24 && arrow.width <= 28.1
   );
   check("clicked arrow tip stays on its recorded point", arrow.tipError < 0.1);
   check("cursor layer paints above the recording iframe", arrow.aboveRecording);
   await seek(3000);
   await ready(4);
   await page.getByRole("button", { name: "Focus view", exact: true }).click();
-  await ready(1);
+  await ready(4);
   await page.getByRole("button", { name: "Compare views", exact: true }).click();
   await page.waitForFunction(() => {
     const bar = document.querySelector('[aria-label="Playback controls"]').getBoundingClientRect();
@@ -454,6 +455,24 @@ try {
     );
   }
   await page.setViewportSize({ width: 1280, height: 1000 });
+  // Alice's and Bob's steps overlap and Bob's started later. Each view shows its own actor's
+  // step and narration, not the latest-started step.
+  for (const [view, step, said] of [
+    ["alice.web", "review-order", "Alice checks the order total."],
+    ["bob.web", "confirm-delivery", "Bob looks for the delivery note."],
+  ]) {
+    await visit("multi", `?t=4100&view=${view}`);
+    await ready(4);
+    await page.locator('button[aria-current="step"]').waitFor();
+    check(
+      `parallel step follows ${view}`,
+      (await page.locator('button[aria-current="step"]').innerText()).includes(step)
+    );
+    check(
+      `parallel narration follows ${view}`,
+      (await page.locator("[data-narration]").innerText()).includes(said)
+    );
+  }
   await visit("broken");
   await page.getByRole("button", { name: "Compare views" }).click();
   await page
@@ -463,10 +482,12 @@ try {
   await ready(3);
   check("corrupt view retains healthy players", frames().length === 3);
   const beforeBrokenPlayback = await clocks();
+  // The slider holds display time, which shortens idle stretches.
+  const brokenStart = Number(await page.locator("#playback-position").inputValue());
   await page.getByRole("button", { name: "Play", exact: true }).click();
   await page.waitForFunction(
     (before) => Number(document.querySelector("#playback-position").value) > before + 100,
-    18125
+    brokenStart
   );
   let afterBrokenPlayback;
   const clockDeadline = Date.now() + 5000;

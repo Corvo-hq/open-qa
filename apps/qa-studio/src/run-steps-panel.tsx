@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, Copy } from "lucide-react";
+import { ChevronDown, Copy, Images } from "lucide-react";
+import { actionMoment, type ReplayAction } from "@corvo/qa-replay";
 import { Button } from "@/ui/components/button";
 import { timeLabel } from "./run-time";
 import type { RunDetail } from "./run-types";
@@ -74,16 +75,71 @@ function StepDetails({ step }: { step: Step }) {
   );
 }
 
+function StepActions({
+  actions,
+  activeAction,
+  seekAction,
+  showEvidence,
+}: {
+  actions: readonly ReplayAction[];
+  activeAction: number | null;
+  seekAction: (action: ReplayAction) => void;
+  showEvidence: (action: ReplayAction) => void;
+}) {
+  if (!actions.length) return null;
+  return (
+    <ol aria-label="Actions in this step" className="border-hairline mx-2 mb-1 border-t pt-1">
+      {actions.slice(0, 100).map((action) => (
+        <li key={action.seq} className="flex min-w-0 items-center gap-1">
+          <button
+            type="button"
+            className="hover:bg-surface-3 aria-[current=true]:bg-surface-3 text-small flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-left md:min-h-9"
+            aria-current={action.seq === activeAction ? "true" : undefined}
+            onClick={() => seekAction(action)}
+          >
+            <span className="text-caption text-fg-2 tabular-nums">
+              {timeLabel(actionMoment(action))}
+            </span>
+            <span className="min-w-0 truncate">{action.label}</span>
+            {action.name && (
+              <span className="text-caption text-fg-2 min-w-0 truncate">{action.name}</span>
+            )}
+          </button>
+          {(action.before || action.after) && (
+            <button
+              type="button"
+              className="hover:bg-surface-3 text-fg-2 inline-flex size-11 shrink-0 items-center justify-center rounded-md md:size-9"
+              aria-label={`Before and after: ${action.label}`}
+              title="Compare before and after"
+              onClick={() => showEvidence(action)}
+            >
+              <Images className="size-4" aria-hidden="true" />
+            </button>
+          )}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 export function RunStepsPanel({
   data,
   currentIndex,
   playing,
   seekStep,
+  actions = [],
+  activeAction = null,
+  seekAction = () => {},
+  showEvidence = () => {},
 }: {
   data: RunDetail;
   currentIndex: number;
   playing: boolean;
   seekStep: (step: Step) => void;
+  actions?: readonly ReplayAction[];
+  activeAction?: number | null;
+  seekAction?: (action: ReplayAction) => void;
+  showEvidence?: (action: ReplayAction) => void;
 }) {
   const list = useRef<HTMLOListElement>(null);
   useEffect(() => {
@@ -212,6 +268,16 @@ export function RunStepsPanel({
                   )}
                 </span>
               </button>
+              {i === currentIndex && (
+                <StepActions
+                  actions={actions.filter(
+                    (a) => a.step === step.id && (!a.actor || a.actor === step.actor)
+                  )}
+                  activeAction={activeAction}
+                  seekAction={seekAction}
+                  showEvidence={showEvidence}
+                />
+              )}
               <StepDetails step={step} />
             </li>
           ))}
