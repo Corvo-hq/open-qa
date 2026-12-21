@@ -171,7 +171,7 @@ it("keeps useful pixels with a large editor, paint effects and opaque CSS images
   }
 });
 
-it("marks an otherwise identical frame unverified when style generation or the registry changes throughout capture", async () => {
+it("retries changed style generation but verifies a frame when newly registered values are absent", async () => {
   const browser = await chromium.launch();
   try {
     const page = await browser.newPage();
@@ -193,9 +193,9 @@ it("marks an otherwise identical frame unverified when style generation or the r
         return capture(options);
       });
       const shot = await maskedScreenshot(page);
-      expect(shot.masked, mode).toBe(false);
+      expect(shot.masked, mode).toBe(mode === "registry");
       expect(await sample(shot.buffer, 20, 20)).toEqual([0, 255, 0]);
-      expect(spy).toHaveBeenCalledTimes(2);
+      expect(spy).toHaveBeenCalledTimes(mode === "registry" ? 1 : 2);
       spy.mockRestore();
     }
   } finally {
