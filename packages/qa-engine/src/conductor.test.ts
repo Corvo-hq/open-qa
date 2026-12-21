@@ -2009,6 +2009,14 @@ describe("runFlow with several lanes", () => {
         ],
       }
     );
+    expect(
+      events(f.store, "run-1").find((event) => event.kind === "lease_requested")
+    ).toMatchObject({
+      resources: [
+        { actor: "alice", kind: "named", count: 1, resource: "alice-account", step: "a" },
+        { actor: "bob", kind: "named", count: 1, resource: "bob-account", step: "b" },
+      ],
+    });
   });
 
   it("starts a step after another lane's step it names in after", async () => {
@@ -2501,6 +2509,109 @@ describe("typed leases and run markers", () => {
       }
     );
     expect(release).toHaveBeenCalledOnce();
+  });
+
+  it("records what a run waits for before it asks the pool, without any value", async () => {
+    let grant = (_lease: Lease) => {};
+    const f = setup({
+      flow: {
+        lease: "app-user+app-user",
+        actors: { visitor: { views: ["web"], lease: "app-user" } },
+        steps: [{ id: "mark", do: "Open the page" }],
+      },
+      deps: {
+        leases: {
+          acquire: (spec) => {
+            // The request is already in the log when the pool is asked.
+            return new Promise<Lease>((resolve) => {
+              grant = () =>
+                resolve({
+                  id: "lease-1",
+                  runId: spec.runId,
+                  actor: spec.actor,
+                  resources: {},
+                  allocations: [],
+                });
+            });
+          },
+          release: async () => {},
+        },
+      },
+    });
+    const running = runFlow(f.plan, f.deps);
+    await vi.waitFor(() =>
+      expect(events(f.store, "run-1").at(-1)).toMatchObject({ kind: "lease_requested" })
+    );
+    const waiting = events(f.store, "run-1");
+    expect(waiting.at(-1)).toMatchObject({
+      by: "conductor",
+      resources: [
+        // The actor's own request names its first step; a flow-level lease belongs to no step.
+        { actor: "visitor", kind: "app-user", count: 1, step: "mark" },
+        { actor: "$flow", kind: "app-user", count: 2 },
+      ],
+    });
+    expect(waiting.filter((event) => event.kind === "run_phase").at(-1)).toMatchObject({
+      phase: "leasing",
+    });
+    grant({} as Lease);
+    await running;
+    expect(
+      events(f.store, "run-1")
+        .filter((event) => event.kind.startsWith("lease_"))
+        .map((event) => event.kind)
+    ).toEqual(["lease_requested", "lease_acquired"]);
+  });
+
+  it("records no request for a flow without leases", async () => {
+    const f = setup({ flow: { actors: { visitor: { views: ["web"] } } } });
+    await runFlow(f.plan, f.deps);
+    expect(events(f.store, "run-1").filter((event) => event.kind.startsWith("lease_"))).toEqual([]);
+  });
+
+  it.each([
+    ["lease-timeout: unavailable", "timeout"],
+    ["Insufficient QA pool capacity for app-user", "error"],
+  ])("ends the wait when the pool rejects it: %s", async (text, reason) => {
+    const f = setup({
+      flow: { lease: "app-user" },
+      deps: {
+        leases: {
+          acquire: async () => {
+            throw new Error(text);
+          },
+          release: async () => {},
+        },
+        // A secret equal to the reason must not make the event invalid.
+        secrets: [reason],
+      },
+    });
+    await runFlow(f.plan, f.deps);
+    const ended = events(f.store, "run-1").filter((event) => event.kind === "lease_failed");
+    expect(ended).toMatchObject([{ reason }]);
+    expect(JSON.stringify(ended)).not.toContain("unavailable");
+  });
+
+  it("ends the wait as canceled when the run is canceled", async () => {
+    const controller = new AbortController();
+    const f = setup({
+      flow: { lease: "app-user" },
+      deps: {
+        leases: {
+          acquire: (_spec, signal) =>
+            new Promise<Lease>((_resolve, reject) => {
+              signal!.addEventListener("abort", () => reject(signal!.reason as Error));
+              setTimeout(() => controller.abort(), 0);
+            }),
+          release: async () => {},
+        },
+      },
+    });
+    const result = await runFlow(f.plan, f.deps, controller.signal);
+    expect(result.verdict).toBe("canceled");
+    expect(events(f.store, "run-1").find((event) => event.kind === "lease_failed")).toMatchObject({
+      reason: "canceled",
+    });
   });
 
   it("records lease-timeout as an error without retry or starting setup", async () => {

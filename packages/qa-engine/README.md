@@ -275,7 +275,7 @@ successful. This acknowledgement is independent of final persistence: a later wr
 failure cannot turn failed cleanup into successful cleanup or discard successful
 cleanup evidence. It does not assert that the run result was stored.
 
-`buildAgentSystem` combines the QA role, `qa.md`, the flow's name and story, the actor and its persona; hooks and their results never enter it. Each turn carries only the current step. Hook params and step strings resolve `{{vars.*}}`, `{{run.marker}}` and public `{{lease.*}}` fields. The first `run_phase` records the marker; `lease_acquired` records public resource identities without credential values. A fresh retry receives a fresh marker.
+`buildAgentSystem` combines the QA role, `qa.md`, the flow's name and story, the actor and its persona; hooks and their results never enter it. Each turn carries only the current step. Hook params and step strings resolve `{{vars.*}}`, `{{run.marker}}` and public `{{lease.*}}` fields. The first `run_phase` records the marker; `lease_requested` records what the run waits for (actor, resource kind, count, a named resource's ID and the actor's first step) before the pool is asked, and the wait ends with `lease_acquired`, which records public resource identities without credential values, or `lease_failed` with `timeout`, `budget`, `canceled` or `error`. A fresh retry receives a fresh marker.
 
 | Situation                                                                                         | Step                    | Verdict                 | Retry                       |
 | ------------------------------------------------------------------------------------------------- | ----------------------- | ----------------------- | --------------------------- |

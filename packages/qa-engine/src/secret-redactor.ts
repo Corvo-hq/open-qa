@@ -1,6 +1,6 @@
 import { actionTargetSchema, runPhaseSchema, verdictSchema } from "./protocol/common";
 import { browserCloseReasonSchema, browserIsolationSchema } from "./protocol/web";
-import { runEventSchema } from "./protocol/events";
+import { leaseFailureSchema, runEventSchema } from "./protocol/events";
 
 const REDACTED = "[redacted]";
 const PROTOCOL_FIELDS = new Map<string, ReadonlySet<string>>([
@@ -135,6 +135,12 @@ export class SecretRedactor {
       event.kind === "view_closed" &&
       "reason" in event &&
       browserCloseReasonSchema.safeParse(event.reason).success
+    )
+      return { ...masked, reason: event.reason };
+    if (
+      event.kind === "lease_failed" &&
+      "reason" in event &&
+      leaseFailureSchema.safeParse(event.reason).success
     )
       return { ...masked, reason: event.reason };
     return masked;
