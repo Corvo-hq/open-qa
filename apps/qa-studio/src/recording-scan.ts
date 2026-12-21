@@ -24,7 +24,7 @@ export type BlockSummary = {
    * Digests of page addresses from rrweb Meta rows, when the player shows them; a new address means
    * the page navigated.
    */
-  pages: { t: number; href: string }[];
+  pages: { seq: number; t: number; href: string }[];
   /** In stage time, like the stage's own record of the actions these are compared with. */
   keys: KeyEvent[];
   /** When `keys` reached its limit and stopped; null when it holds everything. */
@@ -87,7 +87,7 @@ export function summarizeRows(
     const shown = recordingTime(index, { seq, t, timestamp: row.event.timestamp });
     const data = record(row.event.data);
     if (row.event.type === 4 && data && typeof data.href === "string")
-      summary.pages.push({ t: shown, href: digest(data.href) });
+      summary.pages.push({ seq, t: shown, href: digest(data.href) });
     if (row.event.type === 2) {
       add({ t, kind: "document" });
       for (const field of fieldsIn(data?.node)) add({ t, kind: "field", ...field });
@@ -189,10 +189,13 @@ const overlaps = (a: Span, b: Span) => a.start <= b.end && a.end >= b.start;
  * Blocks are immutable, so summaries are cached by content hash. Blocks it could not read within
  * budget count as busy, so their time is never shortened, and as incomplete, so nothing typed then
  * is shown. For typed windows it reads on from the snapshot before, which describes the fields.
+ * A page address is a navigation when it differs from the one before it, so for a block that holds
+ * one it also reads the block of the address before, within budget. When that address stays unread,
+ * the page counts as changed.
  */
 export async function scanView(options: {
   key: string;
-  index: Pick<ReplayIndex, "blocks" | "calibrations">;
+  index: Pick<ReplayIndex, "blocks" | "calibrations" | "checkpoints">;
   offset: number;
   gaps: readonly Span[];
   typed: readonly Span[];
@@ -206,16 +209,26 @@ export async function scanView(options: {
       offset + recordingTime(index, { seq: seq[edge], timestamp: timestamp[edge], t: t[edge] });
     return { start: at("first"), end: at("last") };
   };
+  // Page addresses the index knows of. Each one comes with a full snapshot.
+  const metas = index.checkpoints.map(({ meta }) => meta).sort((a, b) => a.seq - b.seq);
+  const metaBefore = (seq: number) => metas.findLast((meta) => meta.seq < seq);
   const needed = new Set<number>();
   blocks.forEach((block, i) => {
-    if (gaps.some((w) => overlaps(span(block), w))) needed.add(i);
+    if (gaps.some((w) => overlaps(span(block), w))) {
+      needed.add(i);
+      if (metas.some((meta) => meta.block === block.path)) {
+        const before = metaBefore(block.seq.first);
+        const at = blocks.findIndex((b) => b.path === before?.block);
+        if (at >= 0) needed.add(at);
+      }
+    }
     if (!typed.some((w) => overlaps({ start: block.t.first, end: block.t.last }, w))) return;
     const snapshot = blocks.findIndex((b) => b.path === block.checkpoint?.snapshot.block);
     for (let n = snapshot < 0 ? i : Math.min(snapshot, i); n <= i; n++) needed.add(n);
   });
 
   const busy: Span[] = [];
-  const pages: { t: number; href: string }[] = [];
+  const pages: BlockSummary["pages"] = [];
   const incomplete: Span[] = [];
   const inputs: Omit<FieldTrace["inputs"][number], "sensitive">[] = [];
   const sensitive = new Map<string, boolean>();
@@ -276,10 +289,15 @@ export async function scanView(options: {
         });
     }
   }
-  // A page address that differs from the previous one is a navigation: the page changed.
-  for (let i = 1; i < pages.length; i++)
-    if (pages[i].href !== pages[i - 1].href)
-      busy.push({ start: pages[i].t + offset, end: pages[i].t + offset });
+  // A page address that differs from the previous one is a navigation: the page changed. So is one
+  // whose previous address was not read. The recording's first address is where it started.
+  for (const [i, page] of pages.entries()) {
+    const read = pages[i - 1];
+    const known = metaBefore(page.seq);
+    const changed =
+      read && (!known || read.seq >= known.seq) ? read.href !== page.href : known !== undefined;
+    if (changed) busy.push({ start: page.t + offset, end: page.t + offset });
+  }
   return {
     busy,
     trace: {
