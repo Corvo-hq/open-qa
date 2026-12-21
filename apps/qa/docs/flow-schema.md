@@ -247,6 +247,7 @@ views:
   web:
     surface: web
     start: /sign-in
+    isolation: context
     device:
       browser: chromium
       preset: mobile
@@ -260,6 +261,8 @@ steps:
       - web.visual: { baseline: sign-in, maxDiffRatio: 0.001, mask: ["#clock"] }
       - web.a11y: {}
 ```
+
+`isolation` selects a separate Chromium process (`process`) or a private BrowserContext in a browser shared by the same actor’s views (`context`) for a stage-managed page or rendered view. Omitting it inherits the stage's `page.isolation`, which defaults to `context` for headless runs and `process` for headed runs. A managed child window inherits the owner’s selection. Headless actors use separate browsers and clipboards; the views sharing a browser also share its clipboard. Headed browsers on the same desktop may share the system clipboard in either mode. The effective mode appears in the `view_opened` event and rrweb manifest. With two actors and six views on 2 vCPU / 4 GiB, cgroup peak memory fell by 27% and median view-open time by 45%. On 8 vCPU the screenshot medians were within 0.1 ms. Select `process` for the strongest isolation. A browser crash affects every view hosted by that process. See the [stage measurements and resource limits](../../../packages/qa-stage/README.md#isolation-measurements).
 
 `device` is optional and applies to Web views. Chromium is the supported browser.
 Firefox and WebKit declarations fail validation. The standard desktop viewport is

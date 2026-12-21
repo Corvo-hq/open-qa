@@ -5,6 +5,7 @@ import {
   flushArtifactsResponseSchema,
   judgeResultSchema,
   modelAccessSchema,
+  replayManifestSchema,
   runEventSchema,
   toolResultSchema,
 } from "./index";
@@ -97,6 +98,26 @@ describe("run event protocol", () => {
     ];
     expect(controlSchemas.events.response.parse(events)).toEqual(events);
     expect(judgeResultSchema.parse(result).reason).toBe("");
+  });
+  it.each([1, 2])("reads a v%s replay manifest without isolation metadata", (schemaVersion) => {
+    const manifest = {
+      schemaVersion,
+      format: "rrweb",
+      recorder: { name: "@rrweb/record", version: "2" },
+      player: { name: "@rrweb/replay", version: "2" },
+      assets: "assets.json",
+      views: [
+        {
+          view: "alice",
+          index: "index.json",
+          browser: "Chromium",
+          viewport: { width: 800, height: 600 },
+          segments: [],
+        },
+      ],
+      warnings: [],
+    };
+    expect(replayManifestSchema.parse(manifest)).toEqual(manifest);
   });
   it("round trips the issue example as one NDJSON line", () => {
     expect(runEventSchema.parse(JSON.parse(JSON.stringify(example)))).toEqual(example);

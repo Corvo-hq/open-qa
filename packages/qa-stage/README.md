@@ -1,6 +1,79 @@
 # QA browser stage
 
-The stage exposes page views over the existing conductor HTTP API and actor MCP gateway. Each view owns a Chromium process and BrowserContext. Browser state is never written to the event log or artifact directory; still observations are written under `shots/`. Replay recording is a separate driver, with no Playwright trace or video.
+The stage exposes page views over the existing conductor HTTP API and actor MCP gateway. Each view owns a nonpersistent Chromium BrowserContext. The stage can give each view a separate browser process or share a browser across views. Browser state is never written to the event log or artifact directory; still observations are written under `shots/`. Replay recording is a separate driver, with no Playwright trace or video.
+
+## Browser isolation
+
+Set `page.isolation` in stage configuration or `views.<name>.isolation` in a flow. A flow override takes precedence. Managed windows opened with `web_open_window` inherit the owner's mode.
+
+| Mode | Browser lifetime | When to use it |
+| --- | --- | --- |
+| `process` (headed default) | One Chromium per view. Closing the view terminates its browser. | Independent headed windows, separate crash boundaries, or the strongest isolation offered by the stage. |
+| `context` (headless default) | Views of the same actor with matching launch settings use one Chromium. Each gets its own context, routes, recorder, diagnostics and screenshots. | Headless runs where an actor needs multiple views. |
+
+```json
+{
+  "page": {
+    "target": "dev",
+    "allowedOrigins": ["http://127.0.0.1:3000"],
+    "isolation": "context",
+    "browserIdleMs": 10000,
+    "contextCloseTimeoutMs": 5000
+  }
+}
+```
+
+The pool groups launches by actor, engine, headed/headless mode, launch options and the values of the existing browser environment allowlist. Concurrent opens reserve the same pending launch. After the last view releases its reservation, the idle timeout defaults to 10 seconds. Reuse cancels eviction. Stage shutdown closes every browser immediately after view cleanup.
+
+Each context has private cookies, local/session storage and permission grants. Page routing disables the HTTP cache, service workers are blocked and downloads are disabled. The managed window tool explicitly copies supported storage from its owner within the same actor. In headless mode each actor owns its Chromium clipboard. Views in the same browser share that clipboard. In headed mode even separate browsers on the same desktop can share the system clipboard; actors that need separate clipboards require separate display sessions. Within a browser the GPU and network service processes are shared, and DNS resolution can use shared caches, including the host resolver. A browser crash takes down every view it hosts. The next open starts a fresh browser. [Playwright browser contexts](https://playwright.dev/docs/browser-contexts) · [Chromium network service](https://chromium.googlesource.com/chromium/src/+/HEAD/services/network/README.md)
+
+`view_opened.isolation` records the effective mode. A v2 rrweb manifest stores it on the recorded view. If a reopened ID uses a different mode, its new segments carry the override. Older flows, events and manifests may omit the field. Cancellation closes that view’s context. If context close exceeds `contextCloseTimeoutMs` (default 5 seconds), the stage evicts its browser and emits one `view_closed` per affected live view with `reason: "context_close_timeout"`. The eviction gives other recorders on that browser up to 1.5 seconds to flush before shutdown. If a recorder exceeds that deadline, its last segment can report `unflushed-tail` and `record_stopped` can arrive after `view_closed`. In either isolation mode a canceled action waits for context cleanup, including this escalation when needed. Unexpected browser loss uses `"browser_disconnected"`. New opens may reuse the IDs.
+
+If a recording page closes during cancellation, timeout or browser loss, the stage emits one `record_stopped` and marks its last segment `unflushed-tail`. A hook can still call `recordStop` with the view ID once to retrieve its index before the ID is reused. Another named stop returns HTTP 409 (`not_recording`). A page that closes before `record_started` emits neither recording event.
+
+### Isolation measurements
+
+The headless default shares one browser per actor. With two actors and three views each on 2 vCPU, this reduced median open latency by 45% (84.7 to 46.9 ms) and cgroup peak memory by 27% (719.5 to 528.5 MiB). At one view per actor there is no browser reuse. Choose `process` when each view needs its own browser.
+
+Figures are the median across five independent trials per cell, with trial min–max in parentheses.
+
+| vCPU / GiB | Views | Mode | Open p50 ms | Open p95 ms | Cgroup peak MiB | Peak summed RSS MiB | Mean CPU % | Screenshot p50 ms | rrweb p95 ms |
+| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2 / 4 | 1 | process | 124.0 (106–169) | 124.0 (106–169) | 289.2 (284–305) | 677.9 (671–698) | 25.0 (21–35) | 36.6 (29–49) | 95.0 (92–98) |
+| 2 / 4 | 1 | context | 130.1 (122–148) | 130.1 (122–148) | 290.2 (278–307) | 670.2 (660–700) | 32.3 (23–36) | 43.9 (33–52) | 97.0 (94–97) |
+| 2 / 4 | 3 | process | 87.4 (82–99) | 129.0 (103–133) | 465.0 (460–466) | 1548.7 (1543–1559) | 68.8 (67–75) | 34.5 (32–36) | 97.0 (96–98) |
+| 2 / 4 | 3 | context | 48.4 (48–51) | 129.6 (119–139) | 368.3 (361–386) | 937.6 (926–960) | 62.3 (52–66) | 33.0 (31–35) | 97.0 (96–98) |
+| 2 / 4 | 6 | process | 84.7 (80–94) | 129.4 (129–133) | 719.5 (719–723) | 2869.3 (2857–2869) | 91.6 (81–99) | 32.4 (31–33) | 97.0 (94–100) |
+| 2 / 4 | 6 | context | 46.9 (42–51) | 127.9 (120–140) | 528.5 (528–531) | 1628.5 (1619–1636) | 83.0 (74–88) | 32.2 (30–43) | 98.0 (94–99) |
+| 8 / 8 | 1 | process | 78.4 (77–87) | 78.4 (77–87) | 290.6 (279–291) | 669.2 (668–674) | 32.4 (22–35) | 53.7 (29–57) | 97.0 (95–98) |
+| 8 / 8 | 1 | context | 80.3 (78–95) | 80.3 (78–95) | 289.3 (278–290) | 670.2 (658–672) | 28.9 (23–32) | 33.9 (28–59) | 96.0 (95–97) |
+| 8 / 8 | 3 | process | 57.2 (54–85) | 79.5 (76–92) | 461.7 (460–465) | 1545.0 (1539–1556) | 83.4 (59–88) | 48.9 (29–61) | 95.0 (95–96) |
+| 8 / 8 | 3 | context | 34.6 (33–39) | 80.6 (76–88) | 368.7 (364–369) | 927.0 (920–936) | 60.1 (46–73) | 35.5 (29–45) | 97.0 (95–98) |
+| 8 / 8 | 6 | process | 53.8 (53–57) | 79.2 (78–83) | 719.2 (718–738) | 2859.0 (2846–2879) | 110.7 (104–145) | 33.0 (32–41) | 97.0 (93–102) |
+| 8 / 8 | 6 | context | 35.3 (33–36) | 77.8 (75–83) | 528.2 (528–532) | 1615.4 (1615–1621) | 97.1 (86–126) | 32.9 (32–39) | 94.0 (94–97) |
+
+Each trial ran in a fresh local cgroup v2 scope on one i7-13700 host with Node 24.21.0 and Playwright 1.64.1. The benchmark alternated mode order by repetition. CPU affinity was pinned to one logical CPU per distinct physical core, in addition to a quota and memory cap. Other host workloads could run on those same cores. Initial host load averages were [3.29, 3.72, 3.67]; one-minute load at trial start ranged from 3.03 to 5.00. Cgroup memory.peak reports charged memory for the scope, including the harness. Summed per-process RSS is sampled every 50 ms and double-counts shared pages. CPU covers first open through recorder stop, with 100% equal to one occupied core. [Raw trials with CPU affinity, load and per-view scheduling](benchmarks/browser-isolation.ndjson)
+
+The fixture opens 1 or 3 views for one actor, or 6 views split evenly between two actors. It opens sequentially on loopback at 1568×980, starts rrweb, runs CSS animation and 50 ms DOM mutations concurrently for two seconds, then takes a PNG per view. Nearest-rank p95 equals the largest open sample in these small runs. Stage receipt minus rrweb event timestamp includes the recorder's 100 ms batch timer. Across six-view headless context trials the minimum rAF rate was 59.9/s and the largest timer gap was 56.4 ms. Three additional 2 vCPU six-view Xvfb trials in context mode had a minimum of 59.9 rAF/s and a maximum gap of 52.8 ms. Headed process mode was not benchmarked.
+
+On 8 vCPU the six-view screenshot medians were 33.0 and 32.9 ms. The one-view cold-launch control differed by 19.8 ms even though both modes used one browser. The earlier unpinned, cross-actor pool measured a 13 ms difference within this variability. Those trials also reported 54% lower summed RSS and 37% faster opens on 2 vCPU with six views, using a different pool boundary.
+
+Run from `packages/qa-stage`, selecting distinct cores from `lscpu -p=CPU,CORE` on the host. The 8 vCPU trials used `CPUQuota=800%`, `MemoryMax=8G` and CPUs `0,2,4,6,8,10,12,14`. Add `--headed` after the view count for a headed trial.
+
+```sh
+systemd-run --user --scope -q -p CPUQuota=200% -p MemoryMax=4G -- \
+  taskset -c 0,2 node --import tsx scripts/measure-isolation.mts context 6
+```
+
+Historical ADR 0003 (*E2B stage*, 300-second headed video recording) reported these values. The current trial uses headless rrweb, cgroup memory accounting and a median screenshot time. ADR CPU is percent of allocated CPU, so the local CPU column here is normalized by quota.
+
+| Profile / views | ADR peak MB | Local context cgroup peak MiB | ADR CPU | Local context CPU / quota | ADR screenshot mean ms | Local context screenshot p50 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2 / 4, 1 | 1273 | 290 | 80.7% | 16.2% | 224 | 43.9 |
+| 2 / 4, 6 | 3547 | 529 | 100% | 41.5% | 1197 | 32.2 |
+| 8 / 8, 6 | 3507–3607 | 528 | 83.2–86.7% | 12.1% | 170–196 | 32.9 |
+
+ADR's shared-context trial used 4 vCPU / 8 GB with six mixed video views and reported 3047 MB peak, 94.9% CPU, 16.8 page rAF/s and a 635 ms mean screenshot.
 
 ## Run locally
 
@@ -77,7 +150,7 @@ Omit `storageState` for a fresh context, or provide the setup hook's Playwright 
 
 ## Rendered views
 
-The bundled browser driver also provides read-only local views. It uses the same one-window lifecycle, actor/stage view limits, AI snapshots, screenshots and rrweb recording as a page. `page` configuration is required. The content comes from a trusted surface adapter, not from an agent; actual Discord/email API adapters are separate work.
+The bundled browser driver also provides read-only local views. It uses the same context lifecycle, actor/stage view limits, AI snapshots, screenshots and rrweb recording as a page. `page` configuration is required. The content comes from a trusted surface adapter, not from an agent; actual Discord/email API adapters are separate work.
 
 Open a chat with the conductor token through `POST /views`:
 
@@ -206,7 +279,7 @@ Each actor may hold at most 4 views and a stage at most 8, including pending ope
 
 Scroll verification compares actual scroll offsets and checks the target intersects the viewport. If the first scroll moves but leaves the target outside the viewport, the second attempt uses `scrollIntoViewIfNeeded` instead of adding the delta again. If the target still cannot be verified, the completed scroll returns `verification: "target_not_visible"` for the agent to inspect. Only two attempts with no movement call an injected `PixelFallback`, or return `pixel_fallback_required` when no pixel adapter is installed. Only actual pixel execution records a pixel target. The pixel tools are tracked in [#1004](../../ARCHITECTURE.md).
 
-URLs must use HTTP(S); requests, subresources and redirect destinations must stay in `allowedOrigins`. Policy rejection, stale refs, timeout, cancellation and browser closure return fixed error codes (`url_forbidden`, `stale_ref`, `timeout`, `canceled`, `browser_closed`, `navigation_aborted`), never raw Playwright error details. `target: "prod"` permits only GET, HEAD and OPTIONS, and blocks WebSockets; service workers are blocked in every environment. This cannot make an application with mutating GET endpoints read-only. Runtime browser processes receive a small environment allowlist without stage bearer tokens. Standard `XDG_CONFIG_HOME`/`XDG_CACHE_HOME` overrides are honored for Chromium runtime files; `PLAYWRIGHT_BROWSERS_PATH` is read by Playwright in the stage process. Operations use Playwright deadlines; cancellation or a total action deadline of `3 * timeoutMs` closes the browser and waits for termination before releasing the view queue. A disconnected browser is removed automatically and emits one `view_closed`; the same ID can then be reopened through the control API.
+URLs must use HTTP(S); requests, subresources and redirect destinations must stay in `allowedOrigins`. Policy rejection, stale refs, timeout, cancellation and browser closure return fixed error codes (`url_forbidden`, `stale_ref`, `timeout`, `canceled`, `browser_closed`, `navigation_aborted`), never raw Playwright error details. `target: "prod"` permits GET, HEAD and OPTIONS, and blocks WebSockets; service workers are blocked in every environment. This cannot make an application with mutating GET endpoints read-only. Runtime browser processes receive a small environment allowlist without stage bearer tokens. Standard `XDG_CONFIG_HOME`/`XDG_CACHE_HOME` overrides are honored for Chromium runtime files; `PLAYWRIGHT_BROWSERS_PATH` is read by Playwright in the stage process. Operations use Playwright deadlines; cancellation or a total action deadline of `3 * timeoutMs` closes the affected context and waits for cleanup before releasing the view queue.
 
 `view_opened` events omit the URL query and fragment. Start and navigation URLs must still contain no secrets, including in paths: actual URLs remain visible to the application, snapshots, tool arguments and view responses. This event sanitization is not general URL redaction. Use hook-provided storage state for authentication.
 
@@ -324,8 +397,7 @@ viewport per view. Per-document `segments` contain sequence ranges and missing
 coverage: `canvas`, `cross-origin-iframe`, `page-crash`, `unflushed-tail`, `resource-limit` and `recording-failed`. A
 report should display these gaps rather than imply complete visual coverage.
 The last browser batch can be lost on crash/forced close; already received
-blocks remain available. Recording stop closes a hung browser after
-5 seconds so cleanup can export retained blocks; start timeouts preserve the browser.
+blocks remain available. Recording stop closes a hung view’s context after five seconds so cleanup can export retained blocks.
 
 Stage diagnostics record network URL/method/status/duration/failure, console,
 page errors and crashes in `events.ndjson`. The existing conductor-only
@@ -383,7 +455,7 @@ new start or cause later successful writes to be rejected; failed coverage remai
 marked. Exported recorder warnings contain fixed text and validated error codes;
 full error details stay in the local stage log and error causes, with known secrets
 masked in the log. A start timeout leaves the browser open; stop cleanup
-may close an unresponsive browser after five seconds.
+may close an unresponsive view’s context after five seconds.
 
 Asset reads use four slots, a 64-entry queue and 16 MiB reservations against the
 128 MiB cache budget, at most 10,000 capture attempts and 4,096 URL entries. Playwright buffers response bodies, so unknown-length or

@@ -28,7 +28,7 @@ export class EventLog {
 
   append(input: EventInput): RunEvent {
     const event = runEventSchema.parse(
-      this.redactor.json({
+      this.redactor.event({
         ...input,
         seq: this.events.length + 1,
         t: this.clock.now(),

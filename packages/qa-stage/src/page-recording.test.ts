@@ -615,6 +615,28 @@ it("drops an oversized message without permanently stopping the view", async () 
   await recording.drivers.recordStart({ views: "all" }, context());
   await recording.drivers.recordStop({ views: "all" }, context());
 });
+it("does not emit a recording stop when the page closes during start", async () => {
+  await pages.open({ view: "alice.web", actor: "alice", type: "page", url: origin }, context());
+  const page = pages.entry("alice.web").page;
+  vi.spyOn(page, "evaluate").mockImplementationOnce(async () => {
+    await page.close();
+    throw new Error("Page closed during start");
+  });
+  await expect(
+    recording.drivers.recordStart({ views: ["alice.web"] }, context())
+  ).rejects.toMatchObject({
+    code: "record_start_failed",
+  });
+  expect(
+    log.after(0).filter((e) => e.kind === "record_started" || e.kind === "record_stopped")
+  ).toEqual([]);
+  await expect(
+    recording.drivers.recordStop({ views: ["alice.web"] }, context())
+  ).rejects.toMatchObject({
+    code: "not_recording",
+  });
+});
+
 it("keeps the browser usable after a recording start deadline", async () => {
   await pages.open({ view: "alice.web", actor: "alice", type: "page", url: origin }, context());
   const page = pages.entry("alice.web").page;

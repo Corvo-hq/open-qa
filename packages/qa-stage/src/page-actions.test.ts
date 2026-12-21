@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { inject, afterEach, beforeEach, expect, it, vi } from "vitest";
 import { FakeClock, FakeStage } from "@corvo/qa-engine/testing";
 import type { JsonObject } from "@corvo/qa-engine/protocol";
 import { PageViews } from "./page-views";
@@ -43,7 +43,12 @@ beforeEach(async () => {
   origin = `http://127.0.0.1:${(fixture.address() as AddressInfo).port}`;
   dir = await mkdtemp(join(tmpdir(), "page-actions-"));
   pages = new PageViews(
-    pageConfigSchema.parse({ target: "dev", allowedOrigins: [origin], timeoutMs: 5000 }),
+    pageConfigSchema.parse({
+      isolation: inject("isolation"),
+      target: "dev",
+      allowedOrigins: [origin],
+      timeoutMs: 5000,
+    }),
     dir,
     ["alice"],
     fallback

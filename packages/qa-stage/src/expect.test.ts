@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { inject, afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ExpectResponse, JsonObject, SetStepRequest } from "@corvo/qa-engine/protocol";
 import { stageConfigSchema } from "./config";
 import { startStageServer, type RunningStage } from "./server";
@@ -119,6 +119,7 @@ beforeEach(async () => {
       port: 0,
       dir,
       page: {
+        isolation: inject("isolation"),
         target: "dev",
         access: {
           origin: "https://access.example.test",
@@ -225,7 +226,12 @@ it("checks URLs, viewport-visible text/roles, loaded images and HTTP status thro
 it("bounds a hanging HTTP request with a separate short adapter timeout", async () => {
   // No browser is needed: keep the HTTP deadline independent of Chromium startup.
   const http = httpExpect(
-    pageConfigSchema.parse({ target: "dev", allowedOrigins: [origin], timeoutMs: 1000 })
+    pageConfigSchema.parse({
+      isolation: inject("isolation"),
+      target: "dev",
+      allowedOrigins: [origin],
+      timeoutMs: 1000,
+    })
   )!;
   expect(
     await http(

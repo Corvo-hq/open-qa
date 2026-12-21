@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import sharp from "sharp";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { inject, afterEach, beforeEach, expect, it, vi } from "vitest";
 import { FakeClock, FakeStage } from "@corvo/qa-engine/testing";
 import type { JsonObject, RunEvent } from "@corvo/qa-engine/protocol";
 import { PageViews } from "./page-views";
@@ -34,9 +34,15 @@ beforeEach(async () => {
   await new Promise<void>((resolve) => fixture.listen(0, "127.0.0.1", resolve));
   const origin = `http://127.0.0.1:${(fixture.address() as AddressInfo).port}`;
   dir = await mkdtemp(join(tmpdir(), "screen-tools-"));
-  pages = new PageViews(pageConfigSchema.parse({ target: "dev", allowedOrigins: [origin] }), dir, [
-    "alice",
-  ]);
+  pages = new PageViews(
+    pageConfigSchema.parse({
+      isolation: inject("isolation"),
+      target: "dev",
+      allowedOrigins: [origin],
+    }),
+    dir,
+    ["alice"]
+  );
   const log = new FakeStage();
   const emit = log.append.bind(log);
   await pages.open(

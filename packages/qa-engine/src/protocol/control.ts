@@ -1,4 +1,11 @@
-import { observedWebDeviceSchema, visualInputSchema, webDeviceSchema, webPopupSchema } from "./web";
+import {
+  browserCloseReasonSchema,
+  browserIsolationSchema,
+  observedWebDeviceSchema,
+  visualInputSchema,
+  webDeviceSchema,
+  webPopupSchema,
+} from "./web";
 import { captureEvidenceRequestSchema, captureEvidenceResponseSchema } from "./evidence";
 import { z } from "zod";
 import {
@@ -103,6 +110,7 @@ const pageViewRequestSchema = z.strictObject({
   view: idSchema,
   type: z.literal("page"),
   url: z.url(),
+  isolation: browserIsolationSchema.optional(),
   storageState: jsonObjectSchema.optional(),
   device: webDeviceSchema.optional(),
   popup: webPopupSchema.optional(),
@@ -121,6 +129,7 @@ export const openViewRequestSchema = z.discriminatedUnion("type", [
     actor: idSchema,
     view: idSchema,
     type: z.literal("rendered"),
+    isolation: browserIsolationSchema.optional(),
     template: z.enum(["chat", "email", "telegram"]),
     email: z.strictObject({ address: z.email() }).optional(),
     telegram: z
@@ -143,6 +152,7 @@ export const openViewResponseSchema = z.strictObject({
   viewport: dimensionsSchema.optional(),
   browser: z.string().max(200).optional(),
   device: z.string().max(200).optional(),
+  isolation: browserIsolationSchema.optional(),
   browserSettings: observedWebDeviceSchema.optional(),
 });
 export const setStepRequestSchema = z.strictObject({
@@ -156,7 +166,11 @@ export type SetStepRequest = z.infer<typeof setStepRequestSchema>;
 export type SetStepResponse = z.infer<typeof setStepResponseSchema>;
 
 export const closeViewRequestSchema = z.strictObject({ view: idSchema });
-export const closeViewResponseSchema = z.strictObject({ view: idSchema, closed: z.literal(true) });
+export const closeViewResponseSchema = z.strictObject({
+  view: idSchema,
+  closed: z.literal(true),
+  reason: browserCloseReasonSchema.optional(),
+});
 export const expectRequestSchema = z.strictObject({
   actor: idSchema,
   view: idSchema.optional(),

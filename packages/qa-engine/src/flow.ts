@@ -10,7 +10,12 @@ import {
 } from "./protocol/acceptance";
 import type { ProgramContext, ProgramRun } from "./program-flow";
 import { projectIdSchema, timeZoneSchema } from "./execution-snapshot";
-import { webDeviceSchema, webEvidenceParameters, webPopupSchema } from "./protocol/web";
+import {
+  browserIsolationSchema,
+  webDeviceSchema,
+  webEvidenceParameters,
+  webPopupSchema,
+} from "./protocol/web";
 import { quarantinePolicySchema } from "./flow-status";
 
 export const FLOW_SCHEMA_VERSION = 2;
@@ -174,6 +179,7 @@ const viewSchema = z.strictObject({
   start: text.optional(),
   chat: text.optional(),
   owner: text.optional(),
+  isolation: browserIsolationSchema.optional(),
   device: webDeviceSchema.optional(),
   popup: webPopupSchema.optional(),
 });
@@ -355,13 +361,24 @@ export function createFlowSchema(
     };
     const checkCapability = (kind: "surface" | "tool", id: string, path: (string | number)[]) => {
       try {
-        providers.resolve(kind, id);
+        return providers.resolve(kind, id);
       } catch (error) {
         ctx.addIssue({ code: "custom", path, message: (error as Error).message });
       }
     };
     for (const [name, view] of Object.entries(flow.views)) {
-      checkCapability("surface", view.surface, ["views", name, "surface"]);
+      const surface = checkCapability("surface", view.surface, ["views", name, "surface"]);
+      if (
+        view.isolation &&
+        surface &&
+        (surface.provider !== "open-qa" ||
+          !["web", "telegram", "discord", "email"].includes(surface.id))
+      )
+        ctx.addIssue({
+          code: "custom",
+          path: ["views", name, "isolation"],
+          message: "Browser isolation requires a stage-managed view",
+        });
       if (view.surface !== "web" && (view.device || view.popup))
         ctx.addIssue({
           code: "custom",

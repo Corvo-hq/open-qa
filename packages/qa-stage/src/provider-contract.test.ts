@@ -103,6 +103,9 @@ it.each([catalog, ledger])(
       views: { main: { surface } },
       steps: [{ do: "Read" }],
     };
+    expect(() =>
+      parseFlow({ ...input, views: { main: { surface, isolation: "context" } } }, {}, {}, registry)
+    ).toThrow("Browser isolation requires a stage-managed view");
     const plan = compile(parseFlow(input, {}, {}, registry), undefined, {
       providers: registry,
       target: { name: target, access, placement: "local-host" },

@@ -619,6 +619,41 @@ describe.skipIf(!fixture)("QA API PostgreSQL contract (disposable local database
       (await request("/batches", { method: "POST", body: { ...submission, unknown: true } })).status
     ).toBe(400);
   });
+  it("preserves structural browser enums and masks free text in REST and SSE events", async () => {
+    const { runId } = await submittedRun();
+    const store = new PgRunStore(db!, project, objects);
+    await store.appendChunk(runId, "chunk-1", [
+      {
+        seq: 1,
+        t: 1,
+        by: "conductor",
+        kind: "view_opened",
+        actor: "alice",
+        view: "one",
+        type: "page",
+        url: "https://example.test/",
+        isolation: "context",
+      },
+      {
+        seq: 2,
+        t: 2,
+        by: "conductor",
+        kind: "view_closed",
+        view: "one",
+        reason: "context_close_timeout",
+      },
+      { seq: 3, t: 3, by: "agent", kind: "agent_text", actor: "alice", text: "context" },
+    ]);
+    redactor.add(["context"]);
+    for (const path of ["events", "live"]) {
+      const response = await request(`/runs/${runId}/${path}`);
+      expect(response.status).toBe(200);
+      const body = await response.text();
+      expect(body).toContain('"isolation":"context"');
+      expect(body).toContain('"reason":"context_close_timeout"');
+      expect(body).toContain('"text":"[redacted]"');
+    }
+  });
   it("paginates committed events and resumes live via after or Last-Event-ID without gaps", async () => {
     const { runId } = await submittedRun();
     const store = new PgRunStore(db!, project, objects);

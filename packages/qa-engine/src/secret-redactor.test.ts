@@ -174,3 +174,19 @@ it("preserves keys and protocol values while masking free text, including short 
     reason: "[redacted] [redacted] [redacted] [redacted]",
   });
 });
+
+it.each([
+  ["view_opened", "isolation", "context"],
+  ["view_opened", "isolation", "process"],
+  ["view_closed", "reason", "browser_disconnected"],
+  ["view_closed", "reason", "context_close_timeout"],
+])("preserves only the exact %s.%s enum %s at the event boundary", (kind, key, value) => {
+  const redactor = new SecretRedactor("***");
+  redactor.add([value]);
+  const event = { kind, [key]: value };
+  expect(redactor.event(event)[key]).toBe(value);
+  expect(redactor.event({ ...event, [key]: value + "-other" })[key]).toBe("***-other");
+  expect(redactor.event({ ...event, kind: "action" })).toMatchObject({ [key]: "***" });
+  expect(redactor.event({ ...event, data: [event] }).data[0]![key]).toBe("***");
+  expect(redactor.json(event)[key]).toBe("***");
+});

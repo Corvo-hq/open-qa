@@ -980,6 +980,7 @@ describe("runFlow log order", () => {
   it("runs setup before views and recording, merges vars, and keeps storageState private", async () => {
     const fixture = setup({
       flow: {
+        views: { web: { surface: "web", start: "/", isolation: "context" } },
         setup: [
           { hook: "auth.sign-in" },
           { hook: "workspace.ready", params: { id: "{{vars.workspaceId}}" } },
@@ -1040,7 +1041,7 @@ describe("runFlow log order", () => {
       "agent",
       "teardown:workspace.reset",
     ]);
-    expect(stage.openRequests[0]).toMatchObject({ type: "page" });
+    expect(stage.openRequests[0]).toMatchObject({ type: "page", isolation: "context" });
     const opened = stage.openRequests[0];
     if (opened.type !== "page") throw new Error("Expected page request");
     expect(opened.storageState).toEqual({ cookies: [{ value: secret }] });

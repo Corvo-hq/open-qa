@@ -271,16 +271,14 @@ export function createQaServer(options: QaServerOptions) {
     const pageLimit = limit.parse(c.req.query("limit") ?? 100);
     if (!(await c.get("repository").run(id))) return missing(c);
     const events = await c.get("repository").events(id, after, pageLimit);
-    return json(
-      c,
-      eventsPageSchema.parse({
-        schemaVersion: 1,
-        projectId: c.get("project"),
-        runId: id,
-        events,
-        next: events.at(-1)?.seq ?? after,
-      })
-    );
+    const { events: batch, ...page } = eventsPageSchema.parse({
+      schemaVersion: 1,
+      projectId: c.get("project"),
+      runId: id,
+      events,
+      next: events.at(-1)?.seq ?? after,
+    });
+    return c.json({ ...redactor.json(page), events: batch.map((event) => redactor.event(event)) });
   });
   api.get("/runs/:id/live", async (c) => {
     const id = serverIdSchema.parse(c.req.param("id"));
@@ -315,7 +313,7 @@ export function createQaServer(options: QaServerOptions) {
             await stream.writeSSE({
               id: String(event.seq),
               event: "run-event",
-              data: JSON.stringify(redactor.json(event)),
+              data: JSON.stringify(redactor.event(event)),
             });
             after = event.seq;
           }
