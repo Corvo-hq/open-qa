@@ -1,7 +1,9 @@
 import { mkdtemp, mkdir, writeFile, readFile, rm, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
+import { actionCaption } from "@corvo/qa-replay";
 import { RunAdapter } from "./run-adapter";
+import { MAX_KEY_EVENTS } from "./recording-scan";
 import { runFixture } from "../scripts/run-fixture.mjs";
 import { multiViewFixture } from "../scripts/multi-view-fixture.mjs";
 const roots: string[] = [];
@@ -524,4 +526,236 @@ it("exposes finding replay positions and ends the run stream without a flow verd
   expect(await adapter.streamPage(context, "explore", String(eventIndex.lastSeq))).toContain(
     '"finished":true'
   );
+});
+
+it("checks idle time and typed text against what the recording shows", async () => {
+  const root = await mkdtemp(join(process.cwd(), ".next-run-test-"));
+  roots.push(root);
+  await writeFile(join(root, "config.yaml"), "projectId: fixture\n");
+  await runFixture(root, "plain");
+  await runFixture(root, "typed", "web", { selfUpdate: true, typing: true });
+  const adapter = new RunAdapter(root, "fixture"),
+    context = { principal: "local-owner", projectId: "fixture" } as const;
+  const plain = await adapter.detail(context, "plain");
+  if (plain.kind !== "success") throw new Error("detail failed");
+  // Idle from 4.4 s to 30.6 s and 32.4 s to 41.6 s, except where the recorded pointer moved
+  // (10 s), the viewport changed (38 s) and the page text changed (39 s).
+  const tail = [
+    { start: 32400, end: 37700 },
+    { start: 39300, end: 41600 },
+  ];
+  expect(plain.data.inactivity).toEqual([
+    { start: 4400, end: 9700 },
+    { start: 10300, end: 30600 },
+    ...tail,
+  ]);
+  const typed = await adapter.detail(context, "typed");
+  if (typed.kind !== "success") throw new Error("detail failed");
+  // The page rewrote its own text at 18 s while the agent waited: that is not thinking time.
+  expect(typed.data.inactivity).toEqual([
+    { start: 10300, end: 17700 },
+    { start: 18300, end: 30600 },
+    ...tail,
+  ]);
+  // Shown: text the recording shows in the focused field while the stage ran the action, even
+  // though the run log has it 850 ms later. Masked: a password field named "Code" (rrweb
+  // recorded asterisks), keys typed with no known target, and a password the page copied into a
+  // plain field: the copy is the same text, but keys never went to that field.
+  expect(
+    typed.data.actions?.filter((a) => a.kind === "type").map((a) => [a.name, a.label])
+  ).toEqual([
+    ["Name", 'Type "Ada"'],
+    ["Code", 'Type "••••"'],
+    [null, 'Type "••••"'],
+    ["Reference", 'Type "••••"'],
+  ]);
+  expect(JSON.stringify(typed.data)).not.toMatch(/482913|hunter2|s3cret-pin/);
+});
+
+it("keeps the other views' page changes when one view's recording cannot be read", async () => {
+  const root = await mkdtemp(join(process.cwd(), ".next-run-test-"));
+  roots.push(root);
+  await writeFile(join(root, "config.yaml"), "projectId: fixture\n");
+  const { stage } = await multiViewFixture(root, "damaged");
+  const adapter = new RunAdapter(root, "fixture"),
+    context = { principal: "local-owner", projectId: "fixture" } as const;
+  const healthy = await adapter.detail(context, "damaged");
+  if (healthy.kind !== "success") throw new Error("detail failed");
+  // Every view's clock text changes all the time, so no stretch is idle on screen.
+  expect(healthy.data.inactivity).toEqual([]);
+  await writeFile(join(stage, "views/alice.web/index.json"), "corrupt");
+  const damaged = await adapter.detail(context, "damaged");
+  if (damaged.kind !== "success") throw new Error("detail failed");
+  // The run log alone has a long wait, but the readable views still show the page changing.
+  expect(damaged.data.inactivity).toEqual([]);
+});
+
+/** What the browser gets for typed actions: every step list label and caption, and the raw JSON. */
+async function typedDetail(
+  extras: NonNullable<Parameters<typeof runFixture>[3]>,
+  damage: (stage: string) => Promise<void> = async () => {}
+) {
+  const root = await mkdtemp(join(process.cwd(), ".next-run-test-"));
+  roots.push(root);
+  await writeFile(join(root, "config.yaml"), "projectId: fixture\n");
+  const { stage } = await runFixture(root, "typed", "web", extras);
+  await damage(stage);
+  const detail = await new RunAdapter(root, "fixture").detail(
+    { principal: "local-owner", projectId: "fixture" },
+    "typed"
+  );
+  if (detail.kind !== "success") throw new Error("detail failed");
+  const actions = detail.data.actions?.filter((a) => a.kind === "type") ?? [];
+  return { captions: actions.map((a) => actionCaption(a)), json: JSON.stringify(detail.data) };
+}
+const rrweb = (timestamp: number, data: object) => ({ type: 3, timestamp, data });
+const focusOn = (timestamp: number, id: number) => rrweb(timestamp, { source: 2, type: 5, id });
+const valueOf = (timestamp: number, id: number, text: string) =>
+  rrweb(timestamp, { source: 5, id, text, isChecked: false });
+
+it("masks typed text in detail and captions when the recording misses part of the action", async () => {
+  const NAME = 'Type "Ada" in “Name”',
+    MASKED = 'Type "••••" in “Name”';
+  // Ada is typed at 5.1 s; the action's window runs 4.75-5.45 s, over blocks 2, 3 and 4.
+  const extras = {
+    typing: {
+      records: [105200, 105400, 105460].map((t) => rrweb(t, { source: 3, id: 10, x: 0, y: 1 })),
+    },
+    splits: [105050, 105150, 105300, 106000],
+  };
+  const whole = await typedDetail(extras);
+  expect(whole.captions[0]).toBe(NAME);
+  for (const block of ["000003", "000004"]) {
+    const damaged = await typedDetail(extras, (stage) =>
+      writeFile(join(stage, `views/web/${block}.ndjson.gz`), "corrupt")
+    );
+    expect([block, damaged.captions[0]]).toEqual([block, MASKED]);
+    expect(damaged.json).not.toContain("Ada");
+  }
+  // A block after the window does not matter.
+  const later = await typedDetail(extras, (stage) =>
+    writeFile(join(stage, "views/web/000005.ndjson.gz"), "corrupt")
+  );
+  expect(later.captions[0]).toBe(NAME);
+  // The manifest saying that events were lost counts as well.
+  const lost = await typedDetail(extras, async (stage) => {
+    const path = join(stage, "manifest.json");
+    const manifest = JSON.parse(await readFile(path, "utf8"));
+    manifest.views[0].segments[0].missing = ["resource-limit"];
+    await writeFile(path, JSON.stringify(manifest));
+  });
+  expect(lost.captions[0]).toBe(MASKED);
+  // The recording's last stop: the window ends at 5.45 s.
+  for (const [t, caption] of [
+    [5500, NAME],
+    [5400, MASKED],
+    [4000, MASKED],
+  ] as const) {
+    const stopped = await typedDetail(extras, async (stage) => {
+      const path = join(stage, "events.ndjson");
+      const rows = (await readFile(path, "utf8")).trim().split("\n");
+      const start = JSON.parse(rows[0]);
+      rows.push(JSON.stringify({ ...start, kind: "record_stopped", seq: rows.length + 1, t }));
+      await writeFile(path, rows.join("\n") + "\n");
+    });
+    expect([t, stopped.captions[0]]).toEqual([t, caption]);
+  }
+  // So does a block summary that reached its limit within the window.
+  const truncated = await typedDetail({
+    typing: { records: Array.from({ length: MAX_KEY_EVENTS }, () => focusOn(105200, 24)) },
+  });
+  expect(truncated.captions[0]).toBe(MASKED);
+  expect(truncated.json).not.toContain("Ada");
+});
+
+it("masks typed text in detail and captions for fields with sensitive attributes", async () => {
+  const type = (attributes: Record<string, string>, name: string | null = "Quantity") =>
+    typedDetail({
+      typing: {
+        fields: [[25, attributes]],
+        records: [focusOn(109400, 25), valueOf(109400, 25, "739154")],
+        actions: [[9500, 9450, "screen_type", { text: "739154" }, name]],
+      },
+    });
+  const plain = await type({ name: "quantity" });
+  expect(plain.captions[4]).toBe('Type "739154" in “Quantity”');
+  // The stage names the field by its label. A sensitive one, or none at all, is never overruled by
+  // attributes that look plain.
+  for (const name of ["Verification code", null]) {
+    const { captions, json } = await type({ name: "quantity" }, name);
+    expect(captions[4]).toMatch(/^Type "••••"/);
+    expect(json).not.toContain("739154");
+  }
+  for (const attributes of [
+    { autocomplete: "one-time-code" },
+    { autocomplete: "cc-number" },
+    { name: "otp_code" },
+    { id: "cardNumber" },
+  ] as Record<string, string>[]) {
+    const { captions, json } = await type(attributes);
+    expect([attributes, captions[4]]).toEqual([attributes, 'Type "••••" in “Quantity”']);
+    expect(json).not.toContain("739154");
+  }
+});
+
+it("names only whole known keys in detail, even when the press failed", async () => {
+  const press = async (key: string, failed: boolean) => {
+    const { json } = await typedDetail(
+      { typing: { actions: [[9500, 9450, "web_press", { ref: "e5", key }, "Summary"]] } },
+      async (stage) => {
+        if (!failed) return;
+        const run = join(stage, "..");
+        const log = await readFile(join(run, "events.ndjson"), "utf8");
+        const changed = log.replace(/^(.*"web_press".*)"ok":true/m, '$1"ok":false');
+        expect(changed).not.toBe(log);
+        await writeFile(join(run, "events.ndjson"), changed);
+        const meta = JSON.parse(await readFile(join(run, "run.json"), "utf8"));
+        meta.eventIndex.bytes += changed.length - log.length;
+        await writeFile(join(run, "run.json"), JSON.stringify(meta));
+      }
+    );
+    return json;
+  };
+  expect(await press("Control+a", false)).toContain('"label":"Press Control+a"');
+  expect(await press("Enter", true)).toContain('"label":"Press Enter (failed)"');
+  for (const key of ["Control+token=739154", "Control+739154", "Enter 739154"]) {
+    const json = await press(key, true);
+    expect(json).toContain('"label":"Press •••• (failed)"');
+    expect(json).not.toContain("739154");
+  }
+});
+
+it("masks typed text in detail and captions unless one stage record matches the action", async () => {
+  const again = [9500, 9450, "web_fill", { ref: "e5", value: "Grace" }, "Summary"];
+  const records = [focusOn(109400, 24), valueOf(109400, 24, "Grace")];
+  const once = await typedDetail({ typing: { records, actions: [again] } });
+  expect(once.captions[4]).toBe('Type "Grace" in “Summary”');
+  // The same call logged twice: neither copy can be told apart.
+  const twice = await typedDetail({
+    typing: { records, actions: [again, [11500, 11450, ...again.slice(2)]] },
+  });
+  expect(twice.captions.slice(4)).toEqual(Array(2).fill('Type "••••" in “Summary”'));
+  expect(twice.json).not.toContain("Grace");
+  // Another typing action ran at the same time, and the recording shows one field taking text.
+  const parallel = await typedDetail({
+    typing: {
+      records,
+      actions: [again, [9550, 9440, "screen_type", { text: "Hopper" }, null]],
+    },
+  });
+  expect(parallel.captions.slice(4)).toEqual(['Type "••••" in “Summary”', 'Type "••••"']);
+  // The stage's record in its place is about another element, or other text.
+  for (const change of [
+    { target: { layer: "semantic", role: "textbox", name: "Elsewhere" } },
+    { args: { ref: "e5", value: "***" } },
+  ]) {
+    const other = await typedDetail({ typing: { records, actions: [again] } }, async (stage) => {
+      const path = join(stage, "events.ndjson");
+      const rows = (await readFile(path, "utf8")).trim().split("\n");
+      rows.push(JSON.stringify({ ...JSON.parse(rows.pop()!), ...change }));
+      await writeFile(path, rows.join("\n") + "\n");
+    });
+    expect(other.captions[4]).toBe('Type "••••" in “Summary”');
+    expect(other.json).not.toContain("Grace");
+  }
 });
