@@ -4,6 +4,7 @@ import { databaseSecrets, PgResourcesReader, resourcesDbReader } from "./resourc
 // apps/qa/src/db/postgres.test.ts runs the same SQL on a real PostgreSQL with DbLeasePool.
 const now = new Date("2026-12-20T12:00:00Z");
 const free = {
+  account: "1",
   run_id: null,
   state: null,
   expires_at: null,
@@ -21,26 +22,45 @@ const spend = {
   stopped_at_budget: "0",
   actions: 12,
   minutes: 1.5,
-  shared_unsettled: "1",
 };
-function fake(rows: { resources?: unknown[]; spend?: unknown }, fail = "") {
+const copied = {
+  id: "copied",
+  measured: true,
+  cost: 0,
+  unpriced: false,
+  error_reason: "budget",
+  actions: 3,
+  minutes: null,
+};
+const waits = {
+  id: "w1",
+  flow: "checkout",
+  started_at: 5000,
+  lease_wait: { t: 40, resources: [{ actor: "buyer", kind: "app-user", count: 2, extra: "x" }] },
+  total: "3",
+};
+function fake(rows: { resources?: unknown[]; waits?: unknown[] }, fail = "") {
   const queries: { text: string; values: unknown[] }[] = [];
   const reader = new PgResourcesReader(async (text, values) => {
     queries.push({ text, values });
     if (fail && text.includes(fail)) throw new Error("connection refused");
-    if (text.includes("qa.runs")) return { rows: [rows.spend ?? spend] };
+    if (text.includes("lease_wait")) return { rows: rows.waits ?? [waits] };
+    if (text.startsWith("WITH recent")) return { rows: [spend] };
+    if (text.includes("verdict IS NOT NULL")) return { rows: [{ id: "ended" }] };
+    if (text.includes("qa.runs")) return { rows: [copied] };
     return { rows: rows.resources ?? [] };
   });
   return { reader, queries };
 }
-const local = { settled: ["done"], unsettled: ["open"] };
+const local = ["copied", "here"];
 
-it("reads the project's inventory and spend with SELECT only", async () => {
+it("reads the project's inventory, spend and waits with SELECT only", async () => {
   const { reader, queries } = fake({
     resources: [
       {
         id: "alias",
         kind: "app-user",
+        account: "7",
         run_id: "r1",
         state: "quarantined",
         expires_at: new Date(now.getTime() - 1),
@@ -57,6 +77,7 @@ it("reads the project's inventory and spend with SELECT only", async () => {
       {
         id: "alias",
         kind: "app-user",
+        account: 7,
         claim: {
           runId: "r1",
           state: "quarantined",
@@ -66,18 +87,53 @@ it("reads the project's inventory and spend with SELECT only", async () => {
           heldAs: "main",
         },
       },
-      { id: "u2", kind: "app-user", claim: null },
+      { id: "u2", kind: "app-user", account: 1, claim: null },
     ],
   });
-  expect(await reader.spend("demo", 1000, local)).toMatchObject({ runs: 3, sharedUnsettled: 1 });
+  expect(await reader.spend("demo", 1000, local)).toEqual({
+    elsewhere: expect.objectContaining({ runs: 3, meteredUsd: 0.25, noUsageRuns: 1 }),
+    shared: new Map([
+      [
+        "copied",
+        {
+          measured: true,
+          costUsd: 0,
+          costUnknown: false,
+          stoppedAtBudget: true,
+          actions: 3,
+          minutes: null,
+        },
+      ],
+    ]),
+  });
+  expect(await reader.waiting("demo", ["ended", "open"])).toEqual({
+    runs: [
+      {
+        id: "w1",
+        flow: "checkout",
+        since: 5040,
+        requested: [{ actor: "buyer", kind: "app-user", count: 2 }],
+      },
+    ],
+    more: 2,
+    finished: new Set(["ended"]),
+  });
   for (const query of queries) {
     expect(query.text.trim()).toMatch(/^(SELECT|WITH recent AS \(\s+SELECT) /);
     expect(query.text).not.toMatch(/secret_ref|UPDATE|DELETE|INSERT|SELECT \*/i);
   }
   expect(queries.map((query) => query.values)).toEqual([
     ["demo"],
-    ["demo", 1000, ["done"], ["open"]],
+    ["demo", 1000, local],
+    ["demo", local],
+    ["demo"],
+    ["demo", ["ended", "open"]],
   ]);
+  // Without local runs there is nothing to compare.
+  const before = queries.length;
+  await reader.spend("demo", 1000, []);
+  await reader.waiting("demo", []);
+  expect(queries).toHaveLength(before + 2);
 });
 
 it("says when the inventory has more resources than one read returns", async () => {
@@ -94,6 +150,8 @@ it("says when the inventory has more resources than one read returns", async () 
 it("rejects rows outside the contract and backs off per read after a failure", async () => {
   const bad = fake({ resources: [{ id: "has space", kind: "app-user", ...free }] });
   await expect(bad.reader.inventory("demo")).rejects.toThrow();
+  const odd = fake({ waits: [{ ...waits, lease_wait: { t: -1, resources: null } }] });
+  await expect(odd.reader.waiting("demo", [])).rejects.toThrow();
   const down = fake({}, "qa.runs");
   await expect(down.reader.spend("demo", 0, local)).rejects.toThrow("connection refused");
   const calls = down.queries.length;
@@ -109,6 +167,7 @@ it.each(["not a url", "mysql://db.example.test/qa", "postgres://db.example.test/
     const reader = resourcesDbReader(url)!;
     await expect(reader.inventory("demo")).rejects.toThrow("refused");
     await expect(reader.spend("demo", 0, local)).rejects.toThrow("refused");
+    await expect(reader.waiting("demo", local)).rejects.toThrow("refused");
   }
 );
 

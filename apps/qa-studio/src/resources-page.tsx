@@ -34,7 +34,7 @@ import type {
   ResourceState,
   Resources,
   RunRef,
-  WaitBlocker,
+  WaitHolder,
   WaitingRun,
   WaitNeed,
 } from "./resources-types";
@@ -188,7 +188,7 @@ function ResourcesContent({
           clock={clock}
         />
       ))}
-      {data.waiting.length > 0 && (
+      {(data.waiting.runs.length > 0 || data.waiting.database.state === "unavailable") && (
         <WaitingSection projectId={projectId} waiting={data.waiting} clock={clock} />
       )}
       <BudgetSection budget={data.budget} clock={clock} />
@@ -211,7 +211,7 @@ function WaitingSection({
   clock,
 }: {
   projectId: string;
-  waiting: WaitingRun[];
+  waiting: Resources["waiting"];
   clock: Clock;
 }) {
   return (
@@ -219,24 +219,33 @@ function WaitingSection({
       <h2 id="waiting-heading" className="text-title-s mb-2 font-semibold">
         Waiting for resources
       </h2>
-      <p className="text-small text-fg-2 mb-3">
-        These runs asked for resources and have not recorded an answer. Studio can&apos;t tell
-        whether their process is still running.
-      </p>
+      {waiting.runs.length > 0 && (
+        <p className="text-small text-fg-2 mb-3">
+          These runs asked for resources and have not recorded an answer. Studio can&apos;t tell
+          whether their process is still running, or which holder a run is really waiting for.
+        </p>
+      )}
+      {waiting.database.state === "unavailable" && (
+        <p className="text-small text-fg mb-3" role="status">
+          Couldn&apos;t read which runs wait for the shared pools. The shared database may be
+          unavailable or need its latest migration.
+        </p>
+      )}
       <ul className="divide-hairline divide-y">
-        {waiting.map((run, index) => (
+        {waiting.runs.map((run, index) => (
           <li key={`${run.run.runId}-${index}`} className="py-3">
             <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
               <RunLink projectId={projectId} run={run.run} label={run.flow} />
               <span className="text-small text-fg-2">
-                Waiting {duration(clock.now.getTime() - run.since)}, since{" "}
+                Waiting {duration(clock.now.getTime() - run.since)} for{" "}
+                {run.source === "local" ? "local" : "shared"} pools, since{" "}
                 <When value={run.since} {...clock} />
               </span>
             </div>
             {run.needs ? (
-              <ul className="mt-2 space-y-3">
+              <ul className="mt-2 space-y-1">
                 {run.needs.map((need, position) => (
-                  <Need key={position} projectId={projectId} need={need} clock={clock} />
+                  <Need key={position} need={need} />
                 ))}
               </ul>
             ) : (
@@ -244,14 +253,20 @@ function WaitingSection({
                 What it needs was not recorded. Runs from older CLI versions don&apos;t record it.
               </p>
             )}
+            <WaitHolders projectId={projectId} run={run} clock={clock} />
           </li>
         ))}
       </ul>
+      {waiting.more > 0 && (
+        <p className="text-small text-fg-2 mt-2">
+          {plural(waiting.more, "older waiting run")} not shown.
+        </p>
+      )}
     </section>
   );
 }
 
-function Need({ projectId, need, clock }: { projectId: string; need: WaitNeed; clock: Clock }) {
+function Need({ need }: { need: WaitNeed }) {
   const requested = need.requests.map(({ actor, step, count }) =>
     [
       actor === "$flow" ? "the whole flow" : `actor ${actor}`,
@@ -275,55 +290,86 @@ function Need({ projectId, need, clock }: { projectId: string; need: WaitNeed; c
         for {requested.join("; ")}.{" "}
         <span className="text-fg-2">
           {need.pool === null
-            ? "The local pools couldn't be read."
+            ? "These pools couldn't be read."
             : need.pool.total === 0
-              ? "It is not in the local pools."
+              ? "It is not in these pools."
               : `${need.pool.free} of ${need.pool.total} free now.`}
         </span>
       </p>
-      {need.blockers.length > 0 && (
-        <ul className="border-hairline mt-1 space-y-1 border-l pl-3" aria-label="Blocked by">
-          {need.blockers.map((blocker, index) => (
-            <Blocker key={index} projectId={projectId} blocker={blocker} clock={clock} />
-          ))}
-          {need.moreBlockers > 0 && (
-            <li className="text-fg-2">and {plural(need.moreBlockers, "more run")}</li>
-          )}
-        </ul>
-      )}
     </li>
   );
 }
 
-function Blocker({
+const HOLDERS_SHOWN = 5;
+function WaitHolders({
   projectId,
-  blocker,
+  run: { holders, moreHolders },
   clock,
 }: {
   projectId: string;
-  blocker: WaitBlocker;
+  run: WaitingRun;
   clock: Clock;
 }) {
-  const shown = blocker.resources.slice(0, 3).join(", ");
-  const more = blocker.resources.length - 3;
+  if (!holders.length) return null;
+  const list = (items: WaitHolder[], label: string) => (
+    <ul className="border-hairline mt-1 space-y-1 border-l pl-3" aria-label={label}>
+      {items.map((holder, index) => (
+        <HolderItem key={index} projectId={projectId} holder={holder} clock={clock} />
+      ))}
+    </ul>
+  );
+  const rest = holders.slice(HOLDERS_SHOWN);
+  return (
+    <div className="text-small mt-2 min-w-0 wrap-anywhere">
+      <p className="text-fg-2">Runs that may be in the way, by what they hold now:</p>
+      {list(holders.slice(0, HOLDERS_SHOWN), "Runs that may be in the way")}
+      {rest.length > 0 && (
+        <details className="mt-1">
+          <summary className="cursor-pointer">
+            Show {plural(rest.length + moreHolders, "more run")}
+          </summary>
+          {list(rest, "More runs that may be in the way")}
+          {moreHolders > 0 && (
+            <p className="text-fg-2 mt-1">
+              {plural(moreHolders, "run")} not listed here; the pool tables show every holder.
+            </p>
+          )}
+        </details>
+      )}
+    </div>
+  );
+}
+
+function HolderItem({
+  projectId,
+  holder,
+  clock,
+}: {
+  projectId: string;
+  holder: WaitHolder;
+  clock: Clock;
+}) {
+  const shown = holder.resources.slice(0, 3).join(", ");
+  const more = holder.resources.length - 3;
   return (
     <li>
-      Blocked by{" "}
-      {blocker.run ? (
-        <RunLink projectId={projectId} run={blocker.run} />
+      {holder.run ? (
+        <RunLink projectId={projectId} run={holder.run} />
       ) : (
-        <span className="font-medium">a lock without a readable owner</span>
+        <span className="font-medium">A lock without a readable owner</span>
       )}{" "}
       <span className="text-fg-2">
-        holding <span className="font-mono">{shown}</span>
+        holds <span className="font-mono">{shown}</span>
         {more > 0 && ` and ${more} more`}
-        {blocker.expiresAt !== null && (
+        {holder.expiresAt !== null && (
           <>
-            , expires <When value={blocker.expiresAt} {...clock} />
+            , {holder.state === "expired" || holder.state === "quarantined" ? "expired" : "expires"}{" "}
+            <When value={holder.expiresAt} {...clock} />
           </>
         )}
-        {blocker.state === "orphaned" && ", process exited"}
-        {blocker.run && !blocker.recorded && ", no local record of this run"}
+        {holder.state === "orphaned" && ", process exited"}
+        {holder.state === "quarantined" && ", needs recovery"}
+        {holder.run && !holder.recorded && ", no local record of this run"}
       </span>
     </li>
   );
@@ -739,8 +785,8 @@ function SpendSources({ sources }: { sources: Budget["sources"] }) {
     );
   return (
     <>
-      {plural(local, "run")} from this machine and {database.runs} from the shared database. A run
-      in both counts once.
+      {plural(local, "run")} from this machine and {database.runs} only in the shared database. A
+      run in both counts once, with what either one recorded.
     </>
   );
 }
@@ -760,7 +806,7 @@ function BudgetSection({ budget, clock }: { budget: Budget; clock: Clock }) {
           )}
         </>
       ),
-      source: "Sum of costUsd recorded by finished runs",
+      source: "Metered cost recorded in this period, including by unfinished runs",
     },
     {
       label: "Without metered cost",

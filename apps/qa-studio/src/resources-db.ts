@@ -1,6 +1,7 @@
 import { Pool } from "pg";
 import { z } from "zod";
 import { connectionConfig } from "./lifecycle-reader";
+import type { Spend } from "./resources-types";
 
 const id = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/);
 const count = z.coerce.number().int().nonnegative();
@@ -8,6 +9,7 @@ const amount = z.coerce.number().finite().nonnegative();
 const resourceSchema = z.object({
   id,
   kind: id,
+  account: count,
   run_id: z.string().max(128).nullable(),
   state: z.enum(["active", "quarantined"]).nullable(),
   expires_at: z.date().nullable(),
@@ -26,7 +28,8 @@ export type DbClaim = {
   heldAs: string | null;
 };
 export type DbInventory = {
-  resources: { id: string; kind: string; claim: DbClaim | null }[];
+  /** `account` is equal for two names of one account. It is not the account's own ID. */
+  resources: { id: string; kind: string; account: number; claim: DbClaim | null }[];
   /** More resources exist than one read returns. */
   truncated: boolean;
 };
@@ -40,32 +43,82 @@ const spendSchema = z.object({
   stopped_at_budget: count,
   actions: amount,
   minutes: amount,
-  shared_unsettled: count,
 });
+const recordedSchema = z.object({
+  id: z.string().max(128),
+  measured: z.boolean().nullable(),
+  cost: amount.nullable(),
+  unpriced: z.boolean(),
+  error_reason: z.string().nullable(),
+  actions: amount.nullable(),
+  minutes: amount.nullable(),
+});
+/** What one store recorded about one run; null means that store has no value for the field. */
+export type RunSpend = {
+  measured: boolean;
+  costUsd: number | null;
+  costUnknown: boolean;
+  stoppedAtBudget: boolean;
+  actions: number | null;
+  minutes: number | null;
+};
 export type DbSpend = {
-  runs: number;
-  meteredUsd: number;
-  meteredRuns: number;
-  costUnknownRuns: number;
-  unmeteredRuns: number;
-  noUsageRuns: number;
-  stoppedAtBudget: number;
-  actions: number;
-  minutes: number;
-  /** Runs of `local.unsettled` that the database also has, counted here instead. */
-  sharedUnsettled: number;
+  /** Totals of the runs that are only in the database. */
+  elsewhere: Spend;
+  /** The database's record of each run that the local store has too, by run ID. */
+  shared: ReadonlyMap<string, RunSpend>;
+};
+const name = z.string().max(256);
+const waitingSchema = z.object({
+  id: z.string().max(128),
+  flow: z.string(),
+  started_at: amount,
+  lease_wait: z.object({
+    t: z.number().finite().nonnegative(),
+    resources: z
+      .array(
+        z.object({
+          actor: name,
+          kind: name,
+          count: z.number().int().positive(),
+          resource: name.optional(),
+          step: name.optional(),
+        })
+      )
+      .nullable(),
+  }),
+  total: count,
+});
+export type RequestedResource = {
+  actor: string;
+  kind: string;
+  count: number;
+  resource?: string;
+  step?: string;
+};
+export type Waiting = {
+  id: string;
+  flow: string;
+  since: number;
+  /** Null when the run did not record what it asked for. */
+  requested: RequestedResource[] | null;
+};
+export type DbWaiting = {
+  runs: Waiting[];
+  /** Waiting runs beyond the ones one read returns. */
+  more: number;
+  /** The named runs that have a verdict here, whatever another copy of them says. */
+  finished: ReadonlySet<string>;
 };
 export interface ResourcesDbReader {
   inventory(projectId: string): Promise<DbInventory>;
   /**
-   * Totals the runs started since `since`. A run in `local.settled` already has its result in
-   * the local store and is left out, so a run recorded in both stores counts once.
+   * Totals the runs started since `since`, except `local`: the runs that the local store
+   * counts already. Those come back one by one, so the caller can merge the two records.
    */
-  spend(
-    projectId: string,
-    since: number,
-    local: { settled: readonly string[]; unsettled: readonly string[] }
-  ): Promise<DbSpend>;
+  spend(projectId: string, since: number, local: readonly string[]): Promise<DbSpend>;
+  /** The unfinished runs that wait for this project's shared pools, newest first. */
+  waiting(projectId: string, local: readonly string[]): Promise<DbWaiting>;
 }
 type Query = (text: string, values: unknown[]) => Promise<{ rows: unknown[] }>;
 
@@ -73,7 +126,7 @@ const RETRY_AFTER_MS = 30_000;
 const RESOURCE_LIMIT = 10_000;
 // `DbLeasePool` claims both the name and the canonical account, so a claim is matched the way
 // the pool refuses one: another name of a leased account is held too.
-const INVENTORY = `SELECT r.id,r.kind,claim.run_id,claim.state,claim.expires_at,claim.expired,held.actor,held.resource AS held_as
+const INVENTORY = `SELECT r.id,r.kind,dense_rank() OVER (ORDER BY r.canonical_id) AS account,claim.run_id,claim.state,claim.expires_at,claim.expired,held.actor,held.resource AS held_as
   FROM qa.lease_resources r
   LEFT JOIN LATERAL (
     SELECT l.run_id,l.state,l.expires_at,l.expires_at <= clock_timestamp() AS expired,l.allocations
@@ -89,11 +142,16 @@ const INVENTORY = `SELECT r.id,r.kind,claim.run_id,claim.state,claim.expires_at,
     LIMIT 1
   ) held ON true
   WHERE r.project_id=$1 ORDER BY r.kind,r.id LIMIT ${RESOURCE_LIMIT + 1}`;
-// A run's cost is unknown when neither its usage nor the older total column has a price.
-const SPEND = `WITH recent AS (
-    SELECT id,error_reason,usage,jsonb_typeof(usage)='object' AS measured,
+const WAITING_LIMIT = 200;
+// A run's cost is unknown when neither its usage nor the older total column has a price. That
+// column is 0 until something is added to it, so only the usage can record a cost of zero.
+const RUN_SPEND = `id,error_reason,usage,jsonb_typeof(usage)='object' AS measured,
       COALESCE((usage->>'costUsd')::double precision,NULLIF(cost_usd,0)) AS cost,
-      COALESCE((usage->>'costUnknown')::boolean,false) AS unpriced
+      COALESCE((usage->>'costUnknown')::boolean,false) AS unpriced,
+      (usage->>'actions')::double precision AS actions,
+      (usage->>'minutes')::double precision AS minutes`;
+const SPEND = `WITH recent AS (
+    SELECT ${RUN_SPEND}
     FROM qa.runs WHERE project_id=$1 AND started_at >= $2 AND id <> ALL($3::text[])
   )
   SELECT count(*) AS runs,
@@ -103,10 +161,18 @@ const SPEND = `WITH recent AS (
     count(*) FILTER (WHERE measured AND cost IS NULL AND NOT unpriced) AS unmetered_runs,
     count(*) FILTER (WHERE measured IS NOT TRUE AND cost IS NULL) AS no_usage_runs,
     count(*) FILTER (WHERE error_reason='budget') AS stopped_at_budget,
-    COALESCE(sum((usage->>'actions')::double precision),0) AS actions,
-    COALESCE(sum((usage->>'minutes')::double precision),0) AS minutes,
-    count(*) FILTER (WHERE id = ANY($4::text[])) AS shared_unsettled
+    COALESCE(sum(actions),0) AS actions,
+    COALESCE(sum(minutes),0) AS minutes
   FROM recent`;
+const SHARED_SPEND = `SELECT ${RUN_SPEND}
+  FROM qa.runs WHERE project_id=$1 AND id = ANY($2::text[])`;
+// `PgRunStore` sets `lease_wait` while a run waits and clears it on the answer. A run that a
+// lost worker or a cancellation ended keeps the value, so the verdict decides as well.
+const WAITING = `SELECT id,flow,started_at,lease_wait,count(*) OVER () AS total
+  FROM qa.runs WHERE project_id=$1 AND lease_wait IS NOT NULL AND verdict IS NULL AND started_at IS NOT NULL
+  ORDER BY started_at DESC,id LIMIT ${WAITING_LIMIT}`;
+const FINISHED = `SELECT id FROM qa.runs
+  WHERE project_id=$1 AND id = ANY($2::text[]) AND verdict IS NOT NULL`;
 
 /**
  * Reads the shared lease inventory and recorded spend with SELECT only. It never returns
@@ -137,6 +203,7 @@ export class PgResourcesReader implements ResourcesDbReader {
         resources: resources.slice(0, RESOURCE_LIMIT).map((row) => ({
           id: row.id,
           kind: row.kind,
+          account: row.account,
           claim:
             row.run_id === null || !row.state || !row.expires_at
               ? null
@@ -152,30 +219,60 @@ export class PgResourcesReader implements ResourcesDbReader {
       };
     });
   }
-  async spend(
-    projectId: string,
-    since: number,
-    local: { settled: readonly string[]; unsettled: readonly string[] }
-  ): Promise<DbSpend> {
+  async spend(projectId: string, since: number, local: readonly string[]): Promise<DbSpend> {
     return this.attempt("spend", async () => {
-      const { rows } = await this.query(SPEND, [
-        projectId,
-        since,
-        [...local.settled],
-        [...local.unsettled],
-      ]);
+      const { rows } = await this.query(SPEND, [projectId, since, [...local]]);
       const row = spendSchema.parse(rows[0]);
+      const recorded = local.length
+        ? z
+            .array(recordedSchema)
+            .parse((await this.query(SHARED_SPEND, [projectId, [...local]])).rows)
+        : [];
       return {
-        runs: row.runs,
-        meteredUsd: row.metered_usd,
-        meteredRuns: row.metered_runs,
-        costUnknownRuns: row.cost_unknown_runs,
-        unmeteredRuns: row.unmetered_runs,
-        noUsageRuns: row.no_usage_runs,
-        stoppedAtBudget: row.stopped_at_budget,
-        actions: row.actions,
-        minutes: row.minutes,
-        sharedUnsettled: row.shared_unsettled,
+        elsewhere: {
+          runs: row.runs,
+          meteredUsd: row.metered_usd,
+          meteredRuns: row.metered_runs,
+          costUnknownRuns: row.cost_unknown_runs,
+          unmeteredRuns: row.unmetered_runs,
+          noUsageRuns: row.no_usage_runs,
+          stoppedAtBudget: row.stopped_at_budget,
+          actions: row.actions,
+          minutes: row.minutes,
+        },
+        shared: new Map(
+          recorded.map((run) => [
+            run.id,
+            {
+              measured: run.measured === true,
+              costUsd: run.cost,
+              costUnknown: run.unpriced,
+              stoppedAtBudget: run.error_reason === "budget",
+              actions: run.actions,
+              minutes: run.minutes,
+            },
+          ])
+        ),
+      };
+    });
+  }
+  async waiting(projectId: string, local: readonly string[]): Promise<DbWaiting> {
+    return this.attempt("waiting", async () => {
+      const runs = z.array(waitingSchema).parse((await this.query(WAITING, [projectId])).rows);
+      const finished = local.length
+        ? z
+            .array(z.object({ id: z.string() }))
+            .parse((await this.query(FINISHED, [projectId, [...local]])).rows)
+        : [];
+      return {
+        runs: runs.map((run) => ({
+          id: run.id,
+          flow: run.flow,
+          since: run.started_at + run.lease_wait.t,
+          requested: run.lease_wait.resources,
+        })),
+        more: (runs[0]?.total ?? 0) - runs.length,
+        finished: new Set(finished.map((run) => run.id)),
       };
     });
   }
@@ -220,6 +317,6 @@ function connect(url: string): ResourcesDbReader {
     return PgResourcesReader.connect(url);
   } catch {
     const refused = () => Promise.reject(new Error("QA_DATABASE_URL settings were refused"));
-    return { inventory: refused, spend: refused };
+    return { inventory: refused, spend: refused, waiting: refused };
   }
 }

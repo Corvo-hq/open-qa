@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
 import { TooltipProvider } from "@/ui/components/tooltip";
 import { ResourcesPage } from "./resources-page";
-import type { Budget, ResourceRow, Resources, WaitingRun } from "./resources-types";
+import type { Budget, ResourceRow, Resources, WaitHolder, WaitingRun } from "./resources-types";
 
 const NOW = Date.parse("2026-12-20T12:00:00Z");
 const masked = { runId: "run-[redacted]", linkId: null };
@@ -31,6 +31,7 @@ const budget: Budget = {
 function data(override: {
   resources?: ResourceRow[];
   waiting?: WaitingRun[];
+  waits?: Partial<Resources["waiting"]>;
   budget?: Partial<Budget>;
   check?: Resources["inventories"][number]["check"];
 }): Resources {
@@ -49,7 +50,12 @@ function data(override: {
       },
     ],
     history: { scanned: 1, limit: 200, skipped: 0 },
-    waiting: override.waiting ?? [],
+    waiting: {
+      runs: override.waiting ?? [],
+      more: 0,
+      database: { state: "not-configured" },
+      ...override.waits,
+    },
     budget: { ...budget, ...override.budget },
   };
 }
@@ -112,6 +118,7 @@ it("renders masked run IDs as text in the holder, health and waiting parts", () 
     waiting: [
       {
         run: masked,
+        source: "local",
         flow: "checkout",
         since: NOW - 125 * 60_000,
         needs: [
@@ -121,78 +128,110 @@ it("renders masked run IDs as text in the holder, health and waiting parts", () 
             count: 1,
             requests: [{ actor: "buyer", step: "sign_in", count: 1 }],
             pool: { free: 0, total: 1 },
-            blockers: [
-              {
-                run: masked,
-                recorded: true,
-                state: "leased",
-                resources: ["alice"],
-                expiresAt: null,
-              },
-            ],
-            moreBlockers: 0,
           },
         ],
+        holders: [
+          { run: masked, recorded: true, state: "leased", resources: ["alice"], expiresAt: null },
+        ],
+        moreHolders: 0,
       },
     ],
   });
   expect(html).not.toMatch(/href="[^"]*\/runs/);
   expect(text).toContain("run-[redacted]");
   expect(text).toContain("Failed");
-  expect(text).toContain("Waiting 2 h 5 min");
+  expect(text).toContain("Waiting 2 h 5 min for local pools");
 });
 
-it("names what a waiting run needs and links the runs in its way", () => {
+const holder = (id: string, extra: Partial<WaitHolder> = {}): WaitHolder => ({
+  run: linked(id),
+  recorded: true,
+  state: "leased",
+  resources: ["a"],
+  expiresAt: null,
+  ...extra,
+});
+const waits: WaitingRun = {
+  run: linked("waiting"),
+  source: "local",
+  flow: "checkout",
+  since: NOW - 3 * 60_000,
+  needs: [
+    {
+      kind: "app-user",
+      resource: null,
+      count: 3,
+      requests: [
+        { actor: "buyer", step: "sign_in", count: 2 },
+        { actor: "$flow", step: null, count: 1 },
+      ],
+      pool: { free: 1, total: 6 },
+    },
+  ],
+  holders: [],
+  moreHolders: 0,
+};
+it("names what a waiting run needs and links the runs that may be in its way", () => {
   const { html, text } = render({
     waiting: [
       {
-        run: linked("waiting"),
-        flow: "checkout",
-        since: NOW - 3 * 60_000,
-        needs: [
-          {
-            kind: "app-user",
-            resource: null,
-            count: 3,
-            requests: [
-              { actor: "buyer", step: "sign_in", count: 2 },
-              { actor: "$flow", step: null, count: 1 },
-            ],
-            pool: { free: 1, total: 6 },
-            blockers: [
-              {
-                run: linked("holder"),
-                recorded: true,
-                state: "orphaned",
-                resources: ["a", "b", "c", "d"],
-                expiresAt: NOW + 60_000,
-              },
-              {
-                run: { runId: "elsewhere", linkId: null },
-                recorded: false,
-                state: "leased",
-                resources: ["e"],
-                expiresAt: null,
-              },
-            ],
-            moreBlockers: 1,
-          },
+        ...waits,
+        holders: [
+          holder("holder", {
+            state: "orphaned",
+            resources: ["a", "b", "c", "d"],
+            expiresAt: NOW + 60_000,
+          }),
+          holder("", {
+            run: { runId: "elsewhere", linkId: null },
+            recorded: false,
+            resources: ["e"],
+          }),
+          holder("", { run: null, recorded: false, state: "unknown", resources: ["f"] }),
+          holder("stuck", { state: "quarantined", expiresAt: NOW - 60_000 }),
         ],
       },
-      { run: linked("old"), flow: "older", since: NOW - 1000, needs: null },
+      { ...waits, run: linked("old"), flow: "older", source: "database", needs: null },
     ],
   });
-  expect(text).toContain("Waiting 3 min");
+  expect(text).toContain("Waiting 3 min for local pools");
+  expect(text).toContain("Waiting 3 min for shared pools");
   expect(text).toContain(
     "Needs 3 app-user for actor buyer (2), first step sign_in; the whole flow (1). 1 of 6 free now."
   );
-  expect(text).toContain(
-    "Blocked by holder holding a, b, c and 1 more, expires 12:01, process exited"
-  );
+  expect(text).toContain("holder holds a, b, c and 1 more, expires 12:01, process exited");
   expect(html).toContain('href="/projects/demo/runs/holder"');
-  expect(text).toContain("Blocked by elsewhere holding e, no local record of this run");
-  expect(text).toContain("and 1 more run");
+  expect(text).toContain("elsewhere holds e, no local record of this run");
+  expect(text).toContain("A lock without a readable owner holds f");
+  expect(text).toContain("stuck holds a, expired 11:59, needs recovery");
   expect(text).toContain("What it needs was not recorded");
+  // The page lists candidates; it does not say which one is the cause.
+  expect(text).toContain("Runs that may be in the way");
+  expect(text).not.toMatch(/blocked by/i);
+  expect(html.match(/<details/g)).toBeNull();
+});
+
+it("keeps every holder of a long list on the page and says what is left out", () => {
+  const holders = Array.from({ length: 7 }, (_, index) => holder(`h-${index}`));
+  const { html, text } = render({
+    waiting: [{ ...waits, holders, moreHolders: 3 }],
+    waits: { more: 4 },
+  });
+  for (const { run } of holders) expect(html).toContain(`href="/projects/demo/runs/${run!.runId}"`);
+  expect(html.indexOf("runs/h-4")).toBeLessThan(html.indexOf("<details"));
+  expect(html.indexOf("runs/h-5")).toBeGreaterThan(html.indexOf("<details"));
+  expect(text).toContain("Show 5 more runs");
+  expect(text).toContain("3 runs not listed here");
+  expect(text).toContain("4 older waiting runs not shown");
+});
+
+it("says when the waits for the shared pools could not be read", () => {
+  const unread = "Couldn't read which runs wait for the shared pools";
+  const { text } = render({ waits: { database: { state: "unavailable" } } });
+  expect(text).toContain("Waiting for resources");
+  expect(text).toContain(unread);
+  expect(render({}).text).not.toContain("Waiting for resources");
+  expect(render({ waiting: [waits] }).text).not.toContain(unread);
 });
 
 it("renders one page of a large pool, once", () => {
@@ -217,6 +256,8 @@ it("claims no more about cost than the records do", () => {
   const priced = render({}).text;
   expect(priced).toContain("$0.75 across 2 runs");
   expect(priced).not.toContain("priced part");
+  // Cost adds up while a run goes on, so it is not only that of finished runs.
+  expect(priced).toContain("Metered cost recorded in this period, including by unfinished runs");
   expect(priced).toContain("Cost limit per T1 run$1.00");
   expect(priced).toContain("Ask before batches aboveNot set");
   const partly = render({ budget: { costUnknownRuns: 1 } }).text;
@@ -224,7 +265,7 @@ it("claims no more about cost than the records do", () => {
   expect(partly).toContain("the total may be higher");
   const both = { local: 1, database: { state: "available", runs: 1 } } as const;
   expect(render({ budget: { sources: both } }).text).toContain(
-    "1 run from this machine and 1 from the shared database"
+    "1 run from this machine and 1 only in the shared database"
   );
   const down = { local: 2, database: { state: "unavailable", runs: 0 } } as const;
   expect(render({ budget: { sources: down } }).text).toContain(

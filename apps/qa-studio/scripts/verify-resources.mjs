@@ -328,12 +328,12 @@ try {
         `${theme} ${width} waiting run`,
         await page.getByRole("heading", { name: "Waiting for resources" }).isVisible()
       );
-      const blocker = page
-        .getByRole("list", { name: "Blocked by" })
+      const holder = page
+        .getByRole("list", { name: "Runs that may be in the way", exact: true })
         .getByRole("link", { name: "checkout-live" });
       check(
-        `${theme} ${width} waiting run links to its blocker`,
-        (await blocker.getAttribute("href")) === "/projects/resources/runs/checkout-live"
+        `${theme} ${width} waiting run links to a holder that may be in the way`,
+        (await holder.getAttribute("href")) === "/projects/resources/runs/checkout-live"
       );
       check(
         `${theme} ${width} older waiting run`,

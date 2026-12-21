@@ -25,6 +25,8 @@ pnpm --filter @corvo/qa db:migrate
 
 `0018_classification_registry` 保留既有分類與人工標籤，為新的標籤明細增加 nullable JSON 欄位，並以形狀與列內一致性檢查取代固定分類清單。部署時序、備份與回滾限制見 [失敗分類](classification.md#postgresql-upgrade-and-rollback)。
 
+`0020_run_lease_wait` 為 `qa.runs` 新增 nullable `lease_wait` 與部分索引。run 等待共用資源時記錄需要的 actor、種類、數量、資源名稱與 step，不含任何資源內容；借到、失敗或 run 完成就清空。Studio 的 Resources 頁據此列出等待中的 run。先套用 migration 再啟動新 worker；尚未套用時，Studio 仍會顯示資源與花費，並註明讀不到共用池的等待狀態。
+
 ## 連線與權限
 
 `QA_DATABASE_URL` 由執行者傳入，不會自動讀 `.env.qa` 或 `.qa/.env.local`。`QA_PROJECT_ID` 是 metadata scope，所有 repository 查詢及唯一鍵都包含它；它不是對不受信任 SQL 使用者的安全隔離。不同安全邊界使用不同 database／DB role，不把 pool 暴露給 agent。

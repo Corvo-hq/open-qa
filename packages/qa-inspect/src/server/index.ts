@@ -8,3 +8,5 @@ export { assetMime, embeddedAssets } from "./embedded-assets";
 export { readHealShot } from "./heal-shot";
 export { holderProcess, localLeaseKeys, readLocalLock } from "./leases";
 export type { LocalLeaseHolder, LocalLock } from "./leases";
+export { ConsumerRegistryError, readConsumerManifest } from "./consumer-manifest";
+export type { ConsumerManifest } from "./consumer-manifest";

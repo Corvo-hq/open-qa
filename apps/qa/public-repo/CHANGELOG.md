@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Added a read-only Resources page to Studio settings: account pools, lease holders,
+  recent results per account, runs waiting for resources, and recorded spend. Apply
+  PostgreSQL migration `0020_run_lease_wait` before starting the new worker.
+
 ## 0.1.0-alpha.5
 
 - Added result traces, suite acceptance criteria and coverage, and CTRF exports

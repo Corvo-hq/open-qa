@@ -10,7 +10,9 @@ import {
   resourcesDbReader,
   type DbClaim,
   type DbSpend,
+  type DbWaiting,
   type ResourcesDbReader,
+  type RunSpend,
 } from "./resources-db";
 import type { ResourceRow, Resources } from "./resources-types";
 
@@ -156,7 +158,7 @@ async function read(root: string, lockRoot: string, options = {}) {
   if (result.kind !== "success") throw new Error("Expected resources");
   return result;
 }
-const NO_SPEND: DbSpend = {
+const NO_SPEND: DbSpend["elsewhere"] = {
   runs: 0,
   meteredUsd: 0,
   meteredRuns: 0,
@@ -166,22 +168,29 @@ const NO_SPEND: DbSpend = {
   stoppedAtBudget: 0,
   actions: 0,
   minutes: 0,
-  sharedUnsettled: 0,
 };
 function database(
-  resources: { id: string; kind: string; claim?: DbClaim }[],
-  spend: Partial<DbSpend> = {},
-  truncated = false
+  resources: { id: string; kind: string; account?: number; claim?: DbClaim }[],
+  other: {
+    elsewhere?: Partial<DbSpend["elsewhere"]>;
+    shared?: Record<string, RunSpend>;
+    waiting?: Partial<DbWaiting>;
+    truncated?: boolean;
+  } = {}
 ): ResourcesDbReader {
   return {
     inventory: async (projectId) => {
       if (projectId !== "demo") throw new Error("Wrong project");
       return {
-        truncated,
-        resources: resources.map((item) => ({ claim: null, ...item })),
+        truncated: other.truncated ?? false,
+        resources: resources.map((item, index) => ({ claim: null, account: index, ...item })),
       };
     },
-    spend: async () => ({ ...NO_SPEND, ...spend }),
+    spend: async () => ({
+      elsewhere: { ...NO_SPEND, ...other.elsewhere },
+      shared: new Map(Object.entries(other.shared ?? {})),
+    }),
+    waiting: async () => ({ runs: [], more: 0, finished: new Set(), ...other.waiting }),
   };
 }
 const claim = (runId: string, extra: Partial<DbClaim> = {}): DbClaim => ({
@@ -237,9 +246,21 @@ it("masks private values in every field that leaves the server", async () => {
       { actor: "$flow", kind: NAMED_KIND, count: 1, resource: leak },
     ],
   });
-  const db = database([
-    { id: leak, kind: leak, claim: claim(leak, { actor: leak, heldAs: `db-${DB_PASSWORD}` }) },
-  ]);
+  const db = database(
+    [{ id: leak, kind: leak, claim: claim(leak, { actor: leak, heldAs: `db-${DB_PASSWORD}` }) }],
+    {
+      waiting: {
+        runs: [
+          {
+            id: `shared-${leak}`,
+            flow: DB_PASSWORD,
+            since: NOW - 6000,
+            requested: [{ actor: leak, kind: leak, count: 1, step: leak }],
+          },
+        ],
+      },
+    }
+  );
   const result = await read(root, lockRoot, { db, secrets: [DB_PASSWORD] });
   const text = JSON.stringify(result);
   for (const secret of [leak, PASSWORD, TOKEN, OTP, DB_PASSWORD, "unrelated-token-value"])
@@ -255,8 +276,9 @@ it("masks private values in every field that leaves the server", async () => {
     run: { runId: "health-[redacted]", linkId: null },
     status: "unknown",
   });
-  expect(result.data.waiting).toMatchObject([
+  expect(result.data.waiting.runs).toMatchObject([
     { run: { runId: "waits-[redacted]", linkId: null }, flow: "login with [redacted]" },
+    { run: { runId: "shared-[redacted]", linkId: null }, flow: "[redacted]" },
   ]);
   // Only the tiers a flow can have are limits.
   expect(result.data.budget.limits.map((limit) => limit.scope)).toEqual(["run", "T1", "batch"]);
@@ -278,19 +300,34 @@ it("keeps Studio's own words when a short password equals one", async () => {
   expect(data.inventories[0]!.pools[0]!.resources.map((item) => item.id)).not.toContain("alice");
 });
 
-it("masks with the values the consumer declares public left readable", async () => {
+const manifest = {
+  module: "./registry.ts",
+  exportName: "createRegistry",
+  publicEnv: ["QA_SENDER_NAME"],
+  hooks: ["fixture.seed"],
+};
+async function withManifest(value: unknown) {
   const { root, lockRoot } = await project(
     `${envText}\nQA_SENDER_NAME=checkout-suite\nQA_OTHER_NAME=returns-suite\n`
   );
   await mkdir(join(root, "hooks"));
-  await writeFile(
-    join(root, "hooks", "registry.json"),
-    JSON.stringify({ module: "./hooks.ts", publicEnv: ["QA_SENDER_NAME"] })
-  );
+  await writeFile(join(root, "hooks", "registry.ts"), 'throw new Error("must not be imported");');
+  await writeFile(join(root, "hooks", "registry.json"), JSON.stringify(value));
   await run(root, "w1", { startedAt: NOW - 1000, flow: "checkout-suite" });
   await run(root, "w2", { startedAt: NOW - 2000, flow: "returns-suite" });
-  const { data } = await read(root, lockRoot);
-  expect(data.waiting.map((item) => item.flow)).toEqual(["checkout-suite", "[redacted]"]);
+  return (await read(root, lockRoot)).data.waiting.runs.map((item) => item.flow);
+}
+it("leaves values readable that a valid consumer manifest declares public", async () => {
+  expect(await withManifest(manifest)).toEqual(["checkout-suite", "[redacted]"]);
+});
+it.each([
+  ["no exportName", { ...manifest, exportName: undefined }],
+  ["no hooks", { ...manifest, hooks: undefined }],
+  ["a duplicate hook", { ...manifest, hooks: ["fixture.seed", "fixture.seed"] }],
+  ["an unknown field", { ...manifest, private: false }],
+  ["a missing module", { ...manifest, module: "./absent.ts" }],
+])("treats nothing as public when the CLI refuses the manifest: %s", async (_, value) => {
+  expect(await withManifest(value)).toEqual(["[redacted]", "[redacted]"]);
 });
 
 it("shows nothing when there are more values than the masking can hold", async () => {
@@ -465,7 +502,7 @@ it("finds a holder's run beyond the recent history", async () => {
   });
 });
 
-it("shows what a waiting run needs, since when, and which runs are in its way", async () => {
+it("shows what a waiting run needs, since when, and every run that holds some of it", async () => {
   const { root, lockRoot } = await project(envText);
   const pool = resources.QA_RESOURCE_POOLS["app-user"];
   const hold = (id: keyof typeof pool, runId: string, extra: Record<string, unknown> = {}) =>
@@ -495,53 +532,204 @@ it("shows what a waiting run needs, since when, and which runs are in its way", 
     ],
   });
   const { data } = await read(root, lockRoot);
-  expect(data.waiting).toEqual([
+  expect(data.waiting).toEqual({
+    more: 0,
+    database: { state: "not-configured" },
+    runs: [
+      {
+        run: { runId: "waiting", linkId: "waiting" },
+        source: "local",
+        flow: "checkout",
+        since: NOW - 960,
+        needs: [
+          {
+            kind: "app-user",
+            resource: null,
+            count: 3,
+            requests: [
+              { actor: "buyer", step: "sign_in", count: 2 },
+              { actor: "$flow", step: null, count: 1 },
+            ],
+            pool: { free: 2, total: 5 },
+          },
+          expect.objectContaining({ resource: "shared-inbox", pool: { free: 1, total: 1 } }),
+          expect.objectContaining({ kind: "telegram-user", pool: { free: 0, total: 0 } }),
+        ],
+        holders: [
+          {
+            run: { runId: "soon", linkId: "soon" },
+            recorded: true,
+            state: "leased",
+            resources: ["bob"],
+            expiresAt: NOW + 30_000,
+          },
+          {
+            run: { runId: "late", linkId: null },
+            recorded: false,
+            state: "orphaned",
+            resources: ["alice", "carol"],
+            expiresAt: NOW + 80_000,
+          },
+        ],
+        moreHolders: 0,
+      },
+    ],
+  });
+});
+
+it("lists the holder of the other account when a named one also has an alias in the pool", async () => {
+  const a = { email: "a@example.test", password: "a-password-1" };
+  const b = { email: "b@example.test", password: "b-password-1" };
+  const { root, lockRoot } = await project(
+    [
+      `QA_RESOURCES='${JSON.stringify({ A: a })}'`,
+      `QA_RESOURCE_POOLS='${JSON.stringify({ "app-user": { "A-alias": a, B: b }, other: { C: { password: "c-password-1" } } })}'`,
+    ].join("\n")
+  );
+  const owner = { pid: 1, hostname: "this-host", expiresAt: NOW + 60_000 };
+  await lock(lockRoot, localLeaseKeys("B", b).name, { ...owner, runId: "holds-b", resource: "B" });
+  // Holds nothing the waiting run asked for.
+  const c = localLeaseKeys("C", { password: "c-password-1" });
+  await lock(lockRoot, c.name, { ...owner, runId: "unrelated", resource: "C" });
+  await run(root, "waiting", {
+    startedAt: NOW - 1000,
+    requested: [
+      { actor: "buyer", kind: NAMED_KIND, count: 1, resource: "A" },
+      { actor: "seller", kind: "app-user", count: 1 },
+    ],
+  });
+  const { data } = await read(root, lockRoot);
+  // Each need alone finds something free, and still B is what the run cannot get.
+  expect(data.waiting.runs[0]!.needs).toMatchObject([
+    { resource: "A", pool: { free: 1, total: 1 } },
+    { kind: "app-user", pool: { free: 1, total: 2 } },
+  ]);
+  expect(data.waiting.runs[0]!.holders).toMatchObject([
+    { run: { runId: "holds-b" }, resources: ["B"] },
+  ]);
+});
+
+it("still lists a waiting run after more newer runs than the health window has", async () => {
+  const { root, lockRoot } = await project(envText);
+  const requested = [{ actor: "a", kind: "app-user", count: 1 }];
+  await run(root, "waiting", { startedAt: NOW - 100_000, requested });
+  for (let index = 0; index < 200; index++)
+    await run(root, `newer-${index}`, { startedAt: NOW - 1000 - index, verdict: "passed" });
+  const { data } = await read(root, lockRoot);
+  expect(data.waiting.runs).toMatchObject([
+    { run: { runId: "waiting" }, needs: [{ kind: "app-user", count: 1 }] },
+  ]);
+  // The health window itself stays the latest 200.
+  expect(data.history).toEqual({ scanned: 200, limit: 200, skipped: 0 });
+});
+
+it("lists runs that wait for the shared pools with the holders of those pools", async () => {
+  const { root, lockRoot } = await project(envText);
+  // The same names are leased locally by another run, which shared pools know nothing about.
+  const alice = localLeaseKeys("alice", resources.QA_RESOURCE_POOLS["app-user"].alice).name;
+  await lock(lockRoot, alice, { pid: 1, runId: "local-holder", resource: "alice" });
+  const db = database(
+    [
+      { id: "u1", kind: "app-user", account: 1, claim: claim("holder", { heldAs: "u1" }) },
+      { id: "u1-alias", kind: "app-user", account: 1, claim: claim("holder", { heldAs: "u1" }) },
+      // Unlike a local lock, an expired claim still keeps the account.
+      { id: "u2", kind: "app-user", account: 2, claim: claim("dead", { expired: true }) },
+      { id: "u3", kind: "app-user", account: 3 },
+      { id: "u3-alias", kind: "app-user", account: 3 },
+      { id: "inbox", kind: "email-inbox", account: 4, claim: claim("reader") },
+      { id: "other", kind: "email-inbox", account: 5, claim: claim("unrelated") },
+    ],
     {
-      run: { runId: "waiting", linkId: "waiting" },
-      flow: "checkout",
-      since: NOW - 960,
+      waiting: {
+        more: 2,
+        runs: [
+          {
+            id: "shared-wait",
+            flow: "Search",
+            since: NOW - 5000,
+            requested: [
+              { actor: "buyer", kind: "app-user", count: 2, step: "sign_in" },
+              { actor: "buyer", kind: NAMED_KIND, count: 1, resource: "inbox" },
+            ],
+          },
+        ],
+      },
+    }
+  );
+  const { data, completeness } = await read(root, lockRoot, { db });
+  expect(completeness).toBe("complete");
+  expect(data.waiting).toMatchObject({ more: 2, database: { state: "available" } });
+  expect(data.waiting.runs).toEqual([
+    {
+      // No local copy, so there is no page to link to.
+      run: { runId: "shared-wait", linkId: null },
+      source: "database",
+      flow: "Search",
+      since: NOW - 5000,
       needs: [
         {
           kind: "app-user",
           resource: null,
-          count: 3,
-          requests: [
-            { actor: "buyer", step: "sign_in", count: 2 },
-            { actor: "$flow", step: null, count: 1 },
-          ],
-          pool: { free: 2, total: 5 },
-          blockers: [
-            {
-              run: { runId: "soon", linkId: "soon" },
-              recorded: true,
-              state: "leased",
-              resources: ["bob"],
-              expiresAt: NOW + 30_000,
-            },
-            {
-              run: { runId: "late", linkId: null },
-              recorded: false,
-              state: "orphaned",
-              resources: ["alice", "carol"],
-              expiresAt: NOW + 80_000,
-            },
-          ],
-          moreBlockers: 0,
+          count: 2,
+          requests: [{ actor: "buyer", step: "sign_in", count: 2 }],
+          pool: { free: 1, total: 3 },
         },
-        // Enough is free, so nothing is named as the reason to wait.
-        expect.objectContaining({
-          resource: "shared-inbox",
-          pool: { free: 1, total: 1 },
-          blockers: [],
-        }),
-        expect.objectContaining({
-          kind: "telegram-user",
-          pool: { free: 0, total: 0 },
-          blockers: [],
-        }),
+        expect.objectContaining({ resource: "inbox", pool: { free: 0, total: 1 } }),
       ],
+      holders: [
+        expect.objectContaining({ run: { runId: "holder", linkId: null } }),
+        expect.objectContaining({ run: { runId: "dead", linkId: null }, state: "expired" }),
+        expect.objectContaining({ run: { runId: "reader", linkId: null }, resources: ["inbox"] }),
+      ],
+      moreHolders: 0,
     },
   ]);
+});
+
+it("lists a waiting run of both stores once and drops one that either store finished", async () => {
+  const { root, lockRoot } = await project(envText);
+  const requested = [{ actor: "a", kind: "app-user", count: 1 }];
+  await run(root, "both", { startedAt: NOW - 1000, requested });
+  await run(root, "done-there", { startedAt: NOW - 2000, requested });
+  await run(root, "done-here", { startedAt: NOW - 3000, requested, verdict: "error" });
+  const wait = (id: string) => ({ id, flow: "checkout", since: NOW - 900, requested });
+  const db = database([{ id: "u1", kind: "app-user", claim: claim("holder") }], {
+    waiting: {
+      runs: [wait("both"), wait("done-here")],
+      finished: new Set(["done-there"]),
+    },
+  });
+  const waiting = vi.spyOn(db, "waiting");
+  const { data } = await read(root, lockRoot, { db });
+  expect(data.waiting.runs).toMatchObject([
+    {
+      run: { runId: "both", linkId: "both" },
+      source: "database",
+      holders: [{ run: { runId: "holder" } }],
+    },
+  ]);
+  expect(data.waiting.runs).toHaveLength(1);
+  expect(waiting.mock.calls[0]![0]).toBe("demo");
+  expect([...waiting.mock.calls[0]![1]].sort()).toEqual(["both", "done-there"]);
+});
+
+it("counts the waiting runs and holders that one page leaves out", async () => {
+  const accounts = Object.fromEntries(
+    Array.from({ length: 101 }, (_, index) => [`u${index}`, { password: `password-${index}` }])
+  );
+  const { root, lockRoot } = await project(
+    `QA_RESOURCE_POOLS='${JSON.stringify({ "app-user": accounts })}'\n`
+  );
+  for (const [id, value] of Object.entries(accounts))
+    await lock(lockRoot, localLeaseKeys(id, value).name, { runId: `run-${id}`, resource: id });
+  const requested = [{ actor: "a", kind: "app-user", count: 1 }];
+  for (let index = 0; index < 201; index++)
+    await run(root, `w-${index}`, { startedAt: NOW - 1000 - index, requested });
+  const { data } = await read(root, lockRoot);
+  expect(data.waiting.runs).toHaveLength(200);
+  expect(data.waiting.more).toBe(1);
+  expect(data.waiting.runs[0]!.holders).toHaveLength(100);
+  expect(data.waiting.runs[0]!.moreHolders).toBe(1);
 });
 
 it("counts two names of one account as one free resource", async () => {
@@ -554,7 +742,7 @@ it("counts two names of one account as one free resource", async () => {
     requested: [{ actor: "a", kind: "app-user", count: 2 }],
   });
   const { data } = await read(root, lockRoot);
-  expect(data.waiting[0]!.needs![0]!.pool).toEqual({ free: 1, total: 1 });
+  expect(data.waiting.runs[0]!.needs![0]!.pool).toEqual({ free: 1, total: 1 });
 });
 
 it("lists only runs whose complete log still waits for resources", async () => {
@@ -571,12 +759,15 @@ it("lists only runs whose complete log still waits for resources", async () => {
   await run(root, "finished", { startedAt: NOW - 3000, requested, verdict: "error" });
   await run(root, "setup", { startedAt: NOW - 4000, phase: "setup" });
   const { data } = await read(root, lockRoot);
-  expect(data.waiting).toEqual([
+  expect(data.waiting.runs).toEqual([
     {
       run: { runId: "old-cli", linkId: "old-cli" },
+      source: "local",
       flow: "checkout",
       since: NOW - 1000,
       needs: null,
+      holders: [],
+      moreHolders: 0,
     },
   ]);
 });
@@ -588,7 +779,7 @@ it("says the pools are unread instead of blaming a run when the inventory is inv
     requested: [{ actor: "a", kind: "app-user", count: 1 }],
   });
   const { data } = await read(root, lockRoot);
-  expect(data.waiting[0]!.needs).toMatchObject([{ pool: null, blockers: [] }]);
+  expect(data.waiting.runs[0]).toMatchObject({ needs: [{ pool: null }], holders: [] });
 });
 
 it("shows the saved doctor check of the account pool with its time", async () => {
@@ -745,12 +936,21 @@ it("adds the database inventory with the claims and clock the database decided",
   ]);
   // Doctor only checks the local pool.
   expect(shared.check).toBeNull();
-  const cut = await read(root, lockRoot, { db: database([], {}, true) });
+  const cut = await read(root, lockRoot, { db: database([], { truncated: true }) });
   expect(cut).toMatchObject({ completeness: "partial" });
   expect(cut.data.inventories[1]).toMatchObject({ truncated: true });
 });
 
-it("adds up spend from both stores and counts a run in both once", async () => {
+const recorded = (extra: Partial<RunSpend> = {}): RunSpend => ({
+  measured: true,
+  costUsd: null,
+  costUnknown: false,
+  stoppedAtBudget: false,
+  actions: null,
+  minutes: null,
+  ...extra,
+});
+it("adds the runs that only the database has to the local ones", async () => {
   const { root, lockRoot } = await project(envText);
   const usage = { inputTokens: 1, outputTokens: 1, actions: 10, minutes: 1.5 };
   await run(root, "here", {
@@ -758,9 +958,8 @@ it("adds up spend from both stores and counts a run in both once", async () => {
     verdict: "passed",
     usage: { ...usage, costUsd: 0.1 },
   });
-  await run(root, "copied", { startedAt: NOW - 2000 });
   await run(root, "old", { startedAt: NOW - 31 * 86_400_000, verdict: "passed" });
-  const db = database([], {
+  const elsewhere = {
     runs: 3,
     meteredUsd: 0.2,
     meteredRuns: 2,
@@ -768,15 +967,11 @@ it("adds up spend from both stores and counts a run in both once", async () => {
     actions: 5,
     minutes: 2,
     stoppedAtBudget: 1,
-    sharedUnsettled: 1,
-  });
+  };
+  const db = database([], { elsewhere });
   const spend = vi.spyOn(db, "spend");
   const { data } = await read(root, lockRoot, { db });
-  expect(spend).toHaveBeenCalledExactlyOnceWith(
-    "demo",
-    NOW - 30 * 86_400_000,
-    expect.objectContaining({ settled: ["here"], unsettled: ["copied"] })
-  );
+  expect(spend).toHaveBeenCalledExactlyOnceWith("demo", NOW - 30 * 86_400_000, ["here"]);
   expect(data.budget).toMatchObject({
     runs: 4,
     meteredUsd: 0.3,
@@ -789,12 +984,69 @@ it("adds up spend from both stores and counts a run in both once", async () => {
   });
 });
 
+it("takes a price from the database when the local copy of the run has none", async () => {
+  const { root, lockRoot } = await project(envText);
+  await run(root, "copied", { startedAt: NOW - 1000, verdict: "passed" });
+  const db = database([], {
+    shared: { copied: recorded({ costUsd: 0.75, actions: 4, minutes: 2, stoppedAtBudget: true }) },
+  });
+  expect((await read(root, lockRoot, { db })).data.budget).toMatchObject({
+    runs: 1,
+    meteredUsd: 0.75,
+    meteredRuns: 1,
+    noUsageRuns: 0,
+    unmeteredRuns: 0,
+    stoppedAtBudget: 1,
+    actions: 4,
+    minutes: 2,
+    sources: { local: 1, database: { state: "available", runs: 0 } },
+  });
+});
+
+it("merges the two records of a run field by field and keeps a recorded cost of zero", async () => {
+  const { root, lockRoot } = await project(envText);
+  const usage = { inputTokens: 1, outputTokens: 1, actions: 10, minutes: 1.5 };
+  // Free is a price: the database's other number does not replace it.
+  await run(root, "free-here", {
+    startedAt: NOW - 1000,
+    verdict: "passed",
+    usage: { ...usage, costUsd: 0 },
+  });
+  await run(root, "free-there", { startedAt: NOW - 2000, verdict: "passed", usage });
+  await run(root, "no-price", { startedAt: NOW - 3000, verdict: "passed", usage });
+  await run(root, "nothing", { startedAt: NOW - 4000 });
+  await run(root, "partly", {
+    startedAt: NOW - 5000,
+    verdict: "passed",
+    usage: { ...usage, costUnknown: true },
+  });
+  const db = database([], {
+    shared: {
+      "free-here": recorded({ costUsd: 9, actions: 99, minutes: 99 }),
+      "free-there": recorded({ costUsd: 0 }),
+      "no-price": recorded({ actions: 99 }),
+      nothing: recorded({ measured: false }),
+      partly: recorded({ costUsd: 0.5 }),
+    },
+  });
+  expect((await read(root, lockRoot, { db })).data.budget).toMatchObject({
+    runs: 5,
+    meteredUsd: 0.5,
+    meteredRuns: 3,
+    costUnknownRuns: 1,
+    unmeteredRuns: 1,
+    noUsageRuns: 1,
+    actions: 40,
+    minutes: 6,
+  });
+});
+
 it("keeps local resources and spend when the database or its settings fail", async () => {
   const { root, lockRoot } = await project(envText);
   await run(root, "here", { startedAt: NOW - 1000 });
   const fail = () => Promise.reject(new Error(`password ${PASSWORD} rejected`));
   const refused = resourcesDbReader(`mysql://qa:${DB_PASSWORD}@db.example.test/qa`)!;
-  for (const db of [{ inventory: fail, spend: fail }, refused]) {
+  for (const db of [{ inventory: fail, spend: fail, waiting: fail }, refused]) {
     const { data, completeness } = await read(root, lockRoot, { db });
     expect(completeness).toBe("partial");
     expect(data.inventories).toMatchObject([
@@ -812,6 +1064,15 @@ it("keeps local resources and spend when the database or its settings fail", asy
   const partly = await read(root, lockRoot, { db: half });
   expect(partly.completeness).toBe("partial");
   expect(partly.data.inventories[1]).toMatchObject({ state: "available" });
+  // A database without the latest migration has no waits to read, and everything else.
+  const older = { ...database([{ id: "u1", kind: "app-user" }]), waiting: fail };
+  const without = await read(root, lockRoot, { db: older });
+  expect(without.completeness).toBe("partial");
+  expect(without.data).toMatchObject({
+    inventories: [{}, { state: "available" }],
+    waiting: { runs: [{ run: { runId: "here" } }], database: { state: "unavailable" } },
+    budget: { sources: { database: { state: "available" } } },
+  });
 });
 
 it("counts every run of the period in one pass over a large store", async () => {

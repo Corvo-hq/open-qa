@@ -9,6 +9,7 @@ import {
   FileRunReader,
   holderProcess,
   localLeaseKeys,
+  readConsumerManifest,
   readLocalLock,
   type LocalLock,
   type RunMetadata,
@@ -17,14 +18,14 @@ import { QA_STATUS } from "@corvo/qa-inspect/vocabulary";
 import { readDoctorSummary } from "./diagnostics-adapter";
 import { readProject, readSafeFile } from "./files.mjs";
 import type { ReadContext, ReadResult } from "./port";
-import type { ResourcesDbReader } from "./resources-db";
+import type { RequestedResource, ResourcesDbReader, RunSpend, Waiting } from "./resources-db";
 import {
   BUDGET_SCOPES,
+  DATABASE_STATES,
   HOLDER_PROCESSES,
   INVENTORY_STATES,
   POOL_CHECK_STATES,
   RESOURCE_STATES,
-  SPEND_DATABASE_STATES,
   type Budget,
   type BudgetLimit,
   type Inventory,
@@ -36,7 +37,7 @@ import {
   type Resources,
   type RunRef,
   type Spend,
-  type WaitBlocker,
+  type WaitHolder,
   type WaitingRun,
   type WaitNeed,
 } from "./resources-types";
@@ -47,7 +48,9 @@ export const NAMED_KIND = "named";
 const HISTORY_LIMIT = 200;
 const EVENT_PAGE = 100;
 const BUDGET_DAYS = 30;
-const BLOCKER_LIMIT = 5;
+/** Far above a real pool; it only bounds the page. What is left out is counted. */
+const WAITING_LIMIT = 200;
+const WAIT_HOLDER_LIMIT = 100;
 const LOOKUP_BATCH = 16;
 const ENV_LIMIT = 1024 * 1024;
 const publicId = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/);
@@ -86,7 +89,7 @@ async function localInventory(qaRoot: string): Promise<LocalInventory> {
     const missing = error instanceof Error && "code" in error && error.code === "ENOENT";
     return none(missing ? "not-configured" : "invalid");
   }
-  const secrets = privateEnvSecrets(env, await consumerPublicEnv(qaRoot));
+  const secrets = privateEnvSecrets(env, consumerPublicEnv(qaRoot));
   if (env.QA_RESOURCES === undefined && env.QA_RESOURCE_POOLS === undefined)
     return none("not-configured", secrets);
   const resources: LocalResource[] = [];
@@ -108,27 +111,16 @@ async function localInventory(qaRoot: string): Promise<LocalInventory> {
   secrets.push(...resources.flatMap((resource) => credentialSecrets(resource.value)));
   return { state: "available", resources, secrets };
 }
-const consumerSchema = z.object({
-  publicEnv: z.array(z.string().regex(/^[A-Z_][A-Z0-9_]*$/)).default([]),
-});
-/** Names the consumer declares public for the CLI's masking. Unreadable means none are. */
-async function consumerPublicEnv(qaRoot: string): Promise<string[]> {
+/** Names that a manifest the CLI accepts declares public. An invalid one declares none. */
+function consumerPublicEnv(qaRoot: string): readonly string[] {
   try {
-    return consumerSchema.parse(JSON.parse(await readSafeFile(qaRoot, "hooks/registry.json")))
-      .publicEnv;
+    return readConsumerManifest(qaRoot)?.publicEnv ?? [];
   } catch {
     return [];
   }
 }
 
 type LeasedResource = { actor: string; kind: string; resource: string };
-type RequestedResource = {
-  actor: string;
-  kind: string;
-  count: number;
-  resource?: string;
-  step?: string;
-};
 type RunSummary = {
   id: string;
   flow: string;
@@ -140,13 +132,13 @@ type ScannedRun = {
   id: string;
   startedAt: number;
   status: keyof typeof QA_STATUS;
+  finished: boolean;
   leases: LeasedResource[];
 };
-type Waiting = {
-  id: string;
-  flow: string;
-  since: number;
-  requested: RequestedResource[] | null;
+/** The part of a run's log that says what it leased, and what it still waits for. */
+type LeaseLog = {
+  leases: LeasedResource[];
+  waiting: { since: number; requested: RequestedResource[] | null } | null;
 };
 
 const usdSchema = z
@@ -261,6 +253,7 @@ export class ResourcesAdapter {
         ...(databaseRead.inventory?.resources.flatMap(({ claim }) =>
           claim ? [claim.runId] : []
         ) ?? []),
+        ...(databaseRead.waiting?.runs.map((run) => run.id) ?? []),
       ].filter((id) => !runs.has(id))
     ))
       holders.set(run.id, run);
@@ -275,16 +268,52 @@ export class ResourcesAdapter {
     const rowContext = { now, holders, ref, health };
 
     const inventories: Inventory[] = [];
-    const rows = localRead.locks.map((item) => ({
-      kind: item.resource.kind,
-      account: item.account,
-      holderId: item.lock?.holder.runId ?? null,
-      row: this.localRow(item, rowContext),
-    }));
+    const localRows = localRead.locks.map((item): PoolRow => {
+      const row = this.localRow(item, rowContext);
+      return {
+        kind: item.resource.kind,
+        named: item.resource.kind === NAMED_KIND,
+        account: item.account,
+        holderId: item.lock?.holder.runId ?? null,
+        // The next local lease clears expired locks.
+        held: row.state !== "available" && row.state !== "expired",
+        row,
+      };
+    });
+    const sharedRows = databaseRead.inventory?.resources.map(
+      ({ id, kind, account, claim }): PoolRow => ({
+        kind,
+        // A shared pool finds a named resource by its ID alone, whatever its kind.
+        named: true,
+        account: String(account),
+        holderId: claim?.runId ?? null,
+        // An expired claim keeps the account until it is recovered.
+        held: claim !== null,
+        row: {
+          id,
+          state: !claim
+            ? "available"
+            : claim.state === "quarantined"
+              ? "quarantined"
+              : claim.expired
+                ? "expired"
+                : "leased",
+          holder: claim && {
+            run: ref(claim.runId, holders.has(claim.runId)),
+            recorded: holders.has(claim.runId),
+            actor: claim.actor,
+            expiresAt: claim.expiresAt,
+            process: null,
+            heldAs: claim.heldAs !== null && claim.heldAs !== id ? claim.heldAs : null,
+          },
+          health: health(id, kind),
+        },
+      })
+    );
     inventories.push({
       source: "local",
       state: local.state === "available" && localRead.unreadable ? "locks-unreadable" : local.state,
-      pools: pools(rows),
+      pools: pools(localRows),
       truncated: false,
       check,
     });
@@ -292,41 +321,43 @@ export class ResourcesAdapter {
       inventories.push({
         source: "database",
         state: databaseRead.inventory ? "available" : "unavailable",
-        pools: pools(
-          databaseRead.inventory?.resources.map(({ id, kind, claim }) => ({
-            kind,
-            row: {
-              id,
-              state: !claim
-                ? "available"
-                : claim.state === "quarantined"
-                  ? "quarantined"
-                  : claim.expired
-                    ? "expired"
-                    : "leased",
-              holder: claim && {
-                run: ref(claim.runId, holders.has(claim.runId)),
-                recorded: holders.has(claim.runId),
-                actor: claim.actor,
-                expiresAt: claim.expiresAt,
-                process: null,
-                heldAs: claim.heldAs !== null && claim.heldAs !== id ? claim.heldAs : null,
-              },
-              health: health(id, kind),
-            },
-          })) ?? []
-        ),
+        pools: pools(sharedRows ?? []),
         truncated: databaseRead.inventory?.truncated ?? false,
         check: null,
       });
+
+    const shared = databaseRead.waiting;
+    const sharedIds = new Set(shared?.runs.map((run) => run.id));
+    // A run in both stores is listed once, and a verdict in either one ends its wait. The
+    // database copy says which pools it waits for, because only the shared pools write there.
+    const waiting = [
+      ...(shared?.runs ?? [])
+        .filter((run) => !holders.get(run.id)?.finished)
+        .map((run) => ({ run, source: "database" as const, rows: sharedRows ?? null })),
+      ...history.waiting
+        .filter((run) => !sharedIds.has(run.id) && !shared?.finished.has(run.id))
+        .map((run) => ({
+          run,
+          source: "local" as const,
+          rows: local.state === "available" ? localRows : null,
+        })),
+    ].sort((a, b) => b.run.since - a.run.since || a.run.id.localeCompare(b.run.id));
 
     const data: Resources = {
       timeZone,
       inventories,
       history: { scanned: history.scanned, limit: history.limit, skipped: history.skipped },
-      waiting: history.waiting.map((run) =>
-        waitingRun(run, local.state === "available" ? rows : null, ref)
-      ),
+      waiting: {
+        runs: waiting
+          .slice(0, WAITING_LIMIT)
+          .map(({ run, source, rows }) =>
+            waitingRun(run, source, rows, ref(run.id, source === "local" || holders.has(run.id)))
+          ),
+        more: Math.max(0, waiting.length - WAITING_LIMIT) + (shared?.more ?? 0),
+        database: {
+          state: !this.options.db ? "not-configured" : shared ? "available" : "unavailable",
+        },
+      },
       budget: {
         days: BUDGET_DAYS,
         since: history.since,
@@ -366,41 +397,43 @@ export class ResourcesAdapter {
     return { locks, unreadable };
   }
 
-  /** The shared inventory, and spend from both stores with each run counted once. */
+  /** The shared inventory and waits, and spend from both stores with each run counted once. */
   private async readDatabase(history: History) {
     const { db } = this.options;
-    const local = history.spend;
-    const only = (state: "not-configured" | "unavailable") => ({
-      ...local,
-      sources: { local: local.runs, database: { state, runs: 0 } },
-    });
+    const here = [...history.spend.keys()];
     if (!db)
-      return { state: "not-configured", inventory: null, spend: only("not-configured") } as const;
-    const [inventory, shared] = await Promise.all([
+      return {
+        state: "not-configured",
+        inventory: null,
+        waiting: null,
+        spend: localSpend(history.spend, "not-configured"),
+      } as const;
+    const [inventory, waiting, recorded] = await Promise.all([
       db.inventory(this.projectId).catch(() => null),
-      db.spend(this.projectId, history.since, history).catch(() => null),
+      db
+        .waiting(
+          this.projectId,
+          history.waiting.map((run) => run.id)
+        )
+        .catch(() => null),
+      db.spend(this.projectId, history.since, here).catch(() => null),
     ]);
-    const spend: Omit<Budget, "days" | "since" | "limits"> = !shared
-      ? only("unavailable")
-      : {
-          runs: local.runs - shared.sharedUnsettled + shared.runs,
-          meteredUsd: round(local.meteredUsd + shared.meteredUsd, 6),
-          meteredRuns: local.meteredRuns + shared.meteredRuns,
-          costUnknownRuns: local.costUnknownRuns + shared.costUnknownRuns,
-          unmeteredRuns: local.unmeteredRuns + shared.unmeteredRuns,
-          noUsageRuns: local.noUsageRuns - shared.sharedUnsettled + shared.noUsageRuns,
-          stoppedAtBudget: local.stoppedAtBudget + shared.stoppedAtBudget,
-          actions: local.actions + shared.actions,
-          minutes: round(local.minutes + shared.minutes, 2),
-          sources: {
-            local: local.runs - shared.sharedUnsettled,
-            database: { state: "available", runs: shared.runs },
-          },
-        };
     return {
-      state: inventory && shared ? "available" : "unavailable",
+      state: inventory && waiting && recorded ? "available" : "unavailable",
       inventory,
-      spend,
+      waiting,
+      spend: recorded
+        ? {
+            ...totalSpend(
+              here.map((id) => mergeSpend(history.spend.get(id)!, recorded.shared.get(id))),
+              recorded.elsewhere
+            ),
+            sources: {
+              local: here.length,
+              database: { state: "available" as const, runs: recorded.elsewhere.runs },
+            },
+          }
+        : localSpend(history.spend, "unavailable"),
     } as const;
   }
 
@@ -442,11 +475,15 @@ export class ResourcesAdapter {
     };
   }
 
-  /** One pass over the run store: every run counts for spend, the latest ones for health. */
+  /**
+   * One pass over the run store. Every run of the period counts for spend, the latest ones for
+   * health, and every unfinished one can still be waiting, however many newer runs there are.
+   */
   private async history(now: number) {
     const limit = this.options.historyLimit ?? HISTORY_LIMIT;
     const since = now - BUDGET_DAYS * 86_400_000;
-    const spend = new LocalSpend(since);
+    const spend = new Map<string, RunSpend>();
+    const unfinished: RunSummary[] = [];
     let recent: RunSummary[] = [];
     const newest = () => {
       recent.sort((a, b) => b.startedAt - a.startedAt || a.id.localeCompare(b.id));
@@ -455,38 +492,42 @@ export class ResourcesAdapter {
     let skipped = 0;
     try {
       ({ skipped } = await this.reader.scanRuns((row) => {
-        spend.add(row);
-        recent.push(summary(row));
+        const run = summary(row);
+        if (run.startedAt >= since) spend.set(run.id, recordedSpend(row));
+        if (mayWait(run)) unfinished.push(run);
+        recent.push(run);
         if (recent.length >= limit * 2 + 100) newest();
       }));
     } catch {
       skipped++;
     }
     newest();
-    const runs: ScannedRun[] = [];
-    const waiting: Waiting[] = [];
-    for (const run of recent) {
-      const log = await this.leaseLog(run);
-      if (!log) skipped++;
-      runs.push(scanned(run, log));
-      if (log?.waiting)
-        waiting.push({ id: run.id, flow: run.flow || "Unnamed flow", ...log.waiting });
-    }
+    const logs = new Map<string, LeaseLog | null>();
+    const reads = [...new Map([...unfinished, ...recent].map((run) => [run.id, run])).values()];
+    for (let start = 0; start < reads.length; start += LOOKUP_BATCH)
+      await Promise.all(
+        reads.slice(start, start + LOOKUP_BATCH).map(async (run) => {
+          const log = await this.leaseLog(run);
+          if (!log) skipped++;
+          logs.set(run.id, log);
+        })
+      );
     return {
-      runs,
-      waiting,
+      runs: recent.map((run) => scanned(run, logs.get(run.id) ?? null)),
+      waiting: unfinished.flatMap((run): Waiting[] => {
+        const wait = logs.get(run.id)?.waiting;
+        return wait ? [{ id: run.id, flow: run.flow || "Unnamed flow", ...wait }] : [];
+      }),
       since,
-      spend: spend.total(),
-      settled: spend.settled,
-      unsettled: spend.unsettled,
+      spend,
       skipped,
-      scanned: runs.length,
+      scanned: recent.length,
       limit,
     };
   }
 
   /** Lease events come before any step, so the first page of a log has them. */
-  private async leaseLog(run: RunSummary) {
+  private async leaseLog(run: RunSummary): Promise<LeaseLog | null> {
     if (!run.events) return { leases: [], waiting: null };
     let events: Awaited<ReturnType<FileRunReader["readEvents"]>>["events"];
     try {
@@ -495,7 +536,7 @@ export class ResourcesAdapter {
       return null;
     }
     const leases: LeasedResource[] = [];
-    let waiting: Omit<Waiting, "id" | "flow"> | null = null;
+    let waiting: LeaseLog["waiting"] = null;
     for (const event of events) {
       const at = run.startedAt + event.t;
       if (event.kind === "run_phase")
@@ -508,9 +549,7 @@ export class ResourcesAdapter {
         leases.push(...event.resources);
       }
     }
-    // Later events that are not on this page could have ended the wait.
-    const whole = run.events <= EVENT_PAGE;
-    return { leases, waiting: whole && run.verdict === undefined ? waiting : null };
+    return { leases, waiting: mayWait(run) ? waiting : null };
   }
 
   /** Reads the named runs that this machine has; the others belong elsewhere or are gone. */
@@ -547,57 +586,80 @@ function summary({ run, result, eventIndex }: RunMetadata): RunSummary {
     events: eventIndex.count,
   };
 }
-function scanned(run: RunSummary, log: { leases: LeasedResource[] } | null): ScannedRun {
+/** Later events that are not on the page a lease log is read from could have ended the wait. */
+function mayWait(run: RunSummary) {
+  return run.verdict === undefined && run.events > 0 && run.events <= EVENT_PAGE;
+}
+function scanned(run: RunSummary, log: LeaseLog | null): ScannedRun {
   return {
     id: run.id,
     startedAt: run.startedAt,
     status: projectStatus({ verdict: run.verdict }).status,
+    finished: run.verdict !== undefined,
     leases: log?.leases ?? [],
   };
 }
 
-class LocalSpend {
-  /** Runs in the period by whether they have a result, to match them with the database. */
-  readonly settled: string[] = [];
-  readonly unsettled: string[] = [];
-  private readonly sum: Spend = {
-    runs: 0,
-    meteredUsd: 0,
-    meteredRuns: 0,
-    costUnknownRuns: 0,
-    unmeteredRuns: 0,
-    noUsageRuns: 0,
-    stoppedAtBudget: 0,
-    actions: 0,
-    minutes: 0,
+function recordedSpend({ result }: RunMetadata): RunSpend {
+  const usage = result?.usage;
+  return {
+    measured: usage !== undefined,
+    costUsd: usage?.costUsd ?? null,
+    costUnknown: usage?.costUnknown ?? false,
+    stoppedAtBudget: result?.errorReason === "budget",
+    actions: usage?.actions ?? null,
+    minutes: usage?.minutes ?? null,
   };
-  constructor(private readonly since: number) {}
-  add({ run, result }: RunMetadata) {
-    if (run.startedAt < this.since) return;
-    const { sum } = this;
-    (result ? this.settled : this.unsettled).push(run.id);
+}
+/** One record of a run from two: a field that one store lacks comes from the other. */
+function mergeSpend(local: RunSpend, shared: RunSpend | undefined): RunSpend {
+  if (!shared) return local;
+  return {
+    measured: local.measured || shared.measured,
+    // A recorded cost of zero is a cost, not a missing one.
+    costUsd: local.costUsd ?? shared.costUsd,
+    costUnknown: local.costUnknown || shared.costUnknown,
+    stoppedAtBudget: local.stoppedAtBudget || shared.stoppedAtBudget,
+    actions: local.actions ?? shared.actions,
+    minutes: local.minutes ?? shared.minutes,
+  };
+}
+const NO_SPEND: Spend = {
+  runs: 0,
+  meteredUsd: 0,
+  meteredRuns: 0,
+  costUnknownRuns: 0,
+  unmeteredRuns: 0,
+  noUsageRuns: 0,
+  stoppedAtBudget: 0,
+  actions: 0,
+  minutes: 0,
+};
+/** Adds runs to totals by the same rules as the database's own total. */
+function totalSpend(runs: Iterable<RunSpend>, start: Spend = NO_SPEND): Spend {
+  const sum = { ...start };
+  for (const run of runs) {
     sum.runs++;
-    if (result?.errorReason === "budget") sum.stoppedAtBudget++;
-    const usage = result?.usage;
-    if (!usage) {
-      sum.noUsageRuns++;
-      return;
-    }
-    sum.actions += usage.actions;
-    sum.minutes += usage.minutes;
-    if (usage.costUnknown) sum.costUnknownRuns++;
-    if (usage.costUsd !== undefined) {
-      sum.meteredUsd += usage.costUsd;
+    sum.actions += run.actions ?? 0;
+    sum.minutes += run.minutes ?? 0;
+    if (run.stoppedAtBudget) sum.stoppedAtBudget++;
+    if (run.costUnknown) sum.costUnknownRuns++;
+    if (run.costUsd !== null) {
+      sum.meteredUsd += run.costUsd;
       sum.meteredRuns++;
-    } else if (!usage.costUnknown) sum.unmeteredRuns++;
+    } else if (!run.measured) sum.noUsageRuns++;
+    else if (!run.costUnknown) sum.unmeteredRuns++;
   }
-  total(): Spend {
-    return {
-      ...this.sum,
-      meteredUsd: round(this.sum.meteredUsd, 6),
-      minutes: round(this.sum.minutes, 2),
-    };
-  }
+  return { ...sum, meteredUsd: round(sum.meteredUsd, 6), minutes: round(sum.minutes, 2) };
+}
+function localSpend(
+  runs: ReadonlyMap<string, RunSpend>,
+  state: "not-configured" | "unavailable"
+): Omit<Budget, "days" | "since" | "limits"> {
+  return {
+    ...totalSpend(runs.values()),
+    sources: { local: runs.size, database: { state, runs: 0 } },
+  };
 }
 
 /** Indexes the scanned runs once, so a large pool does not walk the history per resource. */
@@ -629,66 +691,86 @@ function healthReader(runs: readonly ScannedRun[], ref: MakeRef) {
   };
 }
 
-type LocalRow = { kind: string; account: string; holderId: string | null; row: ResourceRow };
-/** Matches what a run asked for with the local pools it asks, and with the runs in its way. */
-function waitingRun(run: Waiting, rows: readonly LocalRow[] | null, ref: MakeRef): WaitingRun {
+type PoolRow = {
+  kind: string;
+  /** Whether a run can ask for this resource by its name. */
+  named: boolean;
+  /** Equal for two names of one account. */
+  account: string;
+  holderId: string | null;
+  /** The pool would refuse to lease it now. */
+  held: boolean;
+  row: ResourceRow;
+};
+/**
+ * Lists what a run asked for and every other run that holds something from those pools. A
+ * lease is granted for the whole request at once, so a free resource in one pool does not
+ * clear the runs that hold the rest of it; the reader gets all of them, not a guessed cause.
+ */
+function waitingRun(
+  run: Waiting,
+  source: WaitingRun["source"],
+  rows: readonly PoolRow[] | null,
+  ref: RunRef
+): WaitingRun {
   const needs = new Map<string, WaitNeed>();
   for (const { actor, kind, count, resource = null, step = null } of run.requested ?? []) {
     const key = JSON.stringify([kind, resource]);
     let need = needs.get(key);
     if (!need) {
-      need = { kind, resource, count: 0, requests: [], pool: null, blockers: [], moreBlockers: 0 };
+      need = { kind, resource, count: 0, requests: [], pool: null };
       needs.set(key, need);
     }
     need.requests.push({ actor, step, count });
     // A named resource is exclusive and shared by the actors that name it, not taken per actor.
     need.count = resource === null ? need.count + count : 1;
   }
-  for (const need of needs.values()) {
-    if (!rows) continue;
-    const pool = rows.filter(
-      ({ kind, row }) => kind === need.kind && (need.resource === null || row.id === need.resource)
+  // A waiting run can briefly hold part of what it asked for; it is not in its own way.
+  const inTheWay = ({ held, holderId }: PoolRow) => held && holderId !== run.id;
+  // Two names of one account can only be leased once.
+  const accounts = (items: readonly PoolRow[]) => new Set(items.map((item) => item.account)).size;
+  const held = new Set<PoolRow>();
+  for (const need of rows ? needs.values() : []) {
+    const pool = rows!.filter(({ kind, named, row }) =>
+      need.resource === null ? kind === need.kind : named && row.id === need.resource
     );
-    // The next local lease clears expired locks, so they are not in the way. A waiting run
-    // can briefly hold part of what it asked for; it does not block itself.
-    const blocks = ({ row, holderId }: LocalRow) =>
-      row.state !== "available" && row.state !== "expired" && holderId !== run.id;
-    // Two names of one account can only be leased once.
-    const accounts = (items: readonly LocalRow[]) =>
-      new Set(items.map((item) => item.account)).size;
-    const free = accounts(pool.filter((item) => !blocks(item)));
-    need.pool = { free, total: accounts(pool) };
-    if (free >= need.count) continue;
-    const blockers = new Map<string | null, WaitBlocker>();
-    for (const { row, holderId } of pool.filter(blocks)) {
-      const expiresAt = row.holder?.expiresAt ?? null;
-      const known = blockers.get(holderId);
-      if (!known) {
-        blockers.set(holderId, {
-          run: row.holder?.run ?? null,
-          recorded: row.holder?.recorded ?? false,
-          state: row.state,
-          resources: [row.id],
-          expiresAt,
-        });
-        continue;
-      }
-      known.resources.push(row.id);
-      if (known.state === "leased") known.state = row.state;
-      if (expiresAt !== null) known.expiresAt = Math.min(known.expiresAt ?? expiresAt, expiresAt);
-    }
-    const sorted = [...blockers.values()].sort(
-      (a, b) => (a.expiresAt ?? Infinity) - (b.expiresAt ?? Infinity) || 0
-    );
-    need.blockers = sorted.slice(0, BLOCKER_LIMIT);
-    need.moreBlockers = sorted.length - need.blockers.length;
+    need.pool = { free: accounts(pool.filter((item) => !inTheWay(item))), total: accounts(pool) };
+    for (const item of pool) if (inTheWay(item)) held.add(item);
   }
+  const holders = waitHolders(held);
   return {
-    run: ref(run.id, true),
+    run: ref,
+    source,
     flow: run.flow,
     since: run.since,
     needs: run.requested && [...needs.values()],
+    holders: holders.slice(0, WAIT_HOLDER_LIMIT),
+    moreHolders: Math.max(0, holders.length - WAIT_HOLDER_LIMIT),
   };
+}
+/** Each run once with everything it holds, first expiry first. */
+function waitHolders(held: Iterable<PoolRow>): WaitHolder[] {
+  const holders = new Map<string | null, WaitHolder>();
+  for (const { row, holderId } of held) {
+    const expiresAt = row.holder?.expiresAt ?? null;
+    const known = holders.get(holderId);
+    if (!known) {
+      holders.set(holderId, {
+        run: row.holder?.run ?? null,
+        recorded: row.holder?.recorded ?? false,
+        state: row.state,
+        resources: [row.id],
+        expiresAt,
+      });
+      continue;
+    }
+    if (!known.resources.includes(row.id)) known.resources.push(row.id);
+    if (known.state === "leased") known.state = row.state;
+    if (expiresAt !== null) known.expiresAt = Math.min(known.expiresAt ?? expiresAt, expiresAt);
+  }
+  return [...holders.values()].sort(
+    (a, b) => (a.expiresAt ?? Infinity) - (b.expiresAt ?? Infinity) || 0
+  );
 }
 
 const ATTENTION: readonly ResourceState[] = ["expired", "orphaned", "quarantined", "unknown"];
@@ -714,7 +796,7 @@ function pools(rows: readonly { kind: string; row: ResourceRow }[]): ResourcePoo
 /** Fields that Studio itself writes from a fixed list, and the values each one can have. */
 const FIXED_FIELDS: Readonly<Record<string, readonly string[]>> = {
   source: ["local", "database"],
-  state: [...RESOURCE_STATES, ...INVENTORY_STATES, ...SPEND_DATABASE_STATES],
+  state: [...RESOURCE_STATES, ...INVENTORY_STATES, ...DATABASE_STATES],
   process: HOLDER_PROCESSES,
   status: [...Object.keys(QA_STATUS), ...POOL_CHECK_STATES],
   scope: BUDGET_SCOPES,

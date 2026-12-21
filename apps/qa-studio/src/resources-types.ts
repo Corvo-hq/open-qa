@@ -91,7 +91,8 @@ export type Inventory = {
   check: PoolCheck | null;
 };
 
-export type WaitBlocker = {
+/** A run that holds something a waiting run asked for. It may be in the way, or may not. */
+export type WaitHolder = {
   /** Null when a lock names no run. */
   run: RunRef | null;
   recorded: boolean;
@@ -106,27 +107,33 @@ export type WaitNeed = {
   resource: string | null;
   count: number;
   requests: { actor: string; step: string | null; count: number }[];
-  /** Null when the local pools could not be read. */
+  /** Null when the pools could not be read. */
   pool: { free: number; total: number } | null;
-  /** Runs that hold the pool while it has too few free resources, first expiry first. */
-  blockers: WaitBlocker[];
-  moreBlockers: number;
 };
 export type WaitingRun = {
   run: RunRef;
+  /** Where the run is recorded, and so which pools it waits for. */
+  source: Inventory["source"];
   flow: string;
   since: number;
   /** Null for a log written before runs recorded what they wait for. */
   needs: WaitNeed[] | null;
+  /**
+   * Every other run that holds something from the pools and names in `needs`, once each and
+   * first expiry first. Studio does not work out which of them the lease is really held up by.
+   */
+  holders: WaitHolder[];
+  moreHolders: number;
 };
 
 export const BUDGET_SCOPES = ["run", "T1", "T2", "T3", "T4", "batch"] as const;
 /** A configured cost limit; `usd` is null when it is not set. */
 export type BudgetLimit = { scope: (typeof BUDGET_SCOPES)[number]; usd: number | null };
-export const SPEND_DATABASE_STATES = ["not-configured", "available", "unavailable"] as const;
+/** Whether a part that also comes from the QA database could be read there. */
+export const DATABASE_STATES = ["not-configured", "available", "unavailable"] as const;
 export type Spend = {
   runs: number;
-  /** Sum of metered cost recorded by finished runs. */
+  /** Sum of the metered cost that runs have recorded so far. */
   meteredUsd: number;
   meteredRuns: number;
   /** Runs whose metered cost was only partly priced; their cost is not zero. */
@@ -143,10 +150,10 @@ export type Spend = {
 export type Budget = Spend & {
   days: number;
   since: number;
-  /** Where the counted runs come from; a run in both stores counts once. */
+  /** Where the counted runs come from; a run in both stores counts once, as local. */
   sources: {
     local: number;
-    database: { state: (typeof SPEND_DATABASE_STATES)[number]; runs: number };
+    database: { state: (typeof DATABASE_STATES)[number]; runs: number };
   };
   limits: BudgetLimit[];
 };
@@ -155,6 +162,11 @@ export type Resources = {
   timeZone: string;
   inventories: Inventory[];
   history: { scanned: number; limit: number; skipped: number };
-  waiting: WaitingRun[];
+  /** Newest first. */
+  waiting: {
+    runs: WaitingRun[];
+    more: number;
+    database: { state: (typeof DATABASE_STATES)[number] };
+  };
   budget: Budget;
 };
