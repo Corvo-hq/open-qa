@@ -64,7 +64,10 @@ export class ViewPlayer {
   private readonly focus: { t: number; id: number | null }[];
   private readonly shots: CameraShot[];
   private scrollListeners?: AbortController;
-  private readonly targets = new Map<ReplayAction, { element: Element | null; box: Box | null }>();
+  private readonly targets = new Map<
+    ReplayAction,
+    { element: Element | null; box: Box | null; recorded: boolean }
+  >();
   private options: OverlayOptions;
   private refreshTimer?: ReturnType<typeof setTimeout>;
   constructor(
@@ -164,7 +167,7 @@ export class ViewPlayer {
         this.targets.clear();
         this.scrollListeners = new AbortController();
         const listener = { capture: true, signal: this.scrollListeners.signal };
-        const invalidate = () => this.refresh();
+        const invalidate = () => this.refresh("scroll");
         if (surface.shadowRoot) surface.addEventListener("scroll", invalidate, listener);
         this.scope()?.addEventListener("scroll", invalidate, listener);
       };
@@ -259,13 +262,18 @@ export class ViewPlayer {
     this.refresh();
   }
   /** Draws the paused frame again, e.g. after stylesheets moved the page. */
-  refresh() {
+  refresh(reason: "layout" | "scroll" = "layout") {
     const t = this.continuous
       ? this.cursorTime + (performance.now() - this.cursorAtWallTime) * this.speed
       : this.cursorTime;
     for (const [action, target] of this.targets) {
       const press = this.track.actionPresses.get(action.seq);
-      if (!target.box || t < (press?.t ?? actionMoment(action))) this.targets.delete(action);
+      const beforePress = t < (press?.t ?? actionMoment(action));
+      if (reason === "scroll" ? beforePress || !target.box : !target.recorded) {
+        // Once removed after the click, only the historical rectangle is useful.
+        if (!beforePress && target.box && !target.element?.isConnected) target.element = null;
+        else this.targets.delete(action);
+      }
     }
     if (this.player && !this.continuous) this.draw(this.cursorTime);
   }
@@ -303,9 +311,13 @@ export class ViewPlayer {
       return null;
     }
   }
+  private maxTargetArea() {
+    const { width, height } = this.currentSize();
+    return 0.4 * width * height;
+  }
   /** The smallest interactive recorded element under an action point. */
   private targetElement(point: ReplayPoint): Element | null {
-    const viewport = this.currentSize();
+    const maxArea = this.maxTargetArea();
     const scope = this.scope();
     if (!scope) return null;
     let best: Element | null = null;
@@ -320,7 +332,7 @@ export class ViewPlayer {
         point.y < box.y - 2 ||
         point.x > box.x + box.width + 2 ||
         point.y > box.y + box.height + 2 ||
-        box.width * box.height > 0.4 * viewport.width * viewport.height
+        box.width * box.height > maxArea
       )
         continue;
       if (box.width * box.height < area) {
@@ -338,12 +350,25 @@ export class ViewPlayer {
     const moment = press?.t ?? actionMoment(action);
     let target = this.targets.get(action);
     if (recorded?.isConnected) {
-      const element = recorded.closest(INTERACTIVE) ?? recorded;
-      if (element !== target?.element) target = { element, box: null };
-    } else if (!target || (target.element && !target.element.isConnected && t < moment)) {
+      const interactive = recorded.closest(INTERACTIVE);
+      const maxArea = this.maxTargetArea();
+      const transform = this.viewportTransform();
+      const candidates =
+        interactive && interactive !== recorded ? [interactive, recorded] : [recorded];
+      for (const element of candidates) {
+        const box = this.viewportRect(element, transform);
+        if (!box && element === recorded) return null;
+        if (box && box.width * box.height <= maxArea) {
+          this.targets.set(action, { element, box, recorded: true });
+          return box;
+        }
+      }
+      if (target?.recorded) target = undefined;
+    }
+    if (!target || (target.element && !target.element.isConnected && t < moment)) {
       const element = this.targetElement(press ?? action.point!);
       if (!element && !target && !this.scope()?.querySelector("body *")) return null;
-      if (element || !target) target = { element, box: null };
+      if (element || !target) target = { element, box: null, recorded: false };
     }
     this.targets.set(action, target);
     if (target.element?.isConnected) {

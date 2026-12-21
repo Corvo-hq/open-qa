@@ -294,7 +294,11 @@ try {
       );
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   }, nonce);
-  assert.equal(await page.evaluate(() => window.lastHighlight?.width), 80, "refresh keeps Save");
+  assert.equal(
+    await page.evaluate(() => window.lastHighlight?.width),
+    1000,
+    "layout refresh rechecks the click without a recorded ID"
+  );
   await send({ kind: "advance", t: 2010 });
   assert.equal(await presentedColor(), "rgb(20, 20, 20)", "theme at checkpoint");
   await send({ kind: "seek", t: 10, playing: false });

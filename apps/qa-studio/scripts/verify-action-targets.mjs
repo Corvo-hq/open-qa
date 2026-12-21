@@ -30,10 +30,7 @@ function fixture(lead, replace, clickId) {
     ],
   };
   const viewport = { width: 1400, height: 850 };
-  const events = [
-    { type: 4, timestamp: 0, data: { ...viewport, href: "about:blank" } },
-    { type: 2, timestamp: 1, data: { node: doc, initialOffset: { top: 0, left: 0 } } },
-  ];
+  const events = snapshot(doc, viewport);
   const incremental = (timestamp, data) => events.push({ type: 3, timestamp, data });
   const mutation = (t, fields) =>
     incremental(t, { source: 0, adds: [], removes: [], texts: [], attributes: [], ...fields });
@@ -54,6 +51,17 @@ function fixture(lead, replace, clickId) {
     phase(1900, "expired");
   }
   phase(2100, "end");
+  return replay(viewport, events);
+}
+
+function snapshot(doc, viewport) {
+  return [
+    { type: 4, timestamp: 0, data: { ...viewport, href: "about:blank" } },
+    { type: 2, timestamp: 1, data: { node: doc, initialOffset: { top: 0, left: 0 } } },
+  ];
+}
+
+function replay(viewport, events) {
   return {
     viewport,
     offset: 0,
@@ -83,7 +91,114 @@ function fixture(lead, replace, clickId) {
   };
 }
 
+async function layoutCases(page, send) {
+  const viewport = { width: 1280, height: 800 };
+  const node = (id, tagName, attributes, childNodes = []) => ({
+    type: 2,
+    id,
+    tagName,
+    attributes,
+    childNodes,
+  });
+  const results = [];
+  for (const kind of [
+    "role",
+    "tabindex",
+    "oversized target",
+    "type",
+    "click without id",
+    "click with id",
+  ]) {
+    const wrapper = kind === "role" || kind === "tabindex" || kind === "oversized target";
+    const head = node(3, "head", {});
+    const body = node(4, "body", { style: "margin:0" });
+    if (wrapper) {
+      const heading = node(6, "h2", {
+        style: "position:absolute;left:400px;top:400px;margin:0;width:200px;height:40px",
+      });
+      body.childNodes.push(
+        node(
+          5,
+          "div",
+          {
+            ...(kind === "tabindex" ? { tabindex: "-1" } : { role: "main" }),
+            style: "width:1280px;height:900px",
+          },
+          [
+            kind === "oversized target"
+              ? node(7, "button", {
+                  style: "position:absolute;left:400px;top:400px;width:80px;height:40px",
+                })
+              : heading,
+          ]
+        )
+      );
+    } else {
+      head.childNodes.push(node(8, "link", { rel: "stylesheet", href: "open-qa-asset:0" }));
+      body.childNodes.push(
+        node(5, "button", {
+          id: "neighbor",
+          style: "position:absolute;left:400px;top:400px;width:120px;height:40px",
+        }),
+        node(6, kind === "type" ? "input" : "button", {
+          id: "target",
+          style:
+            "box-sizing:border-box;position:absolute;left:400px;top:600px;width:80px;height:40px",
+        })
+      );
+    }
+    const events = snapshot(
+      { type: 0, id: 1, childNodes: [node(2, "html", {}, [head, body])] },
+      viewport
+    );
+    if (wrapper || kind === "click with id")
+      events.push({
+        type: 3,
+        timestamp: 1000,
+        data: { source: 2, type: 2, id: kind === "oversized target" ? 5 : 6, x: 420, y: 420 },
+      });
+    const view = replay(viewport, events);
+    if (kind === "type") Object.assign(view.actions[0], { kind: "type", tool: "web_fill" });
+    await send({
+      kind: "load",
+      view,
+      resources: {
+        b: {
+          "open-qa-asset:0": {
+            css: true,
+            mime: "text/css",
+            content: "#neighbor{top:600px!important}#target{top:400px!important}",
+          },
+        },
+      },
+      t: wrapper ? 550 : 1100,
+      playing: false,
+      speed: 1,
+    });
+    results.push(
+      await page.evaluate(
+        (kind) => [
+          kind,
+          window.lastHighlight?.width ?? null,
+          window.lastHighlight?.y ?? null,
+          Number(window.lastCamera.scale.toFixed(2)),
+        ],
+        kind
+      )
+    );
+  }
+  assert.deepEqual(results, [
+    ["role", 200, 400, 1.79],
+    ["tabindex", 200, 400, 1.79],
+    ["oversized target", 80, 400, 1.79],
+    ["type", 80, 400, 2],
+    ["click without id", 80, 400, 2],
+    ["click with id", 80, 400, 2],
+  ]);
+}
+
 export async function verifyActionTargets(page, send, nonce) {
+  await layoutCases(page, send);
   const observed = [];
   const expected = [];
   async function sample(name, phase, width, scale) {
