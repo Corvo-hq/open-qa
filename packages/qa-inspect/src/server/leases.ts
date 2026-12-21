@@ -64,13 +64,10 @@ const NO_HOLDER: LocalLeaseHolder = {
   hostname: null,
 };
 // lockRoot is the trust boundary: it and every directory below it must be real directories.
-async function lockDirectory(lockRoot: string, key: string): Promise<string> {
-  let directory = lockRoot;
-  for (const part of ["", "leases", key]) {
-    directory = join(directory, part);
+// Each path is spelled out: Next.js bundles the whole project when it cannot see the subfolder.
+async function assertLockDirectories(lockRoot: string, key: string): Promise<void> {
+  for (const directory of [lockRoot, join(lockRoot, "leases"), join(lockRoot, "leases", key)])
     if (!(await lstat(directory)).isDirectory()) throw new Error("Unsafe lease lock directory");
-  }
-  return directory;
 }
 async function readOwner(file: string): Promise<z.infer<typeof ownerSchema> | null> {
   // A FIFO or device in place of the owner file must neither block the read nor be read.
@@ -89,10 +86,10 @@ async function readOwner(file: string): Promise<z.infer<typeof ownerSchema> | nu
 /** Reads one lock without following links; a missing directory is a free lock. */
 export async function readLocalLock(lockRoot: string, key: string): Promise<LocalLock> {
   if (!/^(name|value)-[a-f0-9]{64}$/.test(key)) throw new Error("Invalid local lease key");
-  let directory: string;
+  const directory = join(lockRoot, "leases", key);
   let entries: string[];
   try {
-    directory = await lockDirectory(lockRoot, key);
+    await assertLockDirectories(lockRoot, key);
     entries = await readdir(directory);
   } catch (error) {
     return { state: hasCode(error, "ENOENT") ? "free" : "unreadable" };
