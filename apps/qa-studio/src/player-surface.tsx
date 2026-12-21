@@ -100,6 +100,7 @@ export function PlayerSurface({
   const rail = useRef<HTMLDivElement>(null);
   const scrubbing = preview !== null;
   const duration = timeline.duration;
+  const ownClock = data.clock.basis === "recording";
   useEffect(() => {
     const node = rail.current;
     if (!node || !playing || scrubbing || !duration) return;
@@ -125,13 +126,13 @@ export function PlayerSurface({
     const position = (t: number) =>
       Math.min(100, Math.max(0, (100 * timeline.toDisplay(t)) / (timeline.duration || 1)));
     // Steps are in run time, which has no place on an unaligned recording's bar.
-    const steps = data.unaligned ? [] : chapters(data.steps, timeline.runDuration, position);
+    const steps = ownClock ? [] : chapters(data.steps, timeline.runDuration, position);
     return {
       markers: groupMarkers(data.markers ?? [], position),
       steps,
       ticks: stepTicks(steps),
     };
-  }, [data.markers, data.steps, data.unaligned, timeline]);
+  }, [data.markers, data.steps, ownClock, timeline]);
   const idle = timeline.segments.length > 1 ? timeline.segments.filter((s) => s.idle) : [];
   // With compression off, idle ranges are still marked, at their real length.
   const thinking = prefs.compress
@@ -402,7 +403,7 @@ export function PlayerSurface({
                   </label>
                 ))}
                 <p className="text-caption text-fg-2 border-hairline border-t pt-2">
-                  {data.unaligned
+                  {ownClock
                     ? "Space play or pause. Shift ← → 5 seconds."
                     : "Space play or pause. ← → previous or next action. [ ] previous or next step. Shift ← → 5 seconds."}
                 </p>

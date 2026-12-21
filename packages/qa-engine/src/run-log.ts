@@ -1,5 +1,5 @@
 import type { Clock, RunStore, StageClient } from "./ports";
-import { parseRunEvent, type RunEvent } from "./protocol";
+import { parseRunEvent, type RunEvent, type StageClock } from "./protocol";
 import { SecretRedactor } from "./secret-redactor";
 
 export { SecretRedactor } from "./secret-redactor";
@@ -16,7 +16,7 @@ export class RunLog {
   private writes: Promise<void> = Promise.resolve();
   private failure: { error: unknown } | undefined;
   /** Run time minus stage time. Until it is known, a stage event counts from its arrival. */
-  stageOffset: number | undefined;
+  private stageOffset: number | undefined;
   constructor(
     private readonly store: RunStore,
     private readonly runId: string,
@@ -37,6 +37,15 @@ export class RunLog {
     const { seq: _stageSeq, ...rest } = event;
     const t = this.stageOffset === undefined ? this.now() : event.t + this.stageOffset;
     this.write({ ...rest, t } as Omit<RunEvent, "seq">);
+  }
+  /**
+   * Logs what the run knows about the stage's clock, and uses the offset from here on. It is about
+   * the log, not a moment in it, so it takes the last event's time: one of its own would hold up a
+   * stage event that happened earlier and is still on its way.
+   */
+  stageClock(clock: StageClock): void {
+    this.write({ kind: "stage_clock", by: "conductor", clock, t: this.t } as Omit<RunEvent, "seq">);
+    if ("offset" in clock) this.stageOffset = clock.offset;
   }
   // Rejects with the first failed write; later writes are dropped after a failure.
   async flush(): Promise<void> {

@@ -302,21 +302,23 @@ Only `failed` retries, as the state machine decides; P1 does not retry `error`. 
 
 The conductor is the run log's only writer, and the log follows cause and effect:
 
-- Its own events: `run_phase`, `step_started`, `step_finished`, `agent_text`, `usage`, `judge_result`, `run_finished`.
+- Its own events: `run_phase`, `stage_clock`, `step_started`, `step_finished`, `agent_text`, `usage`, `judge_result`, `run_finished`.
 - Control calls (`view_opened`, `view_closed`, `expect_result`, `record_started`, `record_stopped`) are logged when their response arrives: `by: "conductor"` for the conductor's calls, `by: "hook"` for calls a hook makes through `HookContext.stage`. Closing a view that is recording also logs its `record_stopped`. The stage reports the same results as `by: "conductor"` events; each result is kept once, from whichever copy arrives first. Copies match on their whole content except `seq`, `t` and `by`, so concurrent calls never pair with each other's results; a stage event nobody reconstructed is forwarded, and a copy whose content differs is kept twice rather than lost.
 - Every other stage event (agent actions, console, network, page errors) is forwarded from a cursor with a new run sequence number. Each tool call must produce one agent `action` event. After a turn the conductor waits up to `actionEventsTimeoutMs` (default 10000) for them before checking expectations; if they do not arrive, the step fails with `error` rather than writing expectations ahead of the actions they depend on. A step that times out or is interrupted stops waiting at once.
 - A streaming adapter keeps delivering for `eventGraceMs` (default 1000) after the last stage call before the stream closes.
 
 Every `t` in the run log is milliseconds since the run started, on a clock that is never set back when the `Clock` has `monotonic`. The stage counts from its own start on its own clock, and recordings and the stage's own `events.ndjson` keep that stage time. A run that records measures the distance between the two over up to ten `health` round trips. Each trip leaves a range of possible offsets; the run uses the middle of the range common to all of them, and only if its worst error is 50 ms or less. The measurement runs beside the attempt, which never waits for it, and gives up after 5 seconds or when cleanup starts. Until the offset is known a stage event is logged at its arrival, afterwards at its stage time plus the offset.
 
-The first `run_phase` after the measurement carries the result as `stageClock`; phases that start while it is under way say `measuring`. The last one counts, read with `readStageClock(events)`:
+A run that records logs `stage_clock` when it starts measuring and again as soon as it has a result, whatever phase it is in. The last one counts:
 
-| `stageClock`                                  | Meaning                                                                                                                                                                       |
+| `clock`                                       | Meaning                                                                                                                                                                       |
 | --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `{ offset, error }`                           | Run time is stage time plus `offset`, wrong by at most `error` ms                                                                                                             |
+| `{ unavailable: "measuring" }`                | Not known yet. Treat a recording as if it could not be aligned until the result comes                                                                                         |
 | `{ unavailable: "unanswered" / "imprecise" }` | The recording cannot be aligned. Play it in stage time and say so; do not infer an offset from events, or use run times to seek in it                                         |
-| `{ unavailable: "measuring" }`                | The same, for now: the run has not finished measuring                                                                                                                         |
-| absent (`null`)                               | The run recorded nothing, or the log is from before this field and mixes run time with stage time. Only then may a reader infer the offset from events that both logs contain |
+| no `stage_clock`                              | The run recorded nothing, or the log is from before this event and mixes run time with stage time. Only then may a reader infer the offset from events that both logs contain |
+
+`packages/qa-replay/src/alignment.ts` turns this into what a player counts, where it ends and where it goes when a live run's state changes. Read it there instead of from the event.
 
 The current version reads older logs. Run events are strict and have no version of their own, so an older version rejects a log with a field or kind it does not know. The offset is measured once per attempt; a stage does not restart within one.
 

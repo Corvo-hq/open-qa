@@ -1,7 +1,14 @@
 import { usageCost, modelAccessLabel, usageSections } from "@corvo/qa-inspect";
 import { QA_STATUS } from "@corvo/qa-inspect/vocabulary";
 import { ViewPlayer } from "@corvo/qa-replay/player";
-import { runTime, actorRows, ReplayGroup, viewTimeline, type ReplayBundle } from "@corvo/qa-replay";
+import {
+  runTime,
+  actorRows,
+  ownClockReason,
+  ReplayGroup,
+  viewTimeline,
+  type ReplayBundle,
+} from "@corvo/qa-replay";
 import type { readExecutionSnapshot, RunEvent } from "@corvo/qa-engine/protocol";
 import { statusIcon } from "./status-icon";
 import { materializeResources, type ReportAssets } from "./resource-table";
@@ -198,13 +205,13 @@ let playing = false,
   rate = 1,
   last = 0,
   frame = 0;
-// Unaligned recordings play on their own clock. Nothing in run time may move or follow them.
-const { unaligned } = replay;
-const duration = Math.max((unaligned ? unaligned.duration : data.duration) ?? 0, 1);
+// Recordings on their own clock: nothing in run time may move or follow them.
+const unaligned = ownClockReason(replay.clock);
+const duration = Math.max(replay.duration ?? 0, 1);
 /** Makes a button jump to a run time, or explains why it cannot. */
 function jumpTo(button: HTMLButtonElement, jump: (event: MouseEvent) => void) {
   button.disabled = !!unaligned;
-  if (unaligned) button.title = unaligned.reason;
+  if (unaligned) button.title = unaligned;
   else button.onclick = jump;
 }
 const scrubber = get<HTMLInputElement>("scrubber");
@@ -442,7 +449,7 @@ function update() {
   get("report").dataset.time = String(Math.round(time));
   text("play", playing ? "Pause" : "Play");
   if (unaligned) {
-    text("caption", unaligned.reason);
+    text("caption", unaligned);
     return;
   }
   text(

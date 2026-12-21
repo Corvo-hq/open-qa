@@ -281,8 +281,7 @@ class Attempt {
   private readonly leaseDeadline = new AbortController();
   private readonly attempt: 1 | 2;
   private readonly startedAt: number;
-  private stageClock: StageClock | "measuring" | undefined;
-  private stageClockLogged = false;
+  private stageClock: "measuring" | "settled" | undefined;
   private readonly clockMeasurement = new AbortController();
   private readonly log: RunLog;
   private readonly controller = new AbortController();
@@ -552,13 +551,12 @@ class Attempt {
     this.state = state;
     // A retry returns to queued, and finishing is logged as run_finished; neither is this run's phase.
     if (phase !== before && phase !== "queued" && phase !== "finished") {
-      const stageClock = this.measuredClock(phase === "cleanup");
-      this.log.conductor({
-        kind: "run_phase",
-        by: "conductor",
-        phase,
-        ...(stageClock && { stageClock }),
-      });
+      if (phase === "cleanup") {
+        // The run ends without waiting for a measurement that is not done.
+        this.settleClock({ unavailable: "unanswered" });
+        this.clockMeasurement.abort();
+      }
+      this.log.conductor({ kind: "run_phase", by: "conductor", phase });
     }
     // Progress at or after the attempt deadline enters cleanup without a timeout command.
     if (before !== "cleanup" && phase === "cleanup" && PROGRESS.has(event.type)) {
@@ -624,28 +622,21 @@ class Attempt {
   private measureClock(stage: StageClient): void {
     if (this.stageClock) return;
     this.stageClock = "measuring";
+    this.log.stageClock({ unavailable: "measuring" });
     const signal = AbortSignal.any([
       this.clockMeasurement.signal,
       AbortSignal.timeout(STAGE_CLOCK_TIMEOUT_MS),
     ]);
-    void measureStageClock(stage, () => this.log.now(), signal).then((clock) => {
-      if (this.stageClock !== "measuring") return;
-      this.stageClock = clock;
-      if ("offset" in clock) this.log.stageOffset = clock.offset;
-    });
+    void measureStageClock(stage, () => this.log.now(), signal).then((clock) =>
+      this.settleClock(clock)
+    );
   }
 
-  // What to log about the measurement: that it is under way, then its result, once. The run's
-  // `last` phase does not wait for one that is not done.
-  private measuredClock(last: boolean): StageClock | undefined {
-    if (last && this.stageClock === "measuring") {
-      this.stageClock = { unavailable: "unanswered" };
-      this.clockMeasurement.abort();
-    }
-    if (this.stageClock === "measuring") return { unavailable: "measuring" };
-    if (!this.stageClock || this.stageClockLogged) return undefined;
-    this.stageClockLogged = true;
-    return this.stageClock;
+  // Logged at once, whatever phase the run is in, so someone watching it live sees it too.
+  private settleClock(clock: StageClock): void {
+    if (this.stageClock !== "measuring") return;
+    this.stageClock = "settled";
+    this.log.stageClock(clock);
   }
 
   private async provision(): Promise<void> {

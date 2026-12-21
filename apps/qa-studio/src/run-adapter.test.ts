@@ -6,7 +6,7 @@ import { actionCaption, runTime, type ReplayView } from "@corvo/qa-replay";
 import { RunAdapter } from "./run-adapter";
 import { MAX_KEY_EVENTS } from "./recording-scan";
 import { runFixture } from "../scripts/run-fixture.mjs";
-import { multiViewFixture } from "../scripts/multi-view-fixture.mjs";
+import { measureLiveRun, multiViewFixture } from "../scripts/multi-view-fixture.mjs";
 const roots: string[] = [];
 afterEach(async () => {
   vi.unstubAllEnvs();
@@ -567,10 +567,16 @@ it("puts chapters on the page changes they belong to, and still proves typed tex
     // The second step starts as its page changes.
     if (row.step === "inspect") row.t = change + offset;
   }
-  Object.assign(rows[0], { t: 0, stageClock: { offset, error: 30 } });
+  rows[0].t = 0;
+  rows.push({ t: 0, by: "conductor", kind: "stage_clock", clock: { offset, error: 30 } });
   rows.sort((a, b) => a.t - b.t).forEach((row, i) => (row.seq = i + 1));
   const text = rows.map((row) => JSON.stringify(row)).join("\n") + "\n";
-  Object.assign(stored.eventIndex, { bytes: Buffer.byteLength(text), lastT: rows.at(-1).t });
+  Object.assign(stored.eventIndex, {
+    bytes: Buffer.byteLength(text),
+    count: rows.length,
+    lastSeq: rows.length,
+    lastT: rows.at(-1).t,
+  });
   await writeFile(log, text);
   await writeFile(meta, JSON.stringify(stored));
 
@@ -792,4 +798,39 @@ it("masks typed text in detail and captions unless one stage record matches the 
     expect(other.captions[4]).toBe('Type "••••" in “Summary”');
     expect(other.json).not.toContain("Grace");
   }
+});
+
+it("tells someone watching a live run that it has been aligned as soon as it is logged", async () => {
+  const root = await mkdtemp(join(process.cwd(), ".next-run-test-"));
+  roots.push(root);
+  await writeFile(join(root, "config.yaml"), "projectId: fixture\n");
+  const id = "run_00000000-0000-4000-8000-000000000001";
+  const { directory } = await multiViewFixture(root, id, { live: true });
+  const adapter = new RunAdapter(root, "fixture"),
+    context = { principal: "local-owner", projectId: "fixture" } as const;
+  const read = async () => {
+    const detail = await adapter.detail(context, id);
+    if (detail.kind !== "success") throw new Error("detail failed");
+    return detail.data;
+  };
+  const measuring = await read();
+  // Bob's last frame is at 29640 on its own clock; Alice's, at 29950, is the last of all.
+  expect(measuring).toMatchObject({ clock: { basis: "recording" }, duration: 29_950 });
+  expect(measuring.runDuration).toBeNull();
+  const page = async (cursor: number) => adapter.streamPage(context, id, String(cursor));
+  const seen = Number((await page(0)).match(/^id: (\d+)\n(?!.*^id: )/ms)![1]);
+  expect(await page(seen)).not.toContain("event: committed");
+  // No new phase, no other event.
+  await measureLiveRun(directory, 640);
+  expect(await page(seen)).toContain('"kind":"stage_clock"');
+  const measured = await read();
+  expect(measured).toMatchObject({
+    clock: { basis: "run", offset: 640 },
+    duration: 640 + 29_950,
+    // The page's clock changes all the time, so playing stays at real speed.
+    inactivity: [],
+  });
+  expect(measured.recordings.find((r) => r.view === "bob.web")!.interval).toMatchObject({
+    openedAt: 980,
+  });
 });

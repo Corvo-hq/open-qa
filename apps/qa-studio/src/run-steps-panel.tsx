@@ -161,7 +161,7 @@ export function RunStepsPanel({
     else if (row.bottom > bounds.bottom) panel.scrollTop += row.bottom - bounds.bottom;
   }, [currentIndex, playing]);
 
-  const aligned = !data.unaligned;
+  const aligned = data.clock.basis === "run";
   const current = data.steps[currentIndex];
   const previous = data.steps[currentIndex - 1];
   const next = data.steps[currentIndex + 1];

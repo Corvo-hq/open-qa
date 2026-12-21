@@ -7,8 +7,15 @@ import {
   runUsageSchema,
   type RunEvent,
 } from "@corvo/qa-engine/protocol";
-import type { ReplayBundle } from "@corvo/qa-replay";
-import { recordingsEnd, recordingTimeline, runAlignment } from "@corvo/qa-replay/alignment";
+import {
+  ownClockReason,
+  playerClock,
+  playerEnd,
+  playerTimeline,
+  runAlignment,
+  viewTimeline,
+  type ReplayBundle,
+} from "@corvo/qa-replay";
 import {
   readHealShot,
   readClassificationHistory,
@@ -118,7 +125,15 @@ export async function loadReport(root: string, runId: string, projectId?: string
     }
   }
   let resources: ReportAssets = {};
-  const replay: ReplayBundle = { manifest: null, views: [], warnings: [] };
+  const alignment = runAlignment(events);
+  const runDuration = events.at(-1)?.t ?? null;
+  const replay: ReplayBundle = {
+    manifest: null,
+    views: [],
+    warnings: [],
+    clock: playerClock(alignment, false),
+    duration: runDuration,
+  };
   const stage = `${directory}/stage`;
   const healShots: Record<string, string> = {};
   let shotBytes = 0;
@@ -168,7 +183,6 @@ export async function loadReport(root: string, runId: string, projectId?: string
   }
   const embedded = embeddedAssets(assets, files);
   resources = embedded.resources;
-  const alignment = runAlignment(events);
   // Only logs from before the measurement need the stage's own, to find record_started in both.
   let stageEvents: RunEvent[] = [];
   try {
@@ -216,7 +230,7 @@ export async function loadReport(root: string, runId: string, projectId?: string
         blocks,
         offset,
         viewport: view.viewport,
-        timeline: recordingTimeline(events, view.view, alignment),
+        timeline: playerTimeline(viewTimeline(events, view.view), playerClock(alignment, true)),
       });
       for (const segment of view.segments)
         if (segment.missing.length)
@@ -225,11 +239,11 @@ export async function loadReport(root: string, runId: string, projectId?: string
       replay.warnings.push(`${view.view}: Recording unavailable.`);
     }
   }
-  if (alignment.state === "unaligned" && replay.views.length) {
-    const { reason } = alignment;
-    replay.unaligned = { reason, duration: recordingsEnd(replay.views.map((v) => v.index)) };
-    replay.warnings.unshift(reason);
-  }
+  replay.clock = playerClock(alignment, replay.views.length > 0);
+  const indexes = replay.views.map((view) => view.index);
+  replay.duration = playerEnd(replay.clock, runDuration, indexes);
+  const reason = ownClockReason(replay.clock);
+  if (reason) replay.warnings.unshift(reason);
   return {
     events,
     replay,

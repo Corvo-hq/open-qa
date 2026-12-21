@@ -7,7 +7,13 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, it } from "vitest";
 import { TooltipProvider } from "@/ui/components/tooltip";
 import { compile, parseFlow, runFlow, type StageClient } from "@corvo/qa-engine";
-import type { JsonObject, ReplayEvent, ReplayIndex } from "@corvo/qa-engine/protocol";
+import type {
+  JsonObject,
+  ReplayEvent,
+  ReplayIndex,
+  RunEvent,
+  StageClock,
+} from "@corvo/qa-engine/protocol";
 import {
   FakeClock,
   FakeExecutor,
@@ -16,7 +22,7 @@ import {
   MemoryRunStore,
   ScriptedRuntime,
 } from "@corvo/qa-engine/testing";
-import { runTime, type ReplayView } from "@corvo/qa-replay";
+import { carryTime, ownClockReason, runTime, type ReplayView } from "@corvo/qa-replay";
 import { RunAdapter } from "./run-adapter";
 import { RunDetailView } from "./run-detail";
 import { narrationAt, stepAt } from "./run-time";
@@ -36,7 +42,9 @@ class Recording {
   constructor(
     readonly view: string,
     private readonly browser: number,
-    private readonly stageTime: () => number
+    private readonly stageTime: () => number,
+    /** How much later than the others the first events reached the stage. */
+    private readonly delay: number
   ) {
     this.opened = stageTime();
     this.add(4, { href: "https://app.example.test/", width: 800, height: 600 });
@@ -70,11 +78,12 @@ class Recording {
     });
   }
   add(type: number, data: JsonObject) {
-    const t = this.stageTime();
-    const timestamp = this.browser + t - this.opened;
+    const happened = this.stageTime();
+    const timestamp = this.browser + happened - this.opened;
+    const seq = this.rows.length + 1;
     this.rows.push({
-      seq: this.rows.length + 1,
-      t,
+      seq,
+      t: happened + (seq > 2 ? 0 : this.delay),
       view: this.view,
       event: { type, timestamp, data },
     });
@@ -96,7 +105,7 @@ class Recording {
     const index: ReplayIndex = {
       schemaVersion: 1,
       view,
-      calibrations: [{ document: "d", seq: 1, browserTime: this.browser, t: this.opened }],
+      calibrations: [{ document: "d", seq: 1, browserTime: this.browser, t: first.t }],
       checkpoints: [checkpoint],
       blocks: [
         {
@@ -135,7 +144,7 @@ const typed = [
  * a fake stage that boots 640 ms late and is `trip` away. Each page changes its title the moment one
  * of its steps starts, so every chapter tick belongs exactly on that change.
  */
-async function recordedRun(trip: readonly [number, number]) {
+async function recordedRun(trip: readonly [number, number], delay = 0) {
   const epoch = 1_800_000_000_000;
   const clock = new FakeClock(epoch);
   const recordings = new Map<string, Recording>();
@@ -178,7 +187,7 @@ async function recordedRun(trip: readonly [number, number]) {
       return Object.assign(stage, {
         openView: (async (request, signal) => {
           const browser = (recordings.size + 1) * 5_000_000;
-          recordings.set(request.actor, new Recording(request.view, browser, stageTime));
+          recordings.set(request.actor, new Recording(request.view, browser, stageTime, delay));
           return openView(request, signal);
         }) satisfies StageClient["openView"],
         // The conductor asks for this in the same moment it logs that the step started.
@@ -280,6 +289,24 @@ async function recordedRun(trip: readonly [number, number]) {
   return { root, artifacts };
 }
 
+/** Rewrites what the run's log says about the stage's clock; null takes the event out. */
+async function relog(root: string, change: (clock: StageClock) => StageClock | null) {
+  const directory = join(root, "runs/r1");
+  const events = (await readFile(join(directory, "events.ndjson"), "utf8")).trim().split("\n");
+  const kept = events
+    .map((line) => JSON.parse(line) as RunEvent)
+    .flatMap((event) => {
+      if (event.kind !== "stage_clock") return [event];
+      const clock = change(event.clock);
+      return clock ? [{ ...event, clock }] : [];
+    });
+  const log = kept.map((event) => JSON.stringify(event)).join("\n") + "\n";
+  await writeFile(join(directory, "events.ndjson"), log);
+  const metadata = JSON.parse(await readFile(join(directory, "run.json"), "utf8"));
+  Object.assign(metadata.eventIndex, { bytes: Buffer.byteLength(log), count: kept.length });
+  await writeFile(join(directory, "run.json"), JSON.stringify(metadata));
+}
+
 const context = { principal: "local-owner", projectId: "fixture" } as const;
 type Loaded = ReplayView & { rows: ReplayEvent[]; warning: string | null };
 /** Everything Studio shows for the run, with each view's title changes in run time. */
@@ -302,7 +329,14 @@ async function shown(root: string) {
       const data = row.event.data as { texts?: { value: string }[] };
       return data.texts ? [{ step: data.texts[0].value, t: runTime(index, row) }] : [];
     });
-    views.push({ actor: actor!, titles, warning: index.warning, end: rows.at(-1)!.t });
+    const last = rows.at(-1)!;
+    views.push({
+      actor: actor!,
+      titles,
+      warning: index.warning,
+      arrived: last.t,
+      end: runTime(index, last),
+    });
   }
   return { ...detail.data, views };
 }
@@ -368,7 +402,8 @@ it("plays a measured recording without the stage's event log", async () => {
 it("plays a recording it could not align on its own clock, and uses no run time on it", async () => {
   const { root } = await recordedRun([260, 10]);
   const run = await shown(root);
-  expect(run.unaligned).toMatch(/^The recordings could not be aligned with this run\. /);
+  const reason = ownClockReason(run.clock);
+  expect(reason).toMatch(/^The recordings could not be aligned with this run\. /);
   for (const { titles, warning } of run.views) {
     expect(warning).toBe("Not aligned with the run. Playing on its own clock.");
     // Stage time as recorded, not an offset pieced together from both logs' events.
@@ -394,7 +429,7 @@ it("plays a recording it could not align on its own clock, and uses no run time 
   const linked = { t: 5640, step: "alice-2" };
   const own = page(failed, linked);
   expect(own.time).toBe("0");
-  expect(own.html).toContain(run.unaligned);
+  expect(own.html).toContain(reason);
   expect(own.html).not.toMatch(/data-step|aria-current="step"|data-narration/);
   for (const label of ["Jump to failure", "Previous step", "Next step"])
     expect(own.button(label)).toEqual({ disabled: true });
@@ -402,30 +437,58 @@ it("plays a recording it could not align on its own clock, and uses no run time 
   for (const step of run.steps) expect(own.html).toContain(step.name);
 
   // The same page for the same run, aligned, has all of it.
-  const aligned = page({ ...failed, unaligned: undefined, duration: 60_000 }, linked);
+  const aligned = page(
+    { ...failed, clock: { basis: "run", offset: 640 }, duration: 60_000 },
+    linked
+  );
   expect(aligned.time).toBe("5640");
   expect(aligned.html).toMatch(/data-step="alice-1"/);
   expect(aligned.html).toMatch(/aria-current="step"/);
   expect(aligned.button("Jump to failure")).toEqual({ disabled: false });
 });
 
-it("treats a run that is still measuring like one that could not", async () => {
+it("treats a run that is still measuring like one that could not, until it is measured", async () => {
   const { root } = await recordedRun([0, 0]);
-  const directory = join(root, "runs/r1");
+  const aligned = await shown(root);
+  const measured = new Map(
+    aligned.views.map((view) => [view.actor, view.titles.map((title) => title.t)])
+  );
   // The log as it is until the measurement ends.
-  const events = (await readFile(join(directory, "events.ndjson"), "utf8")).trim().split("\n");
-  const log =
-    events
-      .map((line) => JSON.parse(line))
-      .map((e) => (e.stageClock ? { ...e, stageClock: { unavailable: "measuring" } } : e))
-      .map((event) => JSON.stringify(event))
-      .join("\n") + "\n";
-  await writeFile(join(directory, "events.ndjson"), log);
-  const metadata = JSON.parse(await readFile(join(directory, "run.json"), "utf8"));
-  metadata.eventIndex.bytes = Buffer.byteLength(log);
-  await writeFile(join(directory, "run.json"), JSON.stringify(metadata));
+  await relog(root, (clock) => ("offset" in clock ? null : clock));
   const run = await shown(root);
-  expect(run.unaligned).toMatch(/^Still aligning the recordings with this run\. /);
+  expect(ownClockReason(run.clock)).toMatch(/^Still aligning the recordings with this run\. /);
   expect(new Set(run.actions!.map((a) => a.label))).toEqual(new Set(['Type "••••"']));
   expect(page(run).html).not.toMatch(/data-step/);
+  // The player adds this much to its position, and is on the same change of the page.
+  for (const { actor, titles } of run.views)
+    expect(titles.map(({ t }) => carryTime(t, run.clock, aligned.clock))).toEqual(
+      measured.get(actor)
+    );
+});
+
+it.each([
+  ["measured", [0, 0], (clock: StageClock) => clock, 640],
+  ["unavailable", [260, 10], (clock: StageClock) => clock, 0],
+  ["measuring", [0, 0], (clock: StageClock) => ("offset" in clock ? null : clock), 0],
+] as const)(
+  "plays to the last frame while %s, even when it is placed after it arrived",
+  async (state, trip, change, offset) => {
+    // Every frame counts from the first, which reached the stage 350 ms late.
+    const { root } = await recordedRun(trip, 350);
+    await relog(root, change);
+    const run = await shown(root);
+    expect(run.clock.basis).toBe(state === "measured" ? "run" : "recording");
+    const end = Math.max(...run.views.map((view) => view.end));
+    expect(end).toBe(Math.max(...run.views.map((view) => view.arrived)) + 350 + offset);
+    expect(run.duration).toBe(end);
+  }
+);
+
+it("keeps the run's own end for an old log", async () => {
+  const { root } = await recordedRun([0, 0], 350);
+  const { duration } = await shown(root);
+  await relog(root, () => null);
+  const run = await shown(root);
+  expect(run.clock).toEqual({ basis: "run", offset: null });
+  expect(run.duration).toBeLessThan(duration!);
 });

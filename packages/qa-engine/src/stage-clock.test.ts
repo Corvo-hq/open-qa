@@ -3,7 +3,7 @@ import { compile } from "./compile";
 import { runFlow, type ConductorDeps } from "./conductor";
 import { parseFlow } from "./flow";
 import type { StageClient } from "./ports";
-import { readStageClock, runEventSchema, type RunEvent } from "./protocol";
+import { runEventSchema, type RunEvent } from "./protocol";
 import { RunLog } from "./run-log";
 import { SecretRedactor } from "./secret-redactor";
 import { measureStageClock } from "./stage-clock";
@@ -122,15 +122,24 @@ it("logs stage events in run time, from their arrival until the offset is known"
   const log = new RunLog(store, "run", clock, 1000, new SecretRedactor());
   const crash = { kind: "page_crash" as const, by: "system" as const, view: "web" };
   clock.advance(700.5);
+  log.stageClock({ unavailable: "measuring" });
   log.stage({ seq: 7, t: 30, ...crash });
-  log.stageOffset = 640;
   clock.advance(500);
+  log.stageClock({ offset: 640, error: 1 });
+  // Happened before the offset was known and delivered after: the log must not hold it back.
   log.stage({ seq: 8, t: 210, ...crash });
   log.conductor({ kind: "agent_text", by: "agent", text: "Now" });
   // Delivered after a later event was logged.
   log.stage({ seq: 9, t: 300, ...crash });
   await log.flush();
-  expect(store.getRun("run")!.events.map((event) => event.t)).toEqual([700, 850, 1200, 1200]);
+  expect(store.getRun("run")!.events.map((event) => [event.kind, event.t])).toEqual([
+    ["stage_clock", 0],
+    ["page_crash", 700],
+    ["stage_clock", 700],
+    ["page_crash", 850],
+    ["agent_text", 1200],
+    ["page_crash", 1200],
+  ]);
 });
 
 /**
@@ -146,6 +155,10 @@ async function parallelRun(
     hook?: (stage: StageClient) => Promise<void>;
     minutes?: number;
     now?: () => number;
+    /** The stage does not answer before this. */
+    answered?: Promise<void>;
+    /** Runs during the first action. Gets what the store has. */
+    acting?: (committed: () => readonly RunEvent[]) => Promise<void>;
   } = {}
 ) {
   const { boot = 640, trip = [0, 0], record = ["rrweb"], hook, minutes } = options;
@@ -162,8 +175,12 @@ async function parallelRun(
     }
   }
   const settle = () => new Promise((resolve) => setImmediate(resolve));
+  let { acting } = options;
   const act: ScriptedToolHandler = async (call) => {
     await settle();
+    const first = acting;
+    acting = undefined;
+    await first?.(() => store.getRun("run")!.events);
     clock.advance(500);
     const [actor, step] = [call.args.actor, call.args.step] as [string, string];
     // What the page's recording would say, had it been read on the run's clock.
@@ -179,6 +196,7 @@ async function parallelRun(
   const health = vi.fn<StageClient["health"]>(
     options.health ??
       (async () => {
+        await options.answered;
         clock.advance(trip[0]);
         const t = clock.now() - epoch - boot;
         clock.advance(trip[1]);
@@ -284,18 +302,9 @@ async function parallelRun(
   };
 }
 const measuring = { unavailable: "measuring" };
-const clockPhases = (events: readonly RunEvent[]) =>
-  events.flatMap((event) =>
-    event.kind === "run_phase" && event.stageClock ? [event.stageClock] : []
-  );
-/** What the measurement found; a run says `measuring` before that, never after. */
-const measuredPhases = (events: readonly RunEvent[]) => {
-  const clocks = clockPhases(events);
-  const found = clocks.findIndex(
-    (clock) => !("unavailable" in clock && clock.unavailable === "measuring")
-  );
-  return found < 0 ? [] : clocks.slice(found);
-};
+/** Everything the log says about the stage's clock, in order. */
+const clocks = (events: readonly RunEvent[]) =>
+  events.flatMap((event) => (event.kind === "stage_clock" ? [event.clock] : []));
 
 it.each([
   ["a local stage", { boot: 640 }, { offset: 640, error: 1 }],
@@ -304,8 +313,7 @@ it.each([
 ] as const)("logs both actors' steps and actions on one clock with %s", async (_, given, clock) => {
   const run = await parallelRun(given as Parameters<typeof parallelRun>[0]);
   expect(run.verdict).toBe("passed");
-  expect(measuredPhases(run.events)).toEqual([clock]);
-  expect(readStageClock(run.events)).toEqual(clock);
+  expect(clocks(run.events)).toEqual([measuring, clock]);
   const wrong = clock.offset - given.boot;
   expect(Math.abs(wrong)).toBeLessThanOrEqual(clock.error);
   expect(run.logged).toHaveLength(4);
@@ -327,31 +335,25 @@ it("does not wait for the measurement, and says so when it did not finish", asyn
   expect(slow).toMatchObject({ verdict: "passed", took: plain.took });
   expect(slow.events.at(-1)!.t).toBe(plain.events.at(-1)!.t);
   const unanswered = { unavailable: "unanswered" };
-  expect(measuredPhases(slow.events)).toEqual([unanswered]);
-  expect(slow.events.filter((e) => e.kind === "run_phase" && e.stageClock).at(-1)).toMatchObject({
-    phase: "cleanup",
-  });
-  // Until then the log says so: a reader must not take it for one from before runs measured.
-  const early = slow.events.slice(
-    0,
-    slow.events.findIndex((e) => e.kind === "run_phase" && e.phase === "cleanup")
+  expect(clocks(slow.events)).toEqual([measuring, unanswered]);
+  // It says so when the run ends, not before.
+  const settled = slow.events.findIndex(
+    (e) =>
+      e.kind === "stage_clock" && "unavailable" in e.clock && e.clock.unavailable === "unanswered"
   );
-  expect(readStageClock(early)).toEqual(measuring);
-  expect(new Set(clockPhases(early).map((clock) => JSON.stringify(clock)))).toEqual(
-    new Set([JSON.stringify(measuring)])
-  );
+  expect(slow.events[settled + 1]).toMatchObject({ kind: "run_phase", phase: "cleanup" });
   // Without an offset, an action counts from its arrival: on the run's clock all the same.
   expect(slow.logged).toEqual(slow.actual);
   // An answer after the run changes nothing.
   answer({ status: "ready", t: 0 });
   await pending;
-  expect(measuredPhases(slow.events)).toEqual([unanswered]);
+  expect(clocks(slow.events)).toEqual([measuring, unanswered]);
   const failing = await parallelRun({ health: () => Promise.reject(new Error("Unavailable")) });
   expect(failing).toMatchObject({ verdict: "passed", took: plain.took });
-  expect(measuredPhases(failing.events)).toEqual([unanswered]);
+  expect(clocks(failing.events)).toEqual([measuring, unanswered]);
   const lopsided = await parallelRun({ trip: [260, 10] });
   expect(lopsided.verdict).toBe("passed");
-  expect(measuredPhases(lopsided.events)).toEqual([{ unavailable: "imprecise" }]);
+  expect(clocks(lopsided.events)).toEqual([measuring, { unavailable: "imprecise" }]);
 });
 
 it("keeps the budget's own edge where it was", async () => {
@@ -367,7 +369,7 @@ it("keeps the budget's own edge where it was", async () => {
 it("measures only runs that record, including those a hook records", async () => {
   const none = await parallelRun({ record: [] });
   expect(none.health).not.toHaveBeenCalled();
-  expect(clockPhases(none.events)).toEqual([]);
+  expect(clocks(none.events)).toEqual([]);
   expect(none.logged).toEqual(none.actual);
   const hooked = await parallelRun({
     record: [],
@@ -379,7 +381,7 @@ it("measures only runs that record, including those a hook records", async () =>
     },
   });
   expect(hooked.verdict).toBe("passed");
-  expect(measuredPhases(hooked.events)).toEqual([{ offset: 640, error: 1 }]);
+  expect(clocks(hooked.events)).toEqual([measuring, { offset: 640, error: 1 }]);
 });
 
 it("times a run by a clock nobody can set back", async () => {
@@ -389,26 +391,46 @@ it("times a run by a clock nobody can set back", async () => {
     trip: [20, 20],
     now: () => 1_800_000_000_000 - 399 * read++,
   });
-  expect(measuredPhases(run.events)).toEqual([{ offset: 640, error: 21 }]);
+  expect(clocks(run.events)).toEqual([measuring, { offset: 640, error: 21 }]);
   expect(run.logged).toEqual(run.actual);
 });
 
-it("tells runs that could not measure from logs written before runs measured", () => {
-  const old = { seq: 1, t: 0, by: "conductor", kind: "run_phase", phase: "leasing" };
-  const event = runEventSchema.parse(old);
-  expect(event).toEqual(old);
-  expect(readStageClock([event])).toBeNull();
-  for (const stageClock of [{ offset: 0, error: 1 }, { unavailable: "imprecise" }])
-    expect(readStageClock([event, runEventSchema.parse({ ...old, stageClock })])).toEqual(
-      stageClock
-    );
-  // The last word counts.
-  const log = [{ unavailable: "measuring" }, { offset: 3, error: 1 }].map((stageClock) =>
-    runEventSchema.parse({ ...old, stageClock })
-  );
-  expect(readStageClock(log)).toEqual({ offset: 3, error: 1 });
-  expect(readStageClock(log.slice(0, 1))).toEqual({ unavailable: "measuring" });
+it("logs the result as soon as there is one, in the middle of a phase", async () => {
+  let answer!: () => void;
+  const answered = new Promise<void>((resolve) => (answer = resolve));
+  const seen: unknown[] = [];
+  const run = await parallelRun({
+    trip: [1, 1],
+    // The stage answers while the steps are running, after the phase started.
+    answered,
+    acting: async (committed) => {
+      seen.push(clocks(committed()).at(-1));
+      answer();
+      await new Promise((resolve) => setImmediate(resolve));
+      seen.push(clocks(committed()).at(-1));
+    },
+  });
+  expect(run.verdict).toBe("passed");
+  const found = { offset: 640, error: 2 };
+  // Whoever reads the log during the first action already finds it when that action ends.
+  expect(seen).toEqual([measuring, found]);
+  expect(clocks(run.events)).toEqual([measuring, found]);
+  const kinds = run.events.map((e) => (e.kind === "run_phase" ? e.phase : e.kind));
+  const at = kinds.lastIndexOf("stage_clock");
+  expect(at).toBeGreaterThan(kinds.indexOf("running"));
+  expect(at).toBeLessThan(kinds.indexOf("cleanup"));
+});
+
+it("accepts an offset with its error, or why there is none", () => {
+  const event = { seq: 1, t: 0, by: "conductor", kind: "stage_clock" };
+  for (const clock of [
+    { offset: 0, error: 1 },
+    measuring,
+    { unavailable: "imprecise" },
+    { unavailable: "unanswered" },
+  ])
+    expect(runEventSchema.parse({ ...event, clock })).toEqual({ ...event, clock });
   // Nothing between knowing and not knowing.
-  for (const stageClock of [{}, { offset: 1 }, { offset: 1, error: 1, unavailable: "imprecise" }])
-    expect(runEventSchema.safeParse({ ...old, stageClock }).success).toBe(false);
+  for (const clock of [undefined, {}, { offset: 1 }, { offset: 1, error: 1, ...measuring }])
+    expect(runEventSchema.safeParse({ ...event, clock }).success).toBe(false);
 });

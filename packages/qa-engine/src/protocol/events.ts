@@ -113,9 +113,11 @@ export const runEventSchema = z.discriminatedUnion("kind", [
     modelAccess: z.enum(["login", "env"]).optional(),
     agentAt: z.enum(["host", "stage"]).optional(),
     marker: idSchema.optional(),
-    /** Once per recorded run, on the first phase after the measurement ended. */
-    stageClock: stageClockSchema.optional(),
   }),
+  // What a run that records knows about the stage's clock: `measuring` once it starts to find out,
+  // then the result as soon as there is one. The last one counts. A log without any is of a run
+  // that recorded nothing, or from before runs measured this, mixing run time with stage time.
+  z.strictObject({ ...context, kind: z.literal("stage_clock"), clock: stageClockSchema }),
   // The run starts waiting for resources: names and counts only, never a resource value.
   // The wait ends with lease_acquired or lease_failed; older logs have no request.
   z.strictObject({
@@ -289,19 +291,6 @@ export type EventBy = RunEvent["by"];
 
 const eventKinds = new Set<string>(runEventSchema.options.map((schema) => schema.shape.kind.value));
 const eventFields = new Set(runEventSchema.options.flatMap((schema) => Object.keys(schema.shape)));
-
-/**
- * What a run log says about the stage's clock. Null when it says nothing: the run recorded no
- * page, or the log predates the measurement and mixes run time with stage time. A run that tried
- * and failed, or has not finished, says `unavailable` instead, and must not be read like an old
- * log. The last word counts: a run says `measuring` before it says what it found.
- */
-export function readStageClock(events: readonly RunEvent[]): StageClock | null {
-  let clock: StageClock | null = null;
-  for (const event of events)
-    if (event.kind === "run_phase" && event.stageClock) clock = event.stageClock;
-  return clock;
-}
 
 export function parseRunEvent(value: unknown, component: "Run log" | "Stage event"): RunEvent {
   const parsed = runEventSchema.safeParse(value);

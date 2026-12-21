@@ -1,4 +1,4 @@
-import { copyFile, mkdir, writeFile } from "node:fs/promises";
+import { appendFile, copyFile, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
@@ -8,7 +8,9 @@ import { gzipSync } from "node:zlib";
  * `extras.fifth` adds a fifth view (carol.web) and an after screenshot to every action, so focus
  * mode shows the other views as screenshots instead of live previews. `extras.unrecorded` names a
  * view that was open and acted on but never recorded. `extras.unaligned` is a run that could not
- * measure its stage's clock, with a gap in every recording.
+ * measure its stage's clock, with a gap in every recording and the last frames placed 350 ms after
+ * they arrived. `extras.live` is a run that is not finished and still measuring; `measureLiveRun`
+ * gives it the result.
  */
 export async function multiViewFixture(root, id = "multi", extras = {}) {
   const directory = join(root, "runs", id),
@@ -30,8 +32,17 @@ export async function multiViewFixture(root, id = "multi", extras = {}) {
       phase: "queued",
       runtime: "codex",
       modelAccess: "login",
-      ...(extras.unaligned && { stageClock: { unavailable: "imprecise" } }),
     },
+    ...(extras.unaligned || extras.live
+      ? [
+          {
+            kind: "stage_clock",
+            by: "conductor",
+            t: 0,
+            clock: { unavailable: extras.live ? "measuring" : "imprecise" },
+          },
+        ]
+      : []),
   ];
   const anchors = [],
     views = [];
@@ -98,7 +109,13 @@ export async function multiViewFixture(root, id = "multi", extras = {}) {
     for (let cp = d.start; cp < end; cp += 5000) {
       const base = cp < 15000 ? d.base + cp : d.base - 70000 + cp;
       const doc = cp < 15000 ? "before" : "after";
-      index.calibrations.push({ document: doc, seq: seq + 1, browserTime: base, t: cp - d.offset });
+      const late = extras.unaligned && cp + 5000 >= end ? 350 : 0;
+      index.calibrations.push({
+        document: doc,
+        seq: seq + 1,
+        browserTime: base,
+        t: cp - d.offset + late,
+      });
       const row = (t, type, data) => ({
         seq: ++seq,
         t: t - d.offset,
@@ -273,13 +290,17 @@ export async function multiViewFixture(root, id = "multi", extras = {}) {
       t: 20000,
       status: "passed",
     },
-    {
-      kind: "run_finished",
-      by: "conductor",
-      t: 30000,
-      verdict: "failed",
-      reason: "Delivery confirmation missing",
-    }
+    ...(extras.live
+      ? []
+      : [
+          {
+            kind: "run_finished",
+            by: "conductor",
+            t: 30000,
+            verdict: "failed",
+            reason: "Delivery confirmation missing",
+          },
+        ])
   );
   events.sort((a, b) => a.t - b.t);
   const rows = events.map((e, i) => ({ ...e, seq: i + 1 })),
@@ -310,14 +331,38 @@ export async function multiViewFixture(root, id = "multi", extras = {}) {
         bytes: Buffer.byteLength(log),
         count: rows.length,
         lastSeq: rows.length,
-        lastT: 30000,
+        lastT: rows.at(-1).t,
       },
-      result: {
-        verdict: "failed",
-        finishedAt: 1792978230000,
-        reason: "Delivery confirmation missing",
-      },
+      ...(!extras.live && {
+        result: {
+          verdict: "failed",
+          finishedAt: 1792978230000,
+          reason: "Delivery confirmation missing",
+        },
+      }),
     })
   );
   return { directory, stage, descriptors };
+}
+
+/** Commits the measured `offset` to a live run's log, in the middle of its phase. */
+export async function measureLiveRun(directory, offset) {
+  const [log, metadata] = ["events.ndjson", "run.json"].map((name) => join(directory, name));
+  const stored = JSON.parse(await readFile(metadata, "utf8"));
+  const { eventIndex } = stored;
+  const event = {
+    kind: "stage_clock",
+    by: "conductor",
+    seq: eventIndex.lastSeq + 1,
+    t: eventIndex.lastT,
+    clock: { offset, error: 2 },
+  };
+  const line = JSON.stringify(event) + "\n";
+  await appendFile(log, line);
+  eventIndex.bytes += Buffer.byteLength(line);
+  eventIndex.count++;
+  eventIndex.lastSeq++;
+  // Studio reads this at any moment, so it is replaced whole.
+  await writeFile(`${metadata}.next`, JSON.stringify(stored));
+  await rename(`${metadata}.next`, metadata);
 }

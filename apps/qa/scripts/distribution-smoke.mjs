@@ -156,7 +156,6 @@ for (const name of [
   "qa-inspect/diagnostics",
   "qa-inspect/vocabulary",
   "qa-replay",
-  "qa-replay/alignment",
   "qa-replay/resources",
   "qa-replay/isolated-surface",
   "qa/postgres",
