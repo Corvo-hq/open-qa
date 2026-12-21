@@ -104,6 +104,30 @@ export const storageRuleCases = [
   row("JWT", "data", "eyJmb28iOjF9.YmFy.c2ln", "eyJmb28iOjF9.YmFy.c2ln", true),
   row("Bearer JWT", "data", "Bearer eyJmb28iOjJ9.YmFy.c2ln", "Bearer eyJmb28iOjJ9.YmFy.c2ln", true),
   row("long random", "data", random, random, true),
+  row(
+    "opaque hex",
+    "data",
+    "2c4d81a399cae632e99da38b3c6701bf",
+    "2c4d81a399cae632e99da38b3c6701bf",
+    true
+  ),
+  row(
+    "low entropy despite diverse suffix",
+    "data",
+    "x".repeat(60) + "Ab3Cd4Ef5Gh6",
+    "x".repeat(60) + "Ab3Cd4Ef5Gh6",
+    false
+  ),
+  row("short high entropy identifier", "data", random.slice(0, 23), random.slice(0, 23), false),
+  row("short browser flag", "token", "enabled", "enabled", false),
+  row(
+    "paired session container",
+    "fields",
+    json({ name: "session", value: { user: "Guest speaker" } }),
+    "Guest speaker",
+    false
+  ),
+  row("numeric credential leaf", "authToken", json({ value: 47382019 }), "47382019", true),
   ...["Wireless keyboard", "NT$3,030.00"].flatMap((shown) => [
     row(
       "localStorage cart " + shown,
