@@ -274,7 +274,9 @@ export function RunDetailView({
     [version, setVersion] = useState(0),
     [linked] = useState(() => linkedSelection(data.recordings, data.steps, query)),
     [chosenStep, setStep] = useState(linked.step),
-    [chosenView, setActiveView] = useState(linked.view),
+    [chosenView, setChosenView] = useState(linked.view),
+    // The actor whose step was chosen though none of its views were recorded.
+    [absent, setAbsent] = useState(linked.absent ?? null),
     [focusView, setFocusView] = useState(true),
     [phone, setPhone] = useState<boolean | null>(null);
   const [copyError, setCopyError] = useState(""),
@@ -330,9 +332,17 @@ export function RunDetailView({
     return () => media.removeEventListener("change", update);
   }, []);
   const recordings = data.recordings;
-  const activeView = chosenView ?? recordings[0]?.view ?? null;
+  const setActiveView = useCallback((view: string | null, missingActor: string | null = null) => {
+    setChosenView(view);
+    setAbsent(missingActor);
+  }, []);
+  // A live run can still open that actor's view, and a run whose views have no actors has nobody
+  // else's screen to confuse it with.
+  const own = absent ? recordings.find((r) => r.actor === absent) : undefined;
+  const unrecorded = own || !recordings.some((r) => r.actor) ? null : absent;
+  const activeView = unrecorded ? null : (own?.view ?? chosenView ?? recordings[0]?.view ?? null);
   const selectedRecording = recordings.find((r) => r.view === activeView);
-  const actor = selectedRecording?.actor;
+  const actor = unrecorded ?? selectedRecording?.actor;
   const actionsByView = useMemo(() => {
     const map = new Map<string, ReplayAction[]>();
     for (const a of actions) {
@@ -349,7 +359,7 @@ export function RunDetailView({
   // The step of the action on screen; parallel actors can run overlapping steps.
   const stepFor = (time: number, view = activeView) => {
     const on = actionsByView.get(view ?? "") ?? [];
-    const owner = recordings.find((r) => r.view === view)?.actor;
+    const owner = view ? recordings.find((r) => r.view === view)?.actor : unrecorded;
     return stepAt(data.steps, time, owner, on.findLast((a) => a.start <= time)?.step);
   };
   const step = chosenStep ?? stepFor(t);
@@ -394,7 +404,7 @@ export function RunDetailView({
   const seek = (time: number, chosen?: string, view?: string | null) => {
     const target = data.steps.find((s) => s.id === chosen);
     const viewId = view ?? (target ? viewForStep(recordings, target, activeView) : activeView);
-    setActiveView(viewId);
+    setActiveView(viewId, viewId === null ? (target?.actor ?? unrecorded) : null);
     const value = Math.min(duration, Math.max(0, Math.floor(time)));
     const stepId = chosen ?? stepFor(value, viewId);
     clock.current = {
@@ -458,7 +468,7 @@ export function RunDetailView({
       cancelAnimationFrame(first);
       clearInterval(timer);
     };
-  }, [playing, now, nowDisplay, timeline]);
+  }, [playing, now, nowDisplay, timeline, setActiveView]);
   const playbackRate = playing ? rate : 1;
   const [shareTime, setShareTime] = useState(false);
   const copy = async () => {
@@ -596,7 +606,7 @@ export function RunDetailView({
   const currentIndex = data.steps.findIndex((s) => s.id === step);
   const current = data.steps[currentIndex];
   const action = current?.actions?.findLast(
-    (cue) => cue.t <= t && (!cue.view || cue.view === activeView)
+    (cue) => cue.t <= t && (!cue.view || !!unrecorded || cue.view === activeView)
   );
   function seekStep(target: RunDetail["steps"][number]) {
     seek(target.seek, target.id);
@@ -604,6 +614,11 @@ export function RunDetailView({
   const recorded = (view: string) => recordings.some((r) => r.view === view);
   /** Jumps to the moment an action reaches the page, on its view when following views. */
   function seekAction(target: ReplayAction) {
+    if (!recorded(target.view) && target.step) {
+      followed.current = target.seq;
+      seek(actionMoment(target), target.step);
+      return;
+    }
     const view =
       (prefs.follow || recordings.length < 2) && recorded(target.view) ? target.view : activeView;
     followed.current = target.seq;
@@ -770,7 +785,14 @@ export function RunDetailView({
                 className="min-h-11"
                 disabled={!failure}
                 onClick={() =>
-                  failure && seek(failure.failure ?? failure.seek, failure.id, failure.failureView)
+                  failure &&
+                  seek(
+                    failure.failure ?? failure.seek,
+                    failure.id,
+                    failure.failureView && recorded(failure.failureView)
+                      ? failure.failureView
+                      : undefined
+                  )
                 }
               >
                 Jump to failure
@@ -814,7 +836,7 @@ export function RunDetailView({
                       )
                   )}
                 </TabsList>
-                {phone === false && recordings.length > 1 && (
+                {phone === false && recordings.length > 1 && !unrecorded && (
                   <Button
                     variant="secondary"
                     className="min-h-11"
@@ -960,6 +982,33 @@ export function RunDetailView({
                   <p role="status" className="text-small text-fg-2">
                     Loading recording…
                   </p>
+                ) : unrecorded ? (
+                  <section
+                    aria-label={`Recording: ${unrecorded}`}
+                    className="bg-surface-1 flex min-h-52 flex-col items-center justify-center gap-2 rounded-lg p-6 text-center"
+                  >
+                    <p role="status" className="text-body">
+                      {unrecorded} has no recording
+                    </p>
+                    <p className="text-small text-fg-2">
+                      The step&apos;s results and actions are still listed. Other views in this run:
+                    </p>
+                    <div className="flex flex-wrap justify-center gap-2">
+                      {recordings.map(
+                        (r) =>
+                          r.view && (
+                            <Button
+                              key={r.view}
+                              variant="secondary"
+                              className="min-h-11"
+                              onClick={() => chooseView(r.view!)}
+                            >
+                              Show {r.label}
+                            </Button>
+                          )
+                      )}
+                    </div>
+                  </section>
                 ) : phone || recordings.length < 2 || !selectedRecording ? (
                   <ReplayViewPanel
                     key={recording.view ?? "unavailable"}

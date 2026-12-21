@@ -31,7 +31,17 @@ it("labels every action kind", () => {
   expect(actionLabel(event("web_press", { key: "Enter" }))).toBe("Press Enter");
   expect(actionLabel(event("screen_key", { key: "Tab" }))).toBe("Press Tab");
   expect(actionLabel(event("web_press", { key: "Shift+F10" }))).toBe("Press Shift+F10");
-  expect(actionLabel(event("web_press", { key: "Control+a" }))).toBe("Press Control+a");
+  for (const key of ["Control+a", "Control+Shift+Z", "Meta+Enter", "Alt+ArrowLeft", "Control++"])
+    expect(actionLabel(event("web_press", { key }))).toBe(`Press ${key}`);
+  // Known names go through the caller's redaction like any other text.
+  expect(actionLabel(event("web_press", { key: "Enter" }), () => "[redacted]")).toBe(
+    "Press [redacted]"
+  );
+  // The whole text has to be known, not just how it starts.
+  for (const key of ["Control+token=abc", "Control+ab", "Enter hunter2", "Meta+", "F99", "a+Tab"])
+    expect(actionLabel(event("web_press", { key }, { ok: false }))).toBe(
+      `Press ${MASKED_TEXT} (failed)`
+    );
   // A key that types a character may be part of a secret entered one key at a time.
   for (const key of ["4", "a", "Shift+A", "Digit4", "Numpad4", "KeyA", "Shift+Digit4", " ", "é"])
     expect(actionLabel(event("web_press", { key }))).toBe(`Press ${MASKED_TEXT}`);

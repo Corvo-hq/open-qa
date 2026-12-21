@@ -100,9 +100,9 @@ async function shown(
     ok: true,
   };
   return typedTextProven({
-    runRecords: [action],
-    stageRecords: [action],
-    typing: [action],
+    action,
+    runActions: [action],
+    stageActions: [action],
     sessions: [{ start: 0, end: Infinity }],
     trace: (await scanView(options)).trace,
   });

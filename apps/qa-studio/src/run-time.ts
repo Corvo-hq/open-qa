@@ -68,43 +68,48 @@ export function narrationAt<T extends { t: number; actor?: string; step?: string
 
 type Recording = { view: string | null; actor?: string | null };
 type ChosenStep = { id: string; actor: string; status: string; failureView?: string | null };
-/** The view to show a step on: `view` when it is the step's actor's own, else that actor's first. */
+/**
+ * The view to show a step on: `view` when it is the step's actor's own, else that actor's first.
+ * For an actor without a recording, `view` stays only if no actor owns it; otherwise null, so
+ * another actor's screen never stands in.
+ */
 export function viewForStep(
   recordings: readonly Recording[],
   step: Pick<ChosenStep, "actor">,
   view: string | null
 ) {
-  if (recordings.find((r) => r.view === view)?.actor === step.actor) return view;
-  return recordings.find((r) => r.actor === step.actor)?.view ?? view;
+  const current = recordings.find((r) => r.view === view);
+  if (current?.actor === step.actor) return view;
+  const own = recordings.find((r) => r.actor === step.actor)?.view;
+  return own ?? (current && !current.actor ? view : null);
 }
 /**
  * The view and step a link opens: what it names, else the failure, else the first view. When its
  * step and view belong to different actors, the step wins and its actor's view opens. A view no
- * actor owns can show any step.
+ * actor owns can show any step. With no view to show the step on, `absent` names its actor.
  */
 export function linkedSelection(
   recordings: readonly Recording[],
   steps: readonly ChosenStep[],
   link: { t?: number; step?: string; view?: string }
-): { view: string | null; step?: string } {
+): { view: string | null; step?: string; absent?: string } {
   const find = (view?: string | null) => recordings.find((r) => !!view && r.view === view);
   const failed = steps.find((s) => s.status === "failed");
   const named = find(link.view);
   const base = named ?? find(failed?.failureView) ?? recordings[0];
   const view = base?.view ?? null;
   const shared = !!base && !base.actor;
+  const onView = ({ id, actor }: ChosenStep, view: string | null) =>
+    view === null ? { step: id, view, absent: actor } : { step: id, view };
   const step = steps.find((s) => s.id === link.step);
   if (step) {
     const keep = shared && (named || (step === failed && find(failed.failureView)));
-    return { step: step.id, view: keep ? view : viewForStep(recordings, step, view) };
+    return onView(step, keep ? view : viewForStep(recordings, step, view));
   }
   if (link.step || link.t !== undefined || !failed) return { step: link.step, view };
   // Only the view is named: the failure is selected when it can be shown there.
   if (named) return { step: shared || named.actor === failed.actor ? failed.id : undefined, view };
-  return {
-    step: failed.id,
-    view: find(failed.failureView) ? view : viewForStep(recordings, failed, view),
-  };
+  return onView(failed, find(failed.failureView) ? view : viewForStep(recordings, failed, view));
 }
 
 type ActivityEvent = {

@@ -18,6 +18,7 @@ const root = await mkdtemp(path.join(cache, "multi-view-"));
 await writeFile(path.join(root, "config.yaml"), "projectId: replay\ntimeZone: Asia/Taipei\n");
 await multiViewFixture(root);
 await multiViewFixture(root, "five", { fifth: true });
+await multiViewFixture(root, "no-bob", { fifth: true, unrecorded: "bob.web" });
 const broken = await multiViewFixture(root, "broken");
 await writeFile(path.join(broken.stage, "views/alice.email/000007.ndjson.gz"), "corrupt");
 await promisify(execFile)(
@@ -608,6 +609,41 @@ try {
       (await page.locator("[data-narration]").innerText()).trim() === ""
   );
   await capture("five-views-1280-light");
+  // Bob was never recorded: his step is highlighted over an empty state, not over Carol's screen.
+  const absent = async () => {
+    await page.getByText("bob has no recording", { exact: true }).waitFor();
+    return (
+      frames().length === 0 &&
+      (await page.locator("[data-view-preview]").count()) === 0 &&
+      (await page.locator('button[aria-current="step"]').innerText()).includes(
+        "confirm-delivery"
+      ) &&
+      (await caption.innerText()).includes("confirm-delivery") &&
+      !(await page.locator("[data-narration]").innerText()).includes("Alice")
+    );
+  };
+  await visit("no-bob", "?t=4500&view=carol.web");
+  await page.locator('iframe[title="carol.web recording"]').waitFor();
+  await ready(4);
+  await rail.scrollIntoViewIfNeeded();
+  const bobTick = await page.locator('[data-step="confirm-delivery"]').boundingBox();
+  const bobRail = await rail.boundingBox();
+  await page.mouse.click(bobTick.x + bobTick.width / 2, bobRail.y + bobRail.height / 2);
+  check(
+    "a chapter tick of an actor without a recording shows an empty state",
+    (await absent()) && param("step") === "confirm-delivery" && param("view") === null
+  );
+  await page.getByRole("button", { name: "Show carol.web", exact: true }).click();
+  await page.locator('iframe[title="carol.web recording"]').waitFor();
+  check(
+    "the empty state leads back to a recorded view and its own step",
+    param("view") === "carol.web" &&
+      (await caption.innerText()).includes("carol has no step at this time") &&
+      (await page.getByText("bob has no recording").count()) === 0
+  );
+  await visit("no-bob", "?t=4500&view=carol.web&step=confirm-delivery");
+  check("a link to a step without a recording shows an empty state", await absent());
+  await capture("no-recording-1280-light");
   await visit("broken");
   await page.getByRole("button", { name: "Compare views" }).click();
   await page

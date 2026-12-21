@@ -99,20 +99,6 @@ export function* stagePairs(
   }
 }
 
-/** Groups a view's actions that are equal in everything the run log copies from the stage. */
-function sameActions(events: readonly RunEvent[], view: string) {
-  const groups = new Map<string, ActionEvent[]>();
-  for (const e of events) {
-    if (e.kind !== "action" || e.view !== view) continue;
-    // The run log renumbers events and may delay them.
-    const key = JSON.stringify({ ...e, seq: 0, t: 0 });
-    const group = groups.get(key);
-    if (group) group.push(e);
-    else groups.set(key, [e]);
-  }
-  return groups;
-}
-
 /** Run time ranges a view's recording does not cover, from the manifest's segments. */
 export function missingRanges(
   view: ReplayManifest["views"][number],
@@ -208,14 +194,11 @@ export class RunAdapter {
     for (const v of manifest.views) {
       if (!validViewId(v.view)) continue;
       const offset = replayClockOffset(events, stageEvents, v.view) ?? 0;
-      // Typed text is judged on the stage's own record of the action, on the recording's clock.
-      const logged = sameActions(stageEvents, v.view);
-      const typing = [...logged.values()].flat().filter((e) => typedValue(e) !== null);
-      const typed = [...sameActions(events, v.view)].flatMap(([key, runRecords]) =>
-        typedValue(runRecords[0]) === null
-          ? []
-          : [{ runRecords, stageRecords: logged.get(key) ?? [] }]
+      const [runActions, stageActions] = [events, stageEvents].map((log) =>
+        log.filter((e): e is ActionEvent => e.kind === "action" && e.view === v.view)
       );
+      // Typed text is judged on the stage's own record of the action, on the recording's clock.
+      const typed = stageActions.filter((e) => typedValue(e) !== null).map(typingWindow);
       if (!gaps.length && !typed.length) continue;
       // A view it cannot read shows nothing, so it neither keeps time nor shows typed text; the
       // other views still count.
@@ -226,7 +209,7 @@ export class RunAdapter {
           index,
           offset,
           gaps,
-          typed: typing.map(typingWindow),
+          typed,
           budget,
           read: (block) => replay.block(v.view, block.path),
         });
@@ -234,9 +217,12 @@ export class RunAdapter {
         const { inputs, incomplete } = result.trace;
         const trace = { inputs, incomplete: [...incomplete, ...reportedLosses(v, index)] };
         const sessions = recordingSessions(v.view, index, stageEvents);
-        for (const { runRecords, stageRecords } of typed)
-          if (typedTextProven({ runRecords, stageRecords, typing, sessions, trace }))
-            visible.add(runRecords[0].seq);
+        for (const action of runActions)
+          if (
+            typedValue(action) !== null &&
+            typedTextProven({ action, runActions, stageActions, sessions, trace })
+          )
+            visible.add(action.seq);
       } catch {
         /* Reported when the view is opened. */
       }

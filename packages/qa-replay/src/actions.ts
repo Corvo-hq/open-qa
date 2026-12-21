@@ -141,12 +141,17 @@ export function typedValue(event: Pick<ActionEvent, "tool" | "args">) {
     : null;
 }
 
-// Keys that type nothing, alone or as a shortcut. Any other key may be one character of a secret.
+const KEY = /^((?:(?:Shift|Control|ControlOrMeta|Alt|Meta)\+)*)(.+)$/su;
 const NAMED_KEY =
-  /^(?:Shift\+)?(?:Enter|Tab|Escape|Backspace|Delete|Insert|Home|End|PageUp|PageDown|Arrow(?:Up|Down|Left|Right)|F\d{1,2})$/;
-const SHORTCUT = /^(?:Shift\+)?(?:Control|ControlOrMeta|Alt|Meta)\+/;
-const pressedKey = (key: string) =>
-  NAMED_KEY.test(key) || SHORTCUT.test(key) ? clip(key, 24) : MASKED_TEXT;
+  /^(?:Enter|Tab|Escape|Backspace|Delete|Insert|Home|End|PageUp|PageDown|Arrow(?:Up|Down|Left|Right)|F(?:[1-9]|1\d|2[0-4]))$/;
+/**
+ * Whether a key press may be named. The whole text must be known modifiers and one key that types
+ * nothing: a named key, or a character in a shortcut. Any other key may be part of a secret.
+ */
+function plainKey(value: string) {
+  const [, modifiers, key] = KEY.exec(value) ?? ["", "", ""];
+  return NAMED_KEY.test(key) || ([...key].length === 1 && /Control|Alt|Meta/.test(modifiers));
+}
 
 function scrollArrow(args: ActionEvent["args"]) {
   const x = typeof args.deltaX === "number" ? args.deltaX : 0;
@@ -197,7 +202,13 @@ export function actionLabel(
     }
     case "web_press":
     case "screen_key":
-      label = "Press " + (typeof args.key === "string" ? pressedKey(args.key) : "key");
+      label =
+        "Press " +
+        (typeof args.key !== "string"
+          ? "key"
+          : plainKey(args.key)
+            ? clip(sanitize(args.key), 24)
+            : MASKED_TEXT);
       break;
     case "web_select": {
       const text = typed(args.values, event.target, sanitize);

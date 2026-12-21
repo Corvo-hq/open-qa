@@ -6,7 +6,8 @@ import { gzipSync } from "node:zlib";
 /**
  * Deterministic fake run: independent browser clocks, navigation, scroll and sparse cursors.
  * `extras.fifth` adds a fifth view (carol.web) and an after screenshot to every action, so focus
- * mode shows the other views as screenshots instead of live previews.
+ * mode shows the other views as screenshots instead of live previews. `extras.unrecorded` names a
+ * view that was open and acted on but never recorded.
  */
 export async function multiViewFixture(root, id = "multi", extras = {}) {
   const directory = join(root, "runs", id),
@@ -189,13 +190,14 @@ export async function multiViewFixture(root, id = "multi", extras = {}) {
       }
     }
     await writeFile(join(dir, "index.json"), JSON.stringify(index));
-    views.push({
-      view: d.view,
-      index: `views/${d.view}/index.json`,
-      browser: "chromium",
-      viewport: { width: 800, height: 460 },
-      segments: [{ document: "before", firstSeq: 1, lastSeq: seq, missing: [] }],
-    });
+    if (d.view !== extras.unrecorded)
+      views.push({
+        view: d.view,
+        index: `views/${d.view}/index.json`,
+        browser: "chromium",
+        viewport: { width: 800, height: 460 },
+        segments: [{ document: "before", firstSeq: 1, lastSeq: seq, missing: [] }],
+      });
     if (!d.actor) events.push({ kind: "view_closed", by: "conductor", t: end, view: d.view });
     if (d.actor)
       for (const [t, x] of [

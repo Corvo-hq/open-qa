@@ -187,8 +187,10 @@ it("opens a step on its own actor's view", () => {
   expect(viewForStep(recordings, confirm, "carol.web")).toBe("bob.web");
   expect(viewForStep(recordings, confirm, "observer")).toBe("bob.web");
   expect(viewForStep(recordings, review, "alice.email")).toBe("alice.email");
-  // Dave has no recording to switch to.
-  expect(viewForStep(recordings, pack, "carol.web")).toBe("carol.web");
+  // Dave has no recording: nobody else's screen stands in, but a view no actor owns can.
+  expect(viewForStep(recordings, pack, "carol.web")).toBeNull();
+  expect(viewForStep(recordings, pack, null)).toBeNull();
+  expect(viewForStep(recordings, pack, "observer")).toBe("observer");
 
   const open = (link: Parameters<typeof linkedSelection>[2]) =>
     linkedSelection(recordings, steps, link);
@@ -213,5 +215,12 @@ it("opens a step on its own actor's view", () => {
   expect(linkedSelection(recordings, elsewhere, { step: "confirm" }).view).toBe("observer");
   const unseen = [review, { ...confirm, failureView: null }];
   expect(linkedSelection(recordings, unseen, {})).toEqual({ view: "bob.web", step: "confirm" });
-  expect(linkedSelection([], steps, {})).toEqual({ view: null, step: "confirm" });
+  // A step whose actor has no recording says whose is missing, linked or failed.
+  const missing = { step: "pack", view: null, absent: "dave" };
+  expect(open({ t: 4500, step: "pack", view: "carol.web" })).toEqual(missing);
+  expect(open({ step: "pack" })).toEqual(missing);
+  expect(open({ step: "pack", view: "observer" })).toEqual({ step: "pack", view: "observer" });
+  const failedPack = { ...pack, status: "failed", failureView: "dave.web" };
+  expect(linkedSelection(recordings, [review, failedPack], {})).toEqual(missing);
+  expect(linkedSelection([], steps, {})).toEqual({ view: null, step: "confirm", absent: "bob" });
 });

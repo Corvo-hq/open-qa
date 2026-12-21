@@ -6,12 +6,11 @@ export type ActionEvent = Extract<RunEvent, { kind: "action" }>;
 
 /** Everything known about one typing action. Times are stage time, the recording's clock. */
 export type TypingEvidence = {
-  /** Run log entries equal to this action in all but sequence and time, itself included. */
-  runRecords: readonly ActionEvent[];
-  /** The stage's own entries equal to it in the same way. */
-  stageRecords: readonly ActionEvent[];
-  /** Every typing action the stage logged on this view, this one included. */
-  typing: readonly ActionEvent[];
+  /** The action to judge, from the run log. */
+  action: ActionEvent;
+  /** Every action on its view in the run log, and in the stage's own log. */
+  runActions: readonly ActionEvent[];
+  stageActions: readonly ActionEvent[];
   /** When the view was being recorded, from `recordingSessions`. */
   sessions: readonly Span[];
   /** What the recording shows keys doing, and the times it cannot speak for. */
@@ -28,6 +27,19 @@ export const typingWindow = (action: ActionEvent): Span => ({
 });
 const within = (t: number, span: Span) => span.start <= t && t <= span.end;
 
+const contents = new WeakMap<ActionEvent, string>();
+/** Whether two log entries agree on everything the run log copies from the stage. */
+function sameAction(a: ActionEvent, b: ActionEvent) {
+  const [x, y] = [a, b].map((e) => {
+    // The run log renumbers events and may delay them.
+    const text = contents.get(e) ?? JSON.stringify({ ...e, seq: 0, t: 0 });
+    contents.set(e, text);
+    return text;
+  });
+  return x === y;
+}
+
+/** The stage's record of the action, the window around it and what fields took then. */
 type Subject = { record: ActionEvent; window: Span; inputs: FieldTrace["inputs"] };
 /**
  * What must all hold before typed text is shown. Each rule asks for proof, so anything missing,
@@ -35,8 +47,10 @@ type Subject = { record: ActionEvent; window: Span; inputs: FieldTrace["inputs"]
  */
 export const TYPED_TEXT_RULES: Record<string, (e: TypingEvidence, s: Subject) => boolean> = {
   /** Both logs hold exactly one copy of this action, so what the stage saw is about it. */
-  "one record": ({ runRecords, stageRecords }, { record }) =>
-    runRecords.length === 1 && stageRecords.length === 1 && runRecords[0].t >= record.t,
+  "one record": ({ action, runActions, stageActions }, { record }) =>
+    [runActions, stageActions].every(
+      (log) => log.filter((e) => sameAction(e, action)).length === 1
+    ) && action.t >= record.t,
   /** The stage named the field it typed into, and no name of it reads as sensitive. */
   "plain name": (_, { record: { target } }) =>
     target?.layer === "semantic" &&
@@ -59,8 +73,13 @@ export const TYPED_TEXT_RULES: Record<string, (e: TypingEvidence, s: Subject) =>
   "one focused field": (_, { inputs }) =>
     new Set(inputs.filter((i) => i.focused).map((i) => i.field)).size === 1,
   /** No other typing action was running when the field took the keys. */
-  "no other typing": ({ typing }, { record, inputs }) =>
-    !typing.some((o) => o !== record && inputs.some((i) => i.focused && within(i.t, ran(o)))),
+  "no other typing": ({ stageActions }, { record, inputs }) =>
+    !stageActions.some(
+      (o) =>
+        o !== record &&
+        typedValue(o) !== null &&
+        inputs.some((i) => i.focused && within(i.t, ran(o)))
+    ),
   /** The field ended up holding what was typed, compared whole but for whitespace around it. */
   "same value": (_, { record, inputs }) => {
     const typed = typedValue(record)?.trim();
@@ -70,7 +89,7 @@ export const TYPED_TEXT_RULES: Record<string, (e: TypingEvidence, s: Subject) =>
 
 /** The rules an action's evidence does not meet. */
 export function unmetRules(evidence: TypingEvidence): string[] {
-  const record = evidence.stageRecords[0];
+  const record = evidence.stageActions.find((e) => sameAction(e, evidence.action));
   if (!record) return Object.keys(TYPED_TEXT_RULES);
   const window = typingWindow(record);
   const inputs = evidence.trace.inputs.filter((i) => within(i.t, window));

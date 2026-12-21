@@ -624,6 +624,33 @@ it("masks typed text in detail and captions for fields with sensitive attributes
   }
 });
 
+it("names only whole known keys in detail, even when the press failed", async () => {
+  const press = async (key: string, failed: boolean) => {
+    const { json } = await typedDetail(
+      { typing: { actions: [[9500, 9450, "web_press", { ref: "e5", key }, "Summary"]] } },
+      async (stage) => {
+        if (!failed) return;
+        const run = join(stage, "..");
+        const log = await readFile(join(run, "events.ndjson"), "utf8");
+        const changed = log.replace(/^(.*"web_press".*)"ok":true/m, '$1"ok":false');
+        expect(changed).not.toBe(log);
+        await writeFile(join(run, "events.ndjson"), changed);
+        const meta = JSON.parse(await readFile(join(run, "run.json"), "utf8"));
+        meta.eventIndex.bytes += changed.length - log.length;
+        await writeFile(join(run, "run.json"), JSON.stringify(meta));
+      }
+    );
+    return json;
+  };
+  expect(await press("Control+a", false)).toContain('"label":"Press Control+a"');
+  expect(await press("Enter", true)).toContain('"label":"Press Enter (failed)"');
+  for (const key of ["Control+token=739154", "Control+739154", "Enter 739154"]) {
+    const json = await press(key, true);
+    expect(json).toContain('"label":"Press •••• (failed)"');
+    expect(json).not.toContain("739154");
+  }
+});
+
 it("masks typed text in detail and captions unless one stage record matches the action", async () => {
   const again = [9500, 9450, "web_fill", { ref: "e5", value: "Grace" }, "Summary"];
   const records = [focusOn(109400, 24), valueOf(109400, 24, "Grace")];

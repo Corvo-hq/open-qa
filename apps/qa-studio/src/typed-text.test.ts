@@ -36,11 +36,11 @@ const input = (change: Partial<Input> = {}): Input => ({
   ...change,
 });
 const evidence = (change: Partial<TypingEvidence> = {}): TypingEvidence => {
-  const record = action();
+  const run = action({ t: 5900, seq: 40 });
   return {
-    runRecords: [action({ t: 5900 })],
-    stageRecords: [record],
-    typing: [record],
+    action: run,
+    runActions: [run],
+    stageActions: [action()],
     sessions: [{ start: 0, end: 60000 }],
     trace: { inputs: [input()], incomplete: [] },
     ...change,
@@ -49,17 +49,11 @@ const evidence = (change: Partial<TypingEvidence> = {}): TypingEvidence => {
 const recorded = (...inputs: Input[]) => evidence({ trace: { inputs, incomplete: [] } });
 const lost = (start: number, end: number) =>
   evidence({ trace: { inputs: [input()], incomplete: [{ start, end }] } });
-const into = (target: ActionEvent["target"]) => {
-  const record = action({ target });
-  return evidence({ runRecords: [record], stageRecords: [record], typing: [record] });
-};
-const beside = (other: Partial<ActionEvent>) => {
-  const record = action();
-  return evidence({
-    stageRecords: [record],
-    typing: [record, action({ args: { value: "x" }, ...other })],
-  });
-};
+const logged = (record: ActionEvent) =>
+  evidence({ action: record, runActions: [record], stageActions: [record] });
+const into = (target: ActionEvent["target"]) => logged(action({ target }));
+const beside = (other: Partial<ActionEvent>) =>
+  evidence({ stageActions: [action(), action({ args: { value: "x" }, ...other })] });
 
 it("shows typed text when every rule holds, and at the edges of each one", () => {
   for (const e of [
@@ -84,12 +78,9 @@ it("shows typed text when every rule holds, and at the edges of each one", () =>
 // Each case breaks one rule and no other, so dropping or loosening that rule shows the text.
 const broken: Record<string, Record<string, TypingEvidence>> = {
   "one record": {
-    "logged twice in the run": evidence({ runRecords: [action(), action({ t: 9000 })] }),
-    "logged twice by the stage": (() => {
-      const records = [action(), action({ t: 9000 })];
-      return evidence({ stageRecords: records, typing: records });
-    })(),
-    "logged by the run before the stage": evidence({ runRecords: [action({ t: 5000 })] }),
+    "logged twice in the run": evidence({ runActions: [action(), action({ t: 9000 })] }),
+    "logged twice by the stage": evidence({ stageActions: [action(), action({ t: 9000 })] }),
+    "logged by the run before the stage": evidence({ action: action({ t: 5000 }) }),
   },
   "plain name": {
     "no target": into(undefined),
@@ -146,15 +137,10 @@ const broken: Record<string, Record<string, TypingEvidence>> = {
   "same value": {
     "other text": recorded(input({ value: digest("Adam") })),
     "text the page changed afterwards": recorded(input(), input({ value: digest("ADA") })),
-    "nothing typed": (() => {
-      const record = action({ args: { value: "  " } });
-      return {
-        ...recorded(input({ value: digest("") })),
-        runRecords: [record],
-        stageRecords: [record],
-        typing: [record],
-      };
-    })(),
+    "nothing typed": {
+      ...logged(action({ args: { value: "  " } })),
+      trace: recorded(input({ value: digest("") })).trace,
+    },
   },
 };
 describe("masks typed text when one rule does not hold", () => {
@@ -166,8 +152,16 @@ describe("masks typed text when one rule does not hold", () => {
       expect(unmetRules(e)).toEqual([rule]);
       expect(typedTextProven(e)).toBe(false);
     });
-  it("without a stage record, no rule holds", () => {
-    expect(unmetRules(evidence({ stageRecords: [] }))).toEqual(Object.keys(TYPED_TEXT_RULES));
+  it("without a stage record equal to the action, no rule holds", () => {
+    for (const stageActions of [
+      [],
+      [action({ target: { layer: "semantic", role: "textbox", name: "Nickname" } })],
+      [action({ args: { value: "Ada", ref: "e2" } })],
+      [action({ step: "other" })],
+      [action({ ok: false })],
+      [action({ ms: 90 })],
+    ])
+      expect(unmetRules(evidence({ stageActions }))).toEqual(Object.keys(TYPED_TEXT_RULES));
   });
   it("text only the page put in a field was not typed there", () => {
     expect(typedTextProven(recorded(input({ focused: false })))).toBe(false);
