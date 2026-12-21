@@ -78,7 +78,9 @@ export class ViewPlayer {
     private readonly onViewport?: (width: number, height: number) => void,
     private readonly onOverlay?: (frame: OverlayFrame) => void,
     previousCursor?: TrackPoint,
-    options?: Partial<OverlayOptions>
+    options?: Partial<OverlayOptions>,
+    private readonly createReplayer = (...args: ConstructorParameters<typeof Replayer>) =>
+      new Replayer(...args)
   ) {
     // The offline report draws inside the scaled wrapper and has no camera.
     this.options = { ...OVERLAY_DEFAULTS, ...(onOverlay ? {} : { camera: false }), ...options };
@@ -123,7 +125,7 @@ export class ViewPlayer {
       return;
     }
     // The boundary is validated on ingestion; rrweb's union is narrower than its JSON wire type.
-    this.player = new Replayer(events as ConstructorParameters<typeof Replayer>[0], {
+    this.player = this.createReplayer(events as ConstructorParameters<typeof Replayer>[0], {
       root: this.root,
       useVirtualDom: false,
       showWarning: false,
