@@ -122,7 +122,7 @@ it.each(["node", "double-tsx"])(
         JSON.stringify({
           projectId: "pi-entry",
           timeZone: "UTC",
-          heal: { runtime: "pi", model: "fake-cheap" },
+          heal: { runtime: "pi", model: "claude-gateway@fixture" },
           targets: { local: { url: origin, allow: ["127.0.0.1"] } },
         })
       );
@@ -151,6 +151,11 @@ it.each(["node", "double-tsx"])(
         postconditions: step.expect,
       });
       const bin = join(root, "bin");
+      await writeFile(
+        join(root, ".env"),
+        `QA_MODEL_AUTH=subscription\nQA_MODEL_PROVIDER=${entry === "node" ? "anthropic" : "openai"}\n`,
+        { mode: 0o600 }
+      );
       await mkdir(bin);
       await symlink(process.execPath, join(bin, "node"));
       const args = [
@@ -158,6 +163,8 @@ it.each(["node", "double-tsx"])(
         root,
         "--root",
         root,
+        "--runtime",
+        "claude-code",
         "--model-access",
         "env",
         "--retries",

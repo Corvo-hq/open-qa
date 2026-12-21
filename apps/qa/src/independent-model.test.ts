@@ -13,7 +13,7 @@ const request = {
   input: { text: "Observed fake-team-key" },
   responseSchema: { type: "object" },
 };
-function fixture(team = true, purpose: "judge" | "reviewer" = "judge") {
+function fixture(team = true, purpose: "judge" | "reviewer" | "classifier" = "judge") {
   const resolve = vi.fn<CredentialResolver["resolve"]>(async () =>
     team
       ? {
@@ -43,17 +43,19 @@ function fixture(team = true, purpose: "judge" | "reviewer" = "judge") {
     runtime: { id: "claude-code", start },
     redactor: new SecretRedactor(),
     model: "qa-judge",
+    localModel: "sonnet",
     fetch: fetcher,
   });
   return { caller, resolve, close, start, turn, fetcher };
 }
 
 describe("shared independent model caller", () => {
-  it.each(["judge", "reviewer"] as const)(
+  it.each(["judge", "reviewer", "classifier"] as const)(
     "supplies the response schema to a local %s session",
     async (purpose) => {
       const f = fixture(false, purpose);
       await f.caller.complete(request);
+      expect(f.start.mock.calls[0]![0].model).toBe("sonnet");
       expect(f.start.mock.calls[0]![0].system).toContain(JSON.stringify(request.responseSchema));
       expect(f.turn.mock.calls[0]![0]).toBe(JSON.stringify(request.input));
     }

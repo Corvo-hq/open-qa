@@ -1,4 +1,4 @@
-import { claudeModelCredentials } from "./claude-model-access";
+import { readModelEnv, resolveRunModel } from "./run-model";
 import { scanRunArtifacts } from "./artifact-scan";
 import { randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
@@ -7,7 +7,7 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { parse } from "yaml";
 import { z } from "zod";
-import { ClaudeCodeRuntime } from "@corvo/qa-agents";
+import { ClaudeCodeRuntime, CodexRuntime, validateCodexSubscriptionModels } from "@corvo/qa-agents";
 import {
   loadProviderRegistry,
   SecretRedactor,
@@ -198,15 +198,19 @@ export async function explore(path: string | undefined, options: ExploreOptions 
   const actor = "explorer",
     view = "page";
   const readOnly = charter.readOnly || isProtectedTarget(charter.target, target);
-  const modelAccess = z.enum(["login", "env"]).parse(options.modelAccess ?? "login");
-  const modelCredentials =
-    claudeModelCredentials(modelAccess) ??
-    (process.env.CLAUDE_CODE_OAUTH_TOKEN
-      ? {
-          mode: "env" as const,
-          env: { CLAUDE_CODE_OAUTH_TOKEN: process.env.CLAUDE_CODE_OAUTH_TOKEN },
-        }
-      : undefined);
+  const env = { ...(await readModelEnv(root)), ...process.env };
+  const selection = resolveRunModel(config.defaults?.modelSettings, env, {
+    model: charter.model, modelAccess: z.enum(["env","login"]).optional().parse(options.modelAccess),
+  }, !!options.runtime, join(root,".env"));
+  const {runtimeId, modelAccess, model} = selection;
+  if (!options.runtime && runtimeId === "codex" && modelAccess === "login" && model)
+    await validateCodexSubscriptionModels(new Map([[model, "Exploration actor"]]));
+  const modelCredentials = selection.modelCredentials ?? (
+    runtimeId === "claude-code" && modelAccess === "login" && process.env.CLAUDE_CODE_OAUTH_TOKEN
+      ? {mode:"env" as const, env:{CLAUDE_CODE_OAUTH_TOKEN:process.env.CLAUDE_CODE_OAUTH_TOKEN}} : undefined
+  );
+  if (charter.usd && runtimeId === "codex" && !options.runtime)
+    console.warn("Codex does not enforce a per-session dollar cap. Only reported usage can be checked.");
   if (charter.usd && modelAccess !== "env")
     throw new Error("A dollar budget requires --model-access env");
   const redactor = new SecretRedactor();
@@ -274,12 +278,12 @@ export async function explore(path: string | undefined, options: ExploreOptions 
     await stage.recordStart({ views: [view] }, signal);
     const starting = (
       options.runtime ??
-      new ClaudeCodeRuntime({ minLoginValidityMs: Math.max(15, charter.minutes) * 60000 })
+      new (runtimeId === "codex" ? CodexRuntime : ClaudeCodeRuntime)({ minLoginValidityMs: Math.max(15, charter.minutes) * 60000 })
     ).start(
       {
         actor,
         access: modelCredentials,
-        model: charter.model,
+        model,
         maxBudgetUsd: charter.usd,
         mcp: { url: handle.endpoint + "/mcp", token: handle.actorTokens[actor]! },
         system: [

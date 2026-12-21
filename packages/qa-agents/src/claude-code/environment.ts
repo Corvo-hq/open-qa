@@ -65,7 +65,17 @@ export async function prepareEnvironment(
     });
     if (options.access.mode === "inherit-login")
       env.CLAUDE_CODE_OAUTH_TOKEN = await options.inheritedToken();
-    else Object.assign(env, options.access.env);
+    else {
+      const source = options.access.env;
+      const credential = [
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+      ].find((name) => source[name]);
+      if (!credential) throw new Error("Claude Code requires an Anthropic credential");
+      env[credential] = source[credential]!;
+      if (source.ANTHROPIC_BASE_URL) env.ANTHROPIC_BASE_URL = source.ANTHROPIC_BASE_URL;
+    }
 
     // A file rather than an argument keeps the stage token out of the process list.
     const mcpConfigPath = path.join(root, "mcp.json");

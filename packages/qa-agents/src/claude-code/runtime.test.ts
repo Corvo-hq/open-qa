@@ -651,12 +651,18 @@ exec "$command" "$@"
       ...start,
       access: {
         mode: "env",
-        env: { ANTHROPIC_BASE_URL: "https://litellm.example", ANTHROPIC_AUTH_TOKEN: "team-key" },
+        env: {
+          ANTHROPIC_BASE_URL: "https://litellm.example",
+          ANTHROPIC_AUTH_TOKEN: "team-key",
+          OPENAI_API_KEY: "unrelated",
+        },
       },
     });
     await collect(session, "Call read_screen.");
     await session.close();
-    const { env } = await readRecord();
+    const { env, args } = await readRecord();
+    expect(env.OPENAI_API_KEY).toBeUndefined();
+    expect(JSON.stringify(args)).not.toContain("team-key");
     expect(env.ANTHROPIC_BASE_URL).toBe("https://litellm.example");
     expect(env.ANTHROPIC_AUTH_TOKEN).toBe("team-key");
     expect(env).not.toHaveProperty("CLAUDE_CODE_OAUTH_TOKEN");

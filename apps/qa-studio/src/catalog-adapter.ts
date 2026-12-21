@@ -1,3 +1,4 @@
+import { modelSummary } from "./model-config";
 import { isProtectedTarget } from "@corvo/qa-engine";
 import { createHash } from "node:crypto";
 import { opendir } from "node:fs/promises";
@@ -159,6 +160,44 @@ export class CatalogAdapter {
       return { ...metadata, completeness: "partial", kind: "error", code: "unavailable" };
     }
   }
+  private async modelRows(config: QaConfig): Promise<Setting[]> {
+    const project = config.defaults?.modelSettings;
+    const local = await modelSummary(this.qaRoot, project ?? {}).catch(() => undefined);
+    if (!local || ("invalid" in local && local.invalid)) {
+      const value = local
+        ? "Invalid model settings in .qa/.env"
+        : "Cannot read .qa/.env (expected a regular file of at most 64 KiB)";
+      return ["Model provider", "Model access", "Model"].map((label) => ({
+        label,
+        value,
+        source: ".qa/.env",
+      }));
+    }
+    const { provider, auth, model } = local;
+    return [
+      {
+        label: "Model provider",
+        value: provider === "openai" ? "OpenAI" : "Anthropic",
+        source: project?.provider
+          ? "config.yaml at defaults.modelSettings.provider"
+          : "Local model defaults",
+      },
+      {
+        label: "Model access",
+        value: auth === "api-key" ? "API key" : "Subscription login",
+        source: project?.auth
+          ? "config.yaml at defaults.modelSettings.auth"
+          : "Local model defaults",
+      },
+      {
+        label: "Model",
+        value: model ?? "Runtime default",
+        source: project?.model
+          ? "config.yaml at defaults.modelSettings.model"
+          : "Local model defaults",
+      },
+    ];
+  }
   async configuration(context: ReadContext): Promise<ReadResult<Configuration>> {
     return this.read(context, async () => {
       const config = await this.config();
@@ -166,6 +205,7 @@ export class CatalogAdapter {
       return {
         state: "available",
         settings: [
+          ...(await this.modelRows(config)),
           { label: "Project", value: this.projectId, source: "config.yaml at projectId" },
           {
             label: "Time zone",

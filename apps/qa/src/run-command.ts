@@ -1,4 +1,6 @@
-import { claudeModelCredentials } from "./claude-model-access";
+import { validateCodexSubscriptionModels } from "@corvo/qa-agents";
+import { readModelEnv, resolveRunModel, resolveRoleModels } from "./run-model";
+import { ModelConfigError } from "@corvo/qa-engine/model-settings";
 import { resolveAccessBinding } from "./access-binding";
 import { RunSetupError } from "./run-setup-error";
 import { isProtectedTarget } from "@corvo/qa-engine";
@@ -58,6 +60,7 @@ export interface RunOptions {
   target?: string;
   runtime?: string;
   modelAccess?: string;
+  model?: string;
   headed?: boolean;
   level?: string;
   replay?: string;
@@ -72,7 +75,10 @@ export interface RunAdapters extends EngineAdapters, BudgetPrompt {
     runId: string;
     verify: (
       config: Awaited<ReturnType<typeof loadConfig>>,
-      doc: Awaited<ReturnType<typeof loadFlowDocument>>
+      doc: Awaited<ReturnType<typeof loadFlowDocument>>,
+      model?: string,
+      provider?: string,
+      auth?: string
     ) => void;
     created: () => void;
     saved: () => void;
@@ -99,22 +105,18 @@ export async function runCommand(
   const notificationChannel = healNotificationChannel(process.env);
   if (options.runtime && options.runtime !== "claude-code" && options.runtime !== "codex")
     throw new Error("--runtime must be claude-code or codex");
-  const runtimeId = options.runtime === "codex" ? "codex" : "claude-code";
   if (options.agentAt && options.agentAt !== "host" && options.agentAt !== "stage")
     throw new Error("--agent-at must be host or stage");
   if (options.modelAccess && options.modelAccess !== "login" && options.modelAccess !== "env")
     throw new Error("--model-access must be login or env");
-  const modelAccess = options.modelAccess === "env" ? "env" : "login";
-  const agentAt = selectAgentPlacement({
-    stage: placement,
-    origin: "cli",
-    requested:
-      options.agentAt === "host" || options.agentAt === "stage" ? options.agentAt : undefined,
-    modelAccess,
-  });
-  if (modelAccess === "env" && runtimeId === "codex")
-    throw new Error("Codex supports host subscription login only");
-  const modelCredentials = claudeModelCredentials(modelAccess, !!adapters.credentials);
+  const requested = options.agentAt as "host" | "stage" | undefined;
+  if (options.modelAccess)
+    selectAgentPlacement({
+      stage: placement,
+      origin: "cli",
+      requested,
+      modelAccess: options.modelAccess === "env" ? "env" : "login",
+    });
   const cloud = placement === "e2b" ? e2bConfig(process.env) : undefined;
   const retries = options.retries ?? 1;
   if (retries !== 0 && retries !== 1) throw new Error("--retries must be 0 or 1 in P1");
@@ -148,7 +150,6 @@ export async function runCommand(
   if (adapters.studio) {
     if (trigger !== "manual" || isProtectedTarget(targetName, target) || flows.length !== 1)
       throw new Error("Target unavailable in Studio");
-    adapters.studio.verify(config, flows[0]);
   }
   if (options.tag) flows = flows.filter(({ flow }) => flow.tags?.includes(options.tag!));
   if (!flows.length) throw new Error("No flows match the selection");
@@ -159,6 +160,55 @@ export async function runCommand(
   if (!flows.length) throw new Error("No flows match the selection");
   if (options.repeat !== undefined && flows.length !== 1)
     throw new Error("--repeat requires exactly one selected flow");
+  const modelEnv = { ...(await readModelEnv(root)), ...process.env };
+  const catalog = new Map<string, string>();
+  const selections = flows.map(({ flow, diagnostic }) => {
+    try {
+      const selection = resolveRunModel(
+        flow.modelSettings,
+        modelEnv,
+        options,
+        !!adapters.credentials,
+        join(root, ".env")
+      );
+      const agentAt = selectAgentPlacement({
+        stage: placement,
+        origin: "cli",
+        requested,
+        modelAccess: selection.modelAccess,
+      });
+      if (
+        agentAt === "stage" &&
+        (selection.runtimeId === "codex" || config.heal?.runtime === "codex")
+      )
+        throw new Error("Codex requires a host agent");
+      return {
+        ...selection,
+        agentAt,
+        ...resolveRoleModels(config, selection, modelEnv, flow.key, catalog, adapters),
+      };
+    } catch (error) {
+      if (!(error instanceof ModelConfigError)) throw error;
+      if (!error.field?.startsWith("modelSettings."))
+        throw new ModelConfigError(`Flow ${flow.key}: ${error.message}`, error.field);
+      throw new Error(
+        diagnostic(
+          { path: error.field.split("."), message: `Flow ${flow.key}: ${error.message}` },
+          "model"
+        ),
+        { cause: error }
+      );
+    }
+  });
+  await validateCodexSubscriptionModels(catalog);
+  if (adapters.studio)
+    adapters.studio.verify(
+      config,
+      flows[0],
+      selections[0].model,
+      selections[0].provider,
+      selections[0].auth
+    );
   const plans = flows.map((document) => {
     const { flow } = document;
     try {
@@ -221,7 +271,7 @@ export async function runCommand(
     flows: plans.map((plan) => plan.key),
     recentUsage: store.recentUsage?.bind(store),
     thresholds: config.confirmAbove,
-    subscription: modelAccess === "login",
+    subscription: selections.every(({ modelAccess }) => modelAccess === "login"),
     acceptEstimate: options.acceptEstimate,
     attempts: (retries + 1) * repeat,
   });
@@ -271,17 +321,10 @@ export async function runCommand(
     }
   }
   const output = adapters.output ?? console.log;
-  const subscriptionToken =
-    modelAccess === "login" && runtimeId === "claude-code"
-      ? process.env.CLAUDE_CODE_OAUTH_TOKEN
-      : undefined;
-  if (subscriptionToken) output("Using CLAUDE_CODE_OAUTH_TOKEN for subscription login");
   const versions = await sourceVersions(root);
   const batchId = `batch_${randomUUID()}`;
   const brief = { qaMd: await optionalText(join(root, "qa.md")), personas };
-  output(
-    `${batchId} · ${plans.length} flow(s) · target ${targetName} · ${runtimeId} (${modelAccess === "login" ? "subscription login" : "env"}) · stage ${placement} · agent ${agentAt}`
-  );
+  output(`${batchId} · ${plans.length} flow(s) · target ${targetName} · stage ${placement}`);
   const controller = new AbortController();
   const cancel = () => controller.abort(new Error("Run canceled"));
   // Keep handlers until cleanup completes, including repeated termination signals.
@@ -292,7 +335,7 @@ export async function runCommand(
     ? AbortSignal.any([controller.signal, adapters.signal])
     : controller.signal;
   const localStore = store instanceof FileRunStore;
-  const context = { runtime: runtimeId, modelAccess, agentAt } as const;
+
   const reports = new Map<string, string>();
   let code = 0;
   let database: QaDatabase | undefined;
@@ -334,6 +377,26 @@ export async function runCommand(
       Array.from({ length: repeat }, (_, index) => ({ plan, index: index + 1 }))
     );
     for (const { plan, index } of trials) {
+      const {
+        runtimeId,
+        model,
+        modelAccess,
+        modelCredentials,
+        agentAt,
+        healCredentials,
+        healModel,
+      } = selections[plans.indexOf(plan)];
+      const subscriptionToken =
+        modelAccess === "login" && runtimeId === "claude-code"
+          ? process.env.CLAUDE_CODE_OAUTH_TOKEN
+          : undefined;
+      if (index === 1)
+        output(
+          `${plan.key} · ${runtimeId} (${modelAccess === "env" ? "API key" : "subscription login"}) · model ${model ?? "runtime default"} · agent ${agentAt}`
+        );
+      if (subscriptionToken && index === 1)
+        output("Using CLAUDE_CODE_OAUTH_TOKEN for subscription login");
+      const context = { runtime: runtimeId, modelAccess, agentAt } as const;
       const reporter = new TerminalReporter(plan, output);
       const redactor = new SecretRedactor();
       const blocked = new Set<string>();
@@ -512,7 +575,7 @@ export async function runCommand(
       const engine = createEngine({
         runId: adapters.studio?.runId,
         batchId,
-        heal: config.heal,
+        heal: { ...config.heal, model: healModel },
         replay: options.repeat !== undefined ? "off" : options.replay,
         judgeConfig: config.judge,
         reviewerConfig: config.reviewer,
@@ -540,17 +603,8 @@ export async function runCommand(
         agentAt,
         modelAccess,
         modelCredentials,
-        healCredentials:
-          config.heal?.runtime === "pi"
-            ? {
-                mode: "env",
-                env: Object.fromEntries(
-                  ["OPENAI_API_KEY", "OPENAI_BASE_URL", "ANTHROPIC_API_KEY"].flatMap((key) =>
-                    process.env[key] ? [[key, process.env[key]!]] : []
-                  )
-                ),
-              }
-            : undefined,
+        model,
+        healCredentials,
         ...(cloud
           ? {
               e2b: {
