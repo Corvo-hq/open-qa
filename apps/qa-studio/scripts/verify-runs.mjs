@@ -193,8 +193,8 @@ try {
   check(
     "missing duration stays Not recorded",
     await page
-      .locator('[data-run-id="run-06"]')
-      .getByRole("cell", { name: "Not recorded", exact: true })
+      .locator('[data-run-id="run-06"] > td:last-child')
+      .filter({ hasText: /^Not recorded$/ })
       .isVisible()
   );
   check(
