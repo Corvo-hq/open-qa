@@ -48,6 +48,7 @@ metadata.findings = [
     description: "Missing confirmation",
     eventSeqs: [],
     shots: ["shots/confirmation.png"],
+    reproductionSteps: ["Use {{secrets.fixture}} to read the confirmation"],
   },
 ];
 await writeFile(metadataFile, JSON.stringify(metadata));
@@ -138,24 +139,22 @@ try {
   assert.match(sse, /event: committed/);
   assert.doesNotMatch(sse, /^id: 1$/m);
   await page.goto(base + "/runs/example");
-  const exportDraft = page
-    .locator("#steps-title")
-    .locator("..")
-    .getByText("Export draft", { exact: true });
-  await exportDraft.click();
-  const issueLink = page.getByRole("link", { name: "Issue Markdown" });
-  await exportDraft.click();
   const finding = page.getByText("Finding 1. Missing confirmation", { exact: true }).locator("..");
   await finding.getByText("Export draft", { exact: true }).click();
   for (const include of [false, true]) {
-    await finding.getByRole("checkbox").setChecked(include);
+    if (include) await finding.getByRole("checkbox").check();
     const download = page.waitForEvent("download");
-    await issueLink.click();
+    await finding.getByRole("link", { name: "Issue Markdown" }).click();
     const file = await download;
     assert.equal(file.suggestedFilename(), "issue.md");
     const body = await readFile(await file.path(), "utf8");
     assert.equal(body.includes("shots/confirmation.png"), include);
   }
+  await finding.getByRole("link", { name: "Regression flow" }).click();
+  await finding
+    .getByRole("alert")
+    .filter({ hasText: "Review template references before drafting this flow" })
+    .waitFor();
   for (const width of [1440, 390])
     for (const theme of ["light", "dark"]) {
       await context.addCookies([{ url: origin, name: "cv-theme", value: theme }]);

@@ -485,7 +485,7 @@ it("masks shared evidence without registering normal inputs and neutralizes Mark
       "client_secret=fake-client",
       "refresh_token=fake-refresh",
       "sessionid=fake-session",
-    ].join("\n") + "\u0007";
+    ].join("\n") + "\ncontrol\u0007inside";
   run.findings[0].description = description;
   const draft = findingDraft(run, { finding: 1 }, "issue", {
     issueUrl: "https://example.invalid/issues/1",
