@@ -116,8 +116,7 @@ export function createCli(
         await findingCommand(match[1], { root: options.root, finding: match[2], format: "flow" });
         return;
       }
-      if (!options.issue || !options.model)
-        throw new Error("Issue drafts require --issue and --model");
+      if (!options.issue) throw new Error("Issue drafts require --issue");
       const command =
         overrides.draft ??
         (
