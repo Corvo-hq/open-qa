@@ -1,8 +1,11 @@
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, it } from "vitest";
+import { TooltipProvider } from "@/ui/components/tooltip";
 import { compile, parseFlow, runFlow, type StageClient } from "@corvo/qa-engine";
 import type { JsonObject, ReplayEvent, ReplayIndex } from "@corvo/qa-engine/protocol";
 import {
@@ -15,7 +18,10 @@ import {
 } from "@corvo/qa-engine/testing";
 import { runTime, type ReplayView } from "@corvo/qa-replay";
 import { RunAdapter } from "./run-adapter";
+import { RunDetailView } from "./run-detail";
 import { narrationAt, stepAt } from "./run-time";
+import type { RunDetail } from "./run-types";
+import type { LinkQuery } from "./urls";
 
 const roots: string[] = [];
 afterEach(() =>
@@ -291,13 +297,30 @@ async function shown(root: string) {
         new URLSearchParams({ view: view!, ...query })
       ) as Promise<Loaded>;
     const index = await load("index");
-    const titles = (await load("block", { id: "0" })).rows.flatMap((row) => {
+    const { rows } = await load("block", { id: "0" });
+    const titles = rows.flatMap((row) => {
       const data = row.event.data as { texts?: { value: string }[] };
       return data.texts ? [{ step: data.texts[0].value, t: runTime(index, row) }] : [];
     });
-    views.push({ actor: actor!, titles, warning: index.warning });
+    views.push({ actor: actor!, titles, warning: index.warning, end: rows.at(-1)!.t });
   }
   return { ...detail.data, views };
+}
+/** The run page as it opens. */
+function page(run: RunDetail, query: LinkQuery = {}) {
+  const html = renderToStaticMarkup(
+    createElement(
+      TooltipProvider,
+      null,
+      createElement(RunDetailView, { data: run, projectId: "fixture", query, onQuery: () => {} })
+    )
+  );
+  const button = (label: string) => {
+    const match = html.match(new RegExp(`<button(?:(?!<button)[^>])*>${label}</button>`));
+    if (!match) throw new Error(`No ${label} button`);
+    return { disabled: /\sdisabled=""/.test(match[0]) };
+  };
+  return { html, button, time: html.match(/data-run-time="(\d+)"/)?.[1] };
 }
 
 it.each([
@@ -342,20 +365,67 @@ it("plays a measured recording without the stage's event log", async () => {
   expect(new Set(run.actions!.map((a) => a.label))).toEqual(new Set(['Type "••••"']));
 });
 
-it("keeps a recording it could not align, says so, and does not guess from events", async () => {
+it("plays a recording it could not align on its own clock, and uses no run time on it", async () => {
   const { root } = await recordedRun([260, 10]);
   const run = await shown(root);
-  for (const { actor, titles, warning } of run.views) {
-    expect(warning).toBe("This recording could not be aligned with the run. Its times may be off.");
+  expect(run.unaligned).toMatch(/^The recordings could not be aligned with this run\. /);
+  for (const { titles, warning } of run.views) {
+    expect(warning).toBe("Not aligned with the run. Playing on its own clock.");
     // Stage time as recorded, not an offset pieced together from both logs' events.
     for (const { step, t } of titles)
       expect(run.steps.find((s) => s.id === step)!.seek - t).toBe(640);
-    // What the stage itself recorded still proves typed text.
-    expect(run.actions!.filter((a) => a.actor === actor).map((a) => a.label)).toEqual([
-      'Type "Ada"',
-      'Type "••••"',
-    ]);
   }
-  // Nobody knows which moments the pages were still in, so none are shortened.
-  expect(run.inactivity).toEqual([]);
+  // Nothing says which moment a typed value belongs to, so every one is masked.
+  expect(new Set(run.actions!.map((a) => a.label))).toEqual(new Set(['Type "••••"']));
+  expect(run).toMatchObject({ inactivity: [], markers: [], narration: [], initialTime: 0 });
+  // The player runs to the end of the recordings; no view opens or closes at a run time.
+  expect(run.duration).toBe(Math.max(...run.views.map((view) => view.end)));
+  expect(run.recordings.map((r) => r.interval)).toEqual([
+    { openedAt: 0, closedAt: null },
+    { openedAt: 0, closedAt: null },
+  ]);
+
+  // A failed step, and a link to a time in the run: neither may move the recording.
+  const failed = {
+    ...run,
+    status: { ...run.status, status: "failed" as const },
+    steps: run.steps.map((s, i) => (i ? s : { ...s, status: "failed" as const, failure: 700 })),
+  };
+  const linked = { t: 5640, step: "alice-2" };
+  const own = page(failed, linked);
+  expect(own.time).toBe("0");
+  expect(own.html).toContain(run.unaligned);
+  expect(own.html).not.toMatch(/data-step|aria-current="step"|data-narration/);
+  for (const label of ["Jump to failure", "Previous step", "Next step"])
+    expect(own.button(label)).toEqual({ disabled: true });
+  // The steps are still listed.
+  for (const step of run.steps) expect(own.html).toContain(step.name);
+
+  // The same page for the same run, aligned, has all of it.
+  const aligned = page({ ...failed, unaligned: undefined, duration: 60_000 }, linked);
+  expect(aligned.time).toBe("5640");
+  expect(aligned.html).toMatch(/data-step="alice-1"/);
+  expect(aligned.html).toMatch(/aria-current="step"/);
+  expect(aligned.button("Jump to failure")).toEqual({ disabled: false });
+});
+
+it("treats a run that is still measuring like one that could not", async () => {
+  const { root } = await recordedRun([0, 0]);
+  const directory = join(root, "runs/r1");
+  // The log as it is until the measurement ends.
+  const events = (await readFile(join(directory, "events.ndjson"), "utf8")).trim().split("\n");
+  const log =
+    events
+      .map((line) => JSON.parse(line))
+      .map((e) => (e.stageClock ? { ...e, stageClock: { unavailable: "measuring" } } : e))
+      .map((event) => JSON.stringify(event))
+      .join("\n") + "\n";
+  await writeFile(join(directory, "events.ndjson"), log);
+  const metadata = JSON.parse(await readFile(join(directory, "run.json"), "utf8"));
+  metadata.eventIndex.bytes = Buffer.byteLength(log);
+  await writeFile(join(directory, "run.json"), JSON.stringify(metadata));
+  const run = await shown(root);
+  expect(run.unaligned).toMatch(/^Still aligning the recordings with this run\. /);
+  expect(new Set(run.actions!.map((a) => a.label))).toEqual(new Set(['Type "••••"']));
+  expect(page(run).html).not.toMatch(/data-step/);
 });

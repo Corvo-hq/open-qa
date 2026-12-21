@@ -4,11 +4,11 @@ import {
   readExecutionSnapshot,
   readResultTrace,
   runEventSchema,
-  readStageClock,
   runUsageSchema,
   type RunEvent,
 } from "@corvo/qa-engine/protocol";
-import { viewTimeline, type ReplayBundle } from "@corvo/qa-replay";
+import type { ReplayBundle } from "@corvo/qa-replay";
+import { recordingsEnd, recordingTimeline, runAlignment } from "@corvo/qa-replay/alignment";
 import {
   readHealShot,
   readClassificationHistory,
@@ -168,11 +168,11 @@ export async function loadReport(root: string, runId: string, projectId?: string
   }
   const embedded = embeddedAssets(assets, files);
   resources = embedded.resources;
-  const stageClock = readStageClock(events);
+  const alignment = runAlignment(events);
   // Only logs from before the measurement need the stage's own, to find record_started in both.
   let stageEvents: RunEvent[] = [];
   try {
-    if (!stageClock)
+    if (alignment.state === "legacy")
       stageEvents = lines(await file(stage, "events.ndjson")).map((row) =>
         runEventSchema.parse(row)
       );
@@ -186,13 +186,8 @@ export async function loadReport(root: string, runId: string, projectId?: string
       const { index } = await replayReader.index(view.view);
       if (index.view !== view.view) throw new Error("Replay view does not match index");
       let offset = 0;
-      if (stageClock) {
-        if ("offset" in stageClock) offset = stageClock.offset;
-        else
-          replay.warnings.push(
-            `${view.view}: Recording could not be aligned with the run; its times may be off.`
-          );
-      } else {
+      if (alignment.state === "measured") offset = alignment.offset;
+      else if (alignment.state === "legacy") {
         const anchor = (rows: RunEvent[]) =>
           rows.find((event) => event.kind === "record_started" && event.view === view.view);
         const runAnchor = anchor(events),
@@ -221,7 +216,7 @@ export async function loadReport(root: string, runId: string, projectId?: string
         blocks,
         offset,
         viewport: view.viewport,
-        timeline: viewTimeline(events, view.view),
+        timeline: recordingTimeline(events, view.view, alignment),
       });
       for (const segment of view.segments)
         if (segment.missing.length)
@@ -229,6 +224,11 @@ export async function loadReport(root: string, runId: string, projectId?: string
     } catch {
       replay.warnings.push(`${view.view}: Recording unavailable.`);
     }
+  }
+  if (alignment.state === "unaligned" && replay.views.length) {
+    const { reason } = alignment;
+    replay.unaligned = { reason, duration: recordingsEnd(replay.views.map((v) => v.index)) };
+    replay.warnings.unshift(reason);
   }
   return {
     events,

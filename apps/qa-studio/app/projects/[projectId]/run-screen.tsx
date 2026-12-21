@@ -59,6 +59,8 @@ export function RunScreen({
       >
         {(data) => (
           <RunDetailView
+            // Positions on the run's clock and on the recordings' own do not carry over.
+            key={data.unaligned ? "recording" : "run"}
             live={enabled && liveRun === runId && data.runDuration === null}
             data={data}
             projectId={projectId}

@@ -23,6 +23,11 @@ export interface ReplayBundle {
   manifest: ReplayManifest | null;
   views: ReplayView[];
   warnings: string[];
+  /**
+   * Why no run time can be used on the views, when that is so, and how long they play. They are
+   * then on their own clock, which seeking and playback use instead of the run's.
+   */
+  unaligned?: { reason: string; duration: number };
 }
 
 export function runTime(view: ReplayView, row: ReplayEvent): number {

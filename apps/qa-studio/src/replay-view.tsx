@@ -401,8 +401,13 @@ function ReplayAttempt({
       <p role="status" className="sr-only">
         {problem || recording.state !== "available" ? "Recording unavailable" : status}
       </p>
-      {(recording.warning || index?.warning) && (
-        <p className="text-small text-fg-2 mt-2">{recording.warning || index?.warning}</p>
+      {[recording.warning, index?.warning].map(
+        (warning) =>
+          warning && (
+            <p key={warning} className="text-small text-fg-2 mt-2">
+              {warning}
+            </p>
+          )
       )}
     </section>
   );

@@ -193,12 +193,15 @@ export function ShotThumbnail({
   actions,
   t,
   label,
+  aligned = true,
 }: {
   base: string;
   /** This view's actions, sorted by start. */
   actions: readonly ReplayAction[];
   t: number;
   label: string;
+  /** False when nobody knows which screenshot belongs to `t`. */
+  aligned?: boolean;
 }) {
   const shown = actions.findLast((a) => a.after && actionMoment(a) <= t);
   return (
@@ -216,7 +219,9 @@ export function ShotThumbnail({
           decoding="async"
         />
       ) : (
-        <span className="text-caption text-fg-2 px-2 text-center">No screenshot yet</span>
+        <span className="text-caption text-fg-2 px-2 text-center">
+          {aligned ? "No screenshot yet" : "No preview: not aligned with the run"}
+        </span>
       )}
       {/* Screenshots are stored PNGs: unlike the replay, nothing in them is masked. */}
       <span

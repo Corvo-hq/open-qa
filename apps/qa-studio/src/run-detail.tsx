@@ -253,8 +253,12 @@ export function RunDetailView({
   onQuery: (q: LinkQuery) => void;
 }) {
   const duration = data.duration ?? 0;
+  // Unaligned recordings play on their own clock: no run time, a link's included, may move them.
+  const aligned = !data.unaligned;
   const selected = data.steps.find((s) => s.id === query.step);
-  const initial = Math.min(duration, query.t ?? selected?.seek ?? data.initialTime);
+  const initial = aligned
+    ? Math.min(duration, query.t ?? selected?.seek ?? data.initialTime)
+    : data.initialTime;
   const prefs = useSyncExternalStore(subscribePrefs, readPrefs, () => DEFAULT_PREFS);
   const updatePrefs = writePrefs;
   const followed = useRef<number | null>(null);
@@ -262,10 +266,12 @@ export function RunDetailView({
     () => playbackTimeline(duration, data.inactivity, prefs.compress ? IDLE_DISPLAY_MS : null),
     [duration, data.inactivity, prefs.compress]
   );
-  const actions = useMemo(
+  const listedActions = useMemo(
     () => [...(data.actions ?? [])].sort((a, b) => actionMoment(a) - actionMoment(b)),
     [data.actions]
   );
+  // The actions the player follows, labels and seeks to.
+  const actions = useMemo(() => (aligned ? listedActions : []), [aligned, listedActions]);
   const [t, setT] = useState(initial),
     [playing, setPlaying] = useState(false),
     [speed, setSpeed] = useState(1),
@@ -358,6 +364,7 @@ export function RunDetailView({
   );
   // The step of the action on screen; parallel actors can run overlapping steps.
   const stepFor = (time: number, view = activeView) => {
+    if (!aligned) return undefined;
     const on = actionsByView.get(view ?? "") ?? [];
     const owner = view ? recordings.find((r) => r.view === view)?.actor : unrecorded;
     return stepAt(data.steps, time, owner, on.findLast((a) => a.start <= time)?.step);
@@ -395,7 +402,7 @@ export function RunDetailView({
     shown.current = timeline;
   }, [timeline, nowDisplay]);
   const linkQuery = (time: number, stepId = chosenStep ?? stepFor(time)): LinkQuery => ({
-    t: time,
+    ...(aligned && { t: time }),
     ...(stepId && validId(stepId) ? { step: stepId } : {}),
     ...(activeView ? { view: activeView } : {}),
   });
@@ -406,7 +413,7 @@ export function RunDetailView({
     const viewId = view ?? (target ? viewForStep(recordings, target, activeView) : activeView);
     setActiveView(viewId, viewId === null ? (target?.actor ?? unrecorded) : null);
     const value = Math.min(duration, Math.max(0, Math.floor(time)));
-    const stepId = chosen ?? stepFor(value, viewId);
+    const stepId = chosen ?? (aligned ? stepFor(value, viewId) : chosenStep);
     clock.current = {
       ...clock.current,
       d: shown.current.toDisplay(value),
@@ -418,7 +425,7 @@ export function RunDetailView({
     setStep(stepId);
     setVersion((v) => v + 1);
     onQuery({
-      t: value,
+      ...(aligned && { t: value }),
       ...(stepId && validId(stepId) ? { step: stepId } : {}),
       ...(viewId ? { view: viewId } : {}),
     });
@@ -429,7 +436,7 @@ export function RunDetailView({
       atEnd = next && nowDisplay() >= shown.current.duration,
       display = atEnd ? 0 : nowDisplay(),
       value = atEnd ? 0 : now();
-    if (next) setStep(undefined);
+    if (next && aligned) setStep(undefined);
     clock.current = { ...clock.current, d: display, at: wall(), playing: next };
     setT(value);
     setPlaying(next);
@@ -540,14 +547,17 @@ export function RunDetailView({
           <label className="text-small flex min-h-11 items-center gap-2">
             <input
               type="checkbox"
-              checked={shareTime}
+              checked={shareTime && aligned}
+              disabled={!aligned}
               onChange={(e) => {
                 setShareTime(e.target.checked);
                 setCopyError("");
                 setNotice("");
               }}
             />
-            Start at current time ({timeLabel(t)})
+            {aligned
+              ? `Start at current time (${timeLabel(t)})`
+              : "Start at current time (off: not aligned with the run)"}
           </label>
           <Button variant="secondary" onClick={() => void copy()}>
             <Link2 />
@@ -609,7 +619,15 @@ export function RunDetailView({
     (cue) => cue.t <= t && (!cue.view || !!unrecorded || cue.view === activeView)
   );
   function seekStep(target: RunDetail["steps"][number]) {
-    seek(target.seek, target.id);
+    if (aligned) return seek(target.seek, target.id);
+    // Opens the step in the list, on its actor's view, and leaves the recording where it is.
+    const viewId = viewForStep(recordings, target, activeView);
+    setActiveView(viewId, viewId === null ? target.actor : null);
+    setStep(target.id);
+    onQuery({
+      ...(validId(target.id) ? { step: target.id } : {}),
+      ...(viewId ? { view: viewId } : {}),
+    });
   }
   const recorded = (view: string) => recordings.some((r) => r.view === view);
   /** Jumps to the moment an action reaches the page, on its view when following views. */
@@ -633,6 +651,7 @@ export function RunDetailView({
     if (target) seekAction(target);
   }
   function stepChapter(direction: -1 | 1) {
+    if (!aligned) return;
     const time = now();
     const target =
       direction > 0
@@ -671,7 +690,7 @@ export function RunDetailView({
     setStep(undefined);
     const nextStep = stepFor(value, view);
     onQuery({
-      t: value,
+      ...(aligned && { t: value }),
       view,
       ...(nextStep && validId(nextStep) ? { step: nextStep } : {}),
     });
@@ -766,12 +785,17 @@ export function RunDetailView({
               <div className="min-w-0">
                 <p className="text-small text-fg-2">Failed step</p>
                 <p className="text-body wrap-anywhere">{failure?.name ?? "Not recorded"}</p>
-                {!failure && (
+                {!aligned && (
+                  <p id="jump-off" className="text-small text-fg-2">
+                    Jumping is off: the recordings are not aligned with the run.
+                  </p>
+                )}
+                {aligned && !failure && (
                   <p className="text-small text-fg-2">
                     Failure time not recorded. Starting at 00:00.
                   </p>
                 )}
-                {failure && failure.failure === null && (
+                {aligned && failure && failure.failure === null && (
                   <p className="text-small text-fg-2">
                     Failure time not recorded. Using step start.
                   </p>
@@ -783,7 +807,8 @@ export function RunDetailView({
               <Button
                 variant="secondary"
                 className="min-h-11"
-                disabled={!failure}
+                disabled={!failure || !aligned}
+                aria-describedby={aligned ? undefined : "jump-off"}
                 onClick={() =>
                   failure &&
                   seek(
@@ -894,59 +919,69 @@ export function RunDetailView({
                 time={t}
                 caption={
                   <>
-                    <p
-                      className="flex min-w-0 items-baseline gap-2 font-medium"
-                      title={current && readableStepText(current.name)}
-                    >
-                      <span className="truncate">
-                        {current
-                          ? currentIndex + 1 + ". " + readableStepText(current.name)
-                          : noStep}
-                      </span>
-                      {current && (
-                        <span className="text-caption shrink-0 opacity-70">{current.status}</span>
-                      )}
-                    </p>
-                    <p
-                      data-narration=""
-                      aria-live={playing ? "off" : "polite"}
-                      className="line-clamp-2 wrap-anywhere"
-                      title={said && readableStepText(said.text)}
-                    >
-                      {said ? (
-                        <>
-                          <span className="opacity-70">{said.actor ?? "Agent"}: </span>
-                          {readableStepText(said.text)}
-                        </>
-                      ) : (
-                        <span className="opacity-70">
-                          {current ? "No narration in this step yet" : ""}
-                        </span>
-                      )}
-                    </p>
-                    <p
-                      className="flex min-w-0 items-center gap-2 opacity-80"
-                      title={action && readableStepText(action.label)}
-                    >
-                      <span className="truncate">
-                        {liveAction
-                          ? actionCaption(liveAction)
-                          : action
-                            ? readableStepText(action.label)
-                            : current
-                              ? "No action recorded"
-                              : "Waiting for a step"}
-                      </span>
-                      {liveAction && (liveAction.before || liveAction.after) && (
-                        <button
-                          type="button"
-                          className="shrink-0 underline underline-offset-2"
-                          onClick={() => setEvidence(liveAction)}
+                    {aligned ? (
+                      <>
+                        <p
+                          className="flex min-w-0 items-baseline gap-2 font-medium"
+                          title={current && readableStepText(current.name)}
                         >
-                          Before and after
-                        </button>
-                      )}
-                    </p>
+                          <span className="truncate">
+                            {current
+                              ? currentIndex + 1 + ". " + readableStepText(current.name)
+                              : noStep}
+                          </span>
+                          {current && (
+                            <span className="text-caption shrink-0 opacity-70">
+                              {current.status}
+                            </span>
+                          )}
+                        </p>
+                        <p
+                          data-narration=""
+                          aria-live={playing ? "off" : "polite"}
+                          className="line-clamp-2 wrap-anywhere"
+                          title={said && readableStepText(said.text)}
+                        >
+                          {said ? (
+                            <>
+                              <span className="opacity-70">{said.actor ?? "Agent"}: </span>
+                              {readableStepText(said.text)}
+                            </>
+                          ) : (
+                            <span className="opacity-70">
+                              {current ? "No narration in this step yet" : ""}
+                            </span>
+                          )}
+                        </p>
+                        <p
+                          className="flex min-w-0 items-center gap-2 opacity-80"
+                          title={action && readableStepText(action.label)}
+                        >
+                          <span className="truncate">
+                            {liveAction
+                              ? actionCaption(liveAction)
+                              : action
+                                ? readableStepText(action.label)
+                                : current
+                                  ? "No action recorded"
+                                  : "Waiting for a step"}
+                          </span>
+                          {liveAction && (liveAction.before || liveAction.after) && (
+                            <button
+                              type="button"
+                              className="shrink-0 underline underline-offset-2"
+                              onClick={() => setEvidence(liveAction)}
+                            >
+                              Before and after
+                            </button>
+                          )}
+                        </p>
+                      </>
+                    ) : (
+                      <p role="note" data-unaligned-note="" className="wrap-anywhere">
+                        {data.unaligned}
+                      </p>
+                    )}
                     {hole && (
                       <p
                         role="note"
@@ -968,10 +1003,10 @@ export function RunDetailView({
                     <Button variant="ghost" onClick={() => skip(1)}>
                       Forward 5s
                     </Button>
-                    <Button variant="ghost" onClick={() => stepAction(-1)}>
+                    <Button variant="ghost" disabled={!aligned} onClick={() => stepAction(-1)}>
                       Previous action
                     </Button>
-                    <Button variant="ghost" onClick={() => stepAction(1)}>
+                    <Button variant="ghost" disabled={!aligned} onClick={() => stepAction(1)}>
                       Next action
                     </Button>
                     {duration > 0 && <TimeField duration={duration} onSeek={seek} />}
@@ -1063,6 +1098,7 @@ export function RunDetailView({
                               actions={actionsByView.get(r.view ?? "") ?? []}
                               t={t}
                               label={r.label}
+                              aligned={aligned}
                             />
                           ) : (
                             // Previews stay paused and jump once a second instead of playing.
@@ -1141,7 +1177,7 @@ export function RunDetailView({
           noStep={noStep}
           playing={playing}
           seekStep={seekStep}
-          actions={actions}
+          actions={listedActions}
           activeAction={liveAction?.seq ?? null}
           seekAction={seekAction}
           showEvidence={setEvidence}
@@ -1193,7 +1229,9 @@ export function RunDetailView({
                 {events.map((e) => (
                   <li key={e.seq}>
                     <button
-                      className="hover:bg-surface-1 text-small flex min-h-11 w-full flex-col items-start rounded-md px-2 py-2 text-left"
+                      className="enabled:hover:bg-surface-1 text-small flex min-h-11 w-full flex-col items-start rounded-md px-2 py-2 text-left"
+                      disabled={!aligned}
+                      title={data.unaligned}
                       onClick={() => seek(e.t, e.step)}
                     >
                       <span className="text-fg-2">

@@ -7,7 +7,8 @@ import { gzipSync } from "node:zlib";
  * Deterministic fake run: independent browser clocks, navigation, scroll and sparse cursors.
  * `extras.fifth` adds a fifth view (carol.web) and an after screenshot to every action, so focus
  * mode shows the other views as screenshots instead of live previews. `extras.unrecorded` names a
- * view that was open and acted on but never recorded.
+ * view that was open and acted on but never recorded. `extras.unaligned` is a run that could not
+ * measure its stage's clock, with a gap in every recording.
  */
 export async function multiViewFixture(root, id = "multi", extras = {}) {
   const directory = join(root, "runs", id),
@@ -29,6 +30,7 @@ export async function multiViewFixture(root, id = "multi", extras = {}) {
       phase: "queued",
       runtime: "codex",
       modelAccess: "login",
+      ...(extras.unaligned && { stageClock: { unavailable: "imprecise" } }),
     },
   ];
   const anchors = [],
@@ -196,7 +198,14 @@ export async function multiViewFixture(root, id = "multi", extras = {}) {
         index: `views/${d.view}/index.json`,
         browser: "chromium",
         viewport: { width: 800, height: 460 },
-        segments: [{ document: "before", firstSeq: 1, lastSeq: seq, missing: [] }],
+        segments: [
+          {
+            document: "before",
+            firstSeq: 1,
+            lastSeq: seq,
+            missing: extras.unaligned ? ["canvas"] : [],
+          },
+        ],
       });
     if (!d.actor) events.push({ kind: "view_closed", by: "conductor", t: end, view: d.view });
     if (d.actor)

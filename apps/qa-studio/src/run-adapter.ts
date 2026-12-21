@@ -1,7 +1,13 @@
 import { projectSteps, runText as text } from "./run-steps";
 import { runFlow } from "./run-flow";
 import { inactivityRanges, quietRanges } from "./run-time";
-import { replayActions, typedValue, viewTimeline } from "@corvo/qa-replay";
+import { replayActions, typedValue } from "@corvo/qa-replay";
+import {
+  recordingsEnd,
+  recordingTimeline,
+  runAlignment,
+  type Alignment,
+} from "@corvo/qa-replay/alignment";
 import { scanView } from "./recording-scan";
 import {
   recordingSessions,
@@ -25,7 +31,6 @@ import {
 import { formatZoned } from "@/ui/lib/format-time";
 import {
   runEventSchema,
-  readStageClock,
   type ReplayIndex,
   type ReplayManifest,
   type RunEvent,
@@ -57,8 +62,9 @@ export function replayClockOffset(
   stageEvents: readonly RunEvent[],
   view: string
 ): number | null {
-  const clock = readStageClock(runEvents);
-  if (clock) return "offset" in clock ? clock.offset : null;
+  const alignment = runAlignment(runEvents);
+  if (alignment.state === "measured") return alignment.offset;
+  if (alignment.state === "unaligned") return null;
   const deltas: number[] = [];
   for (const [e, t] of stagePairs(runEvents, stageEvents, view)) {
     deltas.push(e.t - t);
@@ -103,12 +109,6 @@ export function* stagePairs(
     // The run log clamps times to stay monotonic, so it can only be later than the stage.
     if (e.t >= t) yield [e, t];
   }
-}
-
-/** Idle time to shorten: none when nobody knows what the recordings show during it. */
-function idleGaps(events: readonly RunEvent[]) {
-  const clock = readStageClock(events);
-  return clock && "unavailable" in clock ? [] : inactivityRanges(events);
 }
 
 /** Run time ranges a view's recording does not cover, from the manifest's segments. */
@@ -218,16 +218,18 @@ export class RunAdapter {
     events: readonly RunEvent[],
     replay: ReplayReader,
     manifest: ReplayManifest,
-    stageEvents: readonly RunEvent[]
+    stageEvents: readonly RunEvent[],
+    alignment: Alignment
   ) {
-    const gaps = idleGaps(events);
-    const clock = readStageClock(events);
+    const visible = new Set<number>();
+    // Nobody knows which moments the recordings show, so none is idle and nothing proves a value.
+    if (alignment.state === "unaligned") return { inactivity: [], visible };
+    const gaps = inactivityRanges(events);
     // A stage event logged before the measurement ended counts from its arrival, which can be up
     // to the error earlier than the measured time.
-    const lead = clock && "offset" in clock ? clock.offset - clock.error : 0;
+    const lead = alignment.state === "measured" ? alignment.offset - alignment.error : 0;
     const budget = { bytes: SCAN_BUDGET_BYTES };
     const busy: { start: number; end: number }[] = [];
-    const visible = new Set<number>();
     for (const v of manifest.views) {
       if (!validViewId(v.view)) continue;
       const offset = replayClockOffset(events, stageEvents, v.view) ?? 0;
@@ -306,7 +308,10 @@ export class RunAdapter {
       formatZoned(0, { timeZone });
       const flow = await runFlow(this.root, run.flow, executionSnapshot).catch(() => null);
       // Without a readable recording there is nothing to show, so nothing to verify.
-      let scanned = { inactivity: idleGaps(p.events), visible: new Set<number>() };
+      let scanned = { inactivity: inactivityRanges(p.events), visible: new Set<number>() };
+      const alignment = runAlignment(p.events);
+      // Set only when there is a recording to play on a clock of its own.
+      let unaligned: { reason: string; duration: number } | undefined;
       let recordings: RunDetail["recordings"] = [];
       let recording: RunDetail["recording"];
       try {
@@ -314,13 +319,27 @@ export class RunAdapter {
         const manifest = await replay.manifest();
         const stageEvents = manifest ? await this.stageEvents(id).catch(() => []) : [];
         if (manifest)
-          scanned = await this.scanRecordings(id, p.events, replay, manifest, stageEvents).catch(
-            () => scanned
+          scanned = await this.scanRecordings(
+            id,
+            p.events,
+            replay,
+            manifest,
+            stageEvents,
+            alignment
+          ).catch(() => scanned);
+        if (manifest && alignment.state === "unaligned") {
+          const indexes = await Promise.all(
+            manifest.views
+              .filter((v) => validViewId(v.view))
+              .map((v) => replay.index(v.view).catch(() => null))
           );
+          const duration = recordingsEnd(indexes.flatMap((view) => (view ? [view.index] : [])));
+          unaligned = { reason: alignment.reason, duration };
+        }
         recordings = [];
         for (const v of manifest?.views ?? []) {
           if (!validViewId(v.view)) continue;
-          const timeline = viewTimeline(p.events, v.view);
+          const timeline = recordingTimeline(p.events, v.view, alignment);
           let missing: NonNullable<RunDetail["recordings"][number]["missing"]> = [];
           if (v.segments.some((s) => s.missing.length))
             try {
@@ -329,7 +348,7 @@ export class RunAdapter {
                 v,
                 index,
                 replayClockOffset(p.events, stageEvents, v.view) ?? 0,
-                { ...timeline, duration: p.duration ?? 0 }
+                { ...timeline, duration: unaligned?.duration ?? p.duration ?? 0 }
               );
             } catch {
               /* The recording itself reports the damaged view when it is opened. */
@@ -406,13 +425,14 @@ export class RunAdapter {
           target,
           runDuration:
             result && result.finishedAt >= run.startedAt ? result.finishedAt - run.startedAt : null,
-          duration: p.duration,
-          initialTime: p.initialTime,
+          ...(unaligned && { unaligned: unaligned.reason }),
+          duration: unaligned ? unaligned.duration : p.duration,
+          initialTime: unaligned ? 0 : p.initialTime,
           inactivity: scanned.inactivity,
           actions: replayActions(p.events, text, scanned.visible),
           narration: p.events
             .flatMap((e) =>
-              e.kind === "agent_text" && e.text.trim()
+              e.kind === "agent_text" && e.text.trim() && !unaligned
                 ? [
                     {
                       t: e.t,
@@ -424,7 +444,7 @@ export class RunAdapter {
                 : []
             )
             .slice(0, 2000),
-          markers: errorMarkers(p.events),
+          markers: unaligned ? [] : errorMarkers(p.events),
           steps: projectSteps(
             p,
             flow?.plan.lanes.flatMap((lane) => lane.steps)
@@ -534,20 +554,21 @@ export class RunAdapter {
     const { view, index } = await reader.index(viewId);
     if (kind === "index") {
       const { events } = run.projection;
+      const alignment = runAlignment(events);
       // Only logs from before the measurement need the stage's own to find the offset.
-      const old = readStageClock(events) === null;
+      const old = alignment.state === "legacy";
       const offset = replayClockOffset(events, old ? await this.stageEvents(id) : [], viewId);
       return {
         index,
         viewport: view.viewport,
-        timeline: viewTimeline(run.projection.events, viewId),
+        timeline: recordingTimeline(events, viewId, alignment),
         offset: offset ?? 0,
         warning:
           offset !== null
             ? null
             : old
               ? "Clock anchor missing. Using stage time."
-              : "This recording could not be aligned with the run. Its times may be off.",
+              : "Not aligned with the run. Playing on its own clock.",
       };
     }
     if (kind === "block") {

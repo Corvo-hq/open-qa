@@ -635,13 +635,15 @@ class Attempt {
     });
   }
 
-  // The measurement to log, once. The run's `last` phase does not wait for one that is not done.
+  // What to log about the measurement: that it is under way, then its result, once. The run's
+  // `last` phase does not wait for one that is not done.
   private measuredClock(last: boolean): StageClock | undefined {
     if (last && this.stageClock === "measuring") {
       this.stageClock = { unavailable: "unanswered" };
       this.clockMeasurement.abort();
     }
-    if (typeof this.stageClock !== "object" || this.stageClockLogged) return undefined;
+    if (this.stageClock === "measuring") return { unavailable: "measuring" };
+    if (!this.stageClock || this.stageClockLogged) return undefined;
     this.stageClockLogged = true;
     return this.stageClock;
   }

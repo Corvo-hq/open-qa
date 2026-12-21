@@ -283,10 +283,19 @@ async function parallelRun(
     took: result!.finishedAt - run.startedAt,
   };
 }
-const measuredPhases = (events: readonly RunEvent[]) =>
+const measuring = { unavailable: "measuring" };
+const clockPhases = (events: readonly RunEvent[]) =>
   events.flatMap((event) =>
     event.kind === "run_phase" && event.stageClock ? [event.stageClock] : []
   );
+/** What the measurement found; a run says `measuring` before that, never after. */
+const measuredPhases = (events: readonly RunEvent[]) => {
+  const clocks = clockPhases(events);
+  const found = clocks.findIndex(
+    (clock) => !("unavailable" in clock && clock.unavailable === "measuring")
+  );
+  return found < 0 ? [] : clocks.slice(found);
+};
 
 it.each([
   ["a local stage", { boot: 640 }, { offset: 640, error: 1 }],
@@ -319,9 +328,18 @@ it("does not wait for the measurement, and says so when it did not finish", asyn
   expect(slow.events.at(-1)!.t).toBe(plain.events.at(-1)!.t);
   const unanswered = { unavailable: "unanswered" };
   expect(measuredPhases(slow.events)).toEqual([unanswered]);
-  expect(slow.events.find((e) => e.kind === "run_phase" && e.stageClock)).toMatchObject({
+  expect(slow.events.filter((e) => e.kind === "run_phase" && e.stageClock).at(-1)).toMatchObject({
     phase: "cleanup",
   });
+  // Until then the log says so: a reader must not take it for one from before runs measured.
+  const early = slow.events.slice(
+    0,
+    slow.events.findIndex((e) => e.kind === "run_phase" && e.phase === "cleanup")
+  );
+  expect(readStageClock(early)).toEqual(measuring);
+  expect(new Set(clockPhases(early).map((clock) => JSON.stringify(clock)))).toEqual(
+    new Set([JSON.stringify(measuring)])
+  );
   // Without an offset, an action counts from its arrival: on the run's clock all the same.
   expect(slow.logged).toEqual(slow.actual);
   // An answer after the run changes nothing.
@@ -349,7 +367,7 @@ it("keeps the budget's own edge where it was", async () => {
 it("measures only runs that record, including those a hook records", async () => {
   const none = await parallelRun({ record: [] });
   expect(none.health).not.toHaveBeenCalled();
-  expect(measuredPhases(none.events)).toEqual([]);
+  expect(clockPhases(none.events)).toEqual([]);
   expect(none.logged).toEqual(none.actual);
   const hooked = await parallelRun({
     record: [],
@@ -384,6 +402,12 @@ it("tells runs that could not measure from logs written before runs measured", (
     expect(readStageClock([event, runEventSchema.parse({ ...old, stageClock })])).toEqual(
       stageClock
     );
+  // The last word counts.
+  const log = [{ unavailable: "measuring" }, { offset: 3, error: 1 }].map((stageClock) =>
+    runEventSchema.parse({ ...old, stageClock })
+  );
+  expect(readStageClock(log)).toEqual({ offset: 3, error: 1 });
+  expect(readStageClock(log.slice(0, 1))).toEqual({ unavailable: "measuring" });
   // Nothing between knowing and not knowing.
   for (const stageClock of [{}, { offset: 1 }, { offset: 1, error: 1, unavailable: "imprecise" }])
     expect(runEventSchema.safeParse({ ...old, stageClock }).success).toBe(false);

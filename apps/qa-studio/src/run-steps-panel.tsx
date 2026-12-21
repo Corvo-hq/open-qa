@@ -78,11 +78,13 @@ function StepDetails({ step }: { step: Step }) {
 
 function StepActions({
   actions,
+  aligned,
   activeAction,
   seekAction,
   showEvidence,
 }: {
   actions: readonly ReplayAction[];
+  aligned: boolean;
   activeAction: number | null;
   seekAction: (action: ReplayAction) => void;
   showEvidence: (action: ReplayAction) => void;
@@ -94,8 +96,9 @@ function StepActions({
         <li key={action.seq} className="flex min-w-0 items-center gap-1">
           <button
             type="button"
-            className="hover:bg-surface-3 aria-[current=true]:bg-surface-3 text-small flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-left md:min-h-9"
+            className="enabled:hover:bg-surface-3 aria-[current=true]:bg-surface-3 text-small flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-left md:min-h-9"
             aria-current={action.seq === activeAction ? "true" : undefined}
+            disabled={!aligned}
             onClick={() => seekAction(action)}
           >
             <span className="text-caption text-fg-2 tabular-nums">
@@ -158,6 +161,7 @@ export function RunStepsPanel({
     else if (row.bottom > bounds.bottom) panel.scrollTop += row.bottom - bounds.bottom;
   }, [currentIndex, playing]);
 
+  const aligned = !data.unaligned;
   const current = data.steps[currentIndex];
   const previous = data.steps[currentIndex - 1];
   const next = data.steps[currentIndex + 1];
@@ -210,7 +214,7 @@ export function RunStepsPanel({
       >
         <div className="flex items-baseline justify-between gap-2">
           <h2 id="current-step-title" className="text-body font-semibold">
-            Current step
+            {aligned ? "Current step" : "Selected step"}
           </h2>
           {current && (
             <span className="text-caption text-fg-2 shrink-0 tabular-nums">
@@ -219,13 +223,19 @@ export function RunStepsPanel({
           )}
         </div>
         <p className="text-small truncate" title={current && readableStepText(current.name)}>
-          {current ? readableStepText(current.name) : noStep}
+          {current ? readableStepText(current.name) : aligned ? noStep : "None"}
         </p>
+        {!aligned && (
+          <p className="text-small text-fg-2">
+            Step times count from the start of the run, not of the recording, so steps do not move
+            the player.
+          </p>
+        )}
         <div className="grid grid-cols-2 gap-2">
           <Button
             variant="secondary"
             className="min-h-11 px-2"
-            disabled={!previous}
+            disabled={!aligned || !previous}
             onClick={() => previous && seekStep(previous)}
           >
             Previous step
@@ -233,7 +243,7 @@ export function RunStepsPanel({
           <Button
             variant="secondary"
             className="min-h-11 px-2"
-            disabled={!next}
+            disabled={!aligned || !next}
             onClick={() => next && seekStep(next)}
           >
             Next step
@@ -260,9 +270,10 @@ export function RunStepsPanel({
               className="border-hairline min-w-0 rounded-md border"
             >
               <button
-                className="hover:bg-surface-2 aria-[current=step]:bg-surface-2 aria-[current=step]:border-fg-2 flex min-h-11 w-full min-w-0 flex-col gap-0.5 rounded-md border border-transparent px-2 py-1.5 text-left"
+                className="hover:bg-surface-2 aria-[current=step]:bg-surface-2 aria-[current=step]:border-fg-2 aria-expanded:bg-surface-2 aria-expanded:border-fg-2 flex min-h-11 w-full min-w-0 flex-col gap-0.5 rounded-md border border-transparent px-2 py-1.5 text-left"
                 onClick={() => seekStep(step)}
-                aria-current={i === currentIndex ? "step" : undefined}
+                aria-current={aligned && i === currentIndex ? "step" : undefined}
+                aria-expanded={aligned ? undefined : i === currentIndex}
               >
                 <span className="text-small flex w-full items-baseline gap-2 font-medium">
                   <span className="text-fg-2 tabular-nums">{i + 1}.</span>
@@ -287,6 +298,7 @@ export function RunStepsPanel({
               </button>
               {i === currentIndex && (
                 <StepActions
+                  aligned={aligned}
                   actions={actions.filter(
                     (a) => a.step === step.id && (!a.actor || a.actor === step.actor)
                   )}

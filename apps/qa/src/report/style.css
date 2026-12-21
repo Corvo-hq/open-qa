@@ -306,6 +306,11 @@ button:disabled {
   cursor: default;
   opacity: 0.6;
 }
+/* These are read as well as clicked, so they stay readable when they cannot jump. */
+.event:disabled,
+summary button:disabled {
+  opacity: 1;
+}
 .step > div > button {
   width: 100%;
   text-align: left;

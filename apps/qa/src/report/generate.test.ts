@@ -291,21 +291,88 @@ it("places recordings with the offset the run measured, and older runs as before
   const loadMeasured = async (stageClock: StageClock) => {
     const measured = { ...JSON.parse(first!), stageClock };
     await writeFile(path, [JSON.stringify(measured), ...rest].join("\n") + "\n");
-    const { views, warnings } = (await load()).replay;
-    return { offsets: views.map((view) => view.offset), warnings };
+    const { views, warnings, unaligned } = (await load()).replay;
+    return { offsets: views.map((view) => view.offset), warnings, unaligned };
   };
   const { warnings } = await loadMeasured({ offset: 240, error: 2 });
   expect(warnings).toEqual([]);
   // A run that measured, or tried to, does not need the stage's own log.
   await writeFile(join(directory, "stage/events.ndjson"), "corrupt");
   expect(await loadMeasured({ offset: 240, error: 2 })).toEqual({ offsets: [240], warnings });
-  expect(await loadMeasured({ unavailable: "imprecise" })).toEqual({
-    offsets: [0],
-    warnings: ["web: Recording could not be aligned with the run; its times may be off."],
-  });
+  for (const [unavailable, cause] of [
+    ["imprecise", "The recordings could not be aligned with this run."],
+    ["measuring", "Still aligning the recordings with this run."],
+  ] as const) {
+    const { offsets, warnings, unaligned } = await loadMeasured({ unavailable });
+    expect(offsets).toEqual([0]);
+    expect(unaligned).toEqual({ reason: expect.stringContaining(cause), duration: 1050 });
+    expect(warnings).toEqual([unaligned!.reason]);
+  }
   await writeFile(path, [first, ...rest].join("\n") + "\n");
   await expect(load()).rejects.toThrow("Could not read replay events");
 });
+
+it("plays a recording it could not align on its own clock, and uses no run time on it", async () => {
+  const directory = await fixture();
+  const path = join(directory, "events.ndjson");
+  const [first, ...rest] = (await readFile(path, "utf8")).trim().split("\n");
+  const measured = { ...JSON.parse(first!), stageClock: { unavailable: "imprecise" } };
+  // In run time the view opens after the moment shown below; the recording knows nothing of that.
+  const opened = {
+    ...{ seq: 2, t: 700, by: "conductor", kind: "view_opened", actor: "visitor", view: "web" },
+    ...{ type: "page", url: "https://example.test/shop" },
+  };
+  const log = [JSON.stringify(measured), JSON.stringify(opened), ...rest];
+  await writeFile(path, log.join("\n") + "\n");
+  const manifestPath = join(directory, "stage/manifest.json");
+  const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+  manifest.views[0].segments[0].missing = ["canvas"];
+  await writeFile(manifestPath, JSON.stringify(manifest));
+  const report = await generateReport(dirname(dirname(directory)), basename(directory));
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ offline: true });
+    await page.goto(pathToFileURL(report).href);
+    const time = () => page.locator("#report").getAttribute("data-time");
+    const status = () => page.frameLocator("iframe").locator("#status").textContent();
+    // Not at the failure's run time, which is another moment in the recording.
+    expect(await time()).toBe("0");
+    const reason = "The recordings could not be aligned with this run.";
+    for (const id of ["#warnings", "#caption"])
+      expect(await page.locator(id).innerText()).toContain(reason);
+    expect(await page.locator("#warnings").innerText()).toContain("web: canvas");
+    // The recording plays and seeks on its own clock, to its own end.
+    expect(await page.locator("#scrubber").getAttribute("max")).toBe("1050");
+    await page.locator("#scrubber").fill("400");
+    await expect.poll(status).toBe("Ready to place order");
+    await page.locator("#scrubber").fill("1000");
+    await expect.poll(status).toBe("Checkout unavailable — please try again");
+    await page.locator("#scrubber").fill("400");
+    await expect.poll(status).toBe("Ready to place order");
+    // Everything that jumps to a run time is off, even for a click that gets through.
+    const jumps = page.locator(
+      "#go-failure, [data-step], [data-step-action], .event, #reviewer button"
+    );
+    expect(await jumps.count()).toBeGreaterThan(10);
+    await jumps.evaluateAll((buttons) =>
+      (buttons as HTMLButtonElement[]).forEach((button) => {
+        if (!button.disabled) throw new Error(`Enabled: ${button.textContent}`);
+        button.disabled = false;
+        button.click();
+      })
+    );
+    expect(await time()).toBe("400");
+    expect(await status()).toBe("Ready to place order");
+    // Steps and events are listed in full, none of them as the current one.
+    expect(await page.locator("[data-step]").count()).toBeGreaterThan(0);
+    expect(await page.locator(".event[hidden], .future, .current").count()).toBe(0);
+    await page.locator("#play").click();
+    await expect.poll(time).toBe("1050");
+    await expect.poll(status).toBe("Later page state");
+  } finally {
+    await browser.close();
+  }
+}, 20000);
 
 it("isolates symlink artifacts and corrupt replay blocks without changing the result", async () => {
   const root = await fixture();

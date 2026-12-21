@@ -309,12 +309,13 @@ The conductor is the run log's only writer, and the log follows cause and effect
 
 Every `t` in the run log is milliseconds since the run started, on a clock that is never set back when the `Clock` has `monotonic`. The stage counts from its own start on its own clock, and recordings and the stage's own `events.ndjson` keep that stage time. A run that records measures the distance between the two over up to ten `health` round trips. Each trip leaves a range of possible offsets; the run uses the middle of the range common to all of them, and only if its worst error is 50 ms or less. The measurement runs beside the attempt, which never waits for it, and gives up after 5 seconds or when cleanup starts. Until the offset is known a stage event is logged at its arrival, afterwards at its stage time plus the offset.
 
-The first `run_phase` after the measurement carries the result as `stageClock`, read with `readStageClock(events)`:
+The first `run_phase` after the measurement carries the result as `stageClock`; phases that start while it is under way say `measuring`. The last one counts, read with `readStageClock(events)`:
 
 | `stageClock`                                  | Meaning                                                                                                                                                                       |
 | --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `{ offset, error }`                           | Run time is stage time plus `offset`, wrong by at most `error` ms                                                                                                             |
-| `{ unavailable: "unanswered" / "imprecise" }` | The recording cannot be aligned. Show it in stage time and say so; do not infer an offset from events                                                                         |
+| `{ unavailable: "unanswered" / "imprecise" }` | The recording cannot be aligned. Play it in stage time and say so; do not infer an offset from events, or use run times to seek in it                                         |
+| `{ unavailable: "measuring" }`                | The same, for now: the run has not finished measuring                                                                                                                         |
 | absent (`null`)                               | The run recorded nothing, or the log is from before this field and mixes run time with stage time. Only then may a reader infer the offset from events that both logs contain |
 
 The current version reads older logs. Run events are strict and have no version of their own, so an older version rejects a log with a field or kind it does not know. The offset is measured once per attempt; a stage does not restart within one.

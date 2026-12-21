@@ -54,6 +54,7 @@ metadata.findings = [
 await writeFile(metadataFile, JSON.stringify(metadata));
 await runFixture(root, "typed", "web", { typing: true });
 await multiViewFixture(root);
+await multiViewFixture(root, "unaligned", { unaligned: true });
 const child = spawn(
   process.execPath,
   [
@@ -194,6 +195,59 @@ try {
     const cursor = page.locator(".open-qa-action-label:not([hidden])");
     await cursor.first().waitFor();
     assert.deepEqual(await cursor.allTextContents(), [label]);
+  }
+  // Recordings nobody could align with the run play on their own clock. Bob's is 310 ms behind the
+  // run's, so any jump to a run time would show another moment.
+  await page.goto(base + "/runs/unaligned?t=18100&step=confirm-delivery&view=bob.web");
+  {
+    const player = page.getByLabel("Run player", { exact: true });
+    const slider = page.getByRole("slider", { name: "Playback position" });
+    const bob = player.getByRole("region", { name: "Recording: bob.web" });
+    await bob.getByText("Recording ready", { exact: true }).waitFor({ state: "attached" });
+    const clock = bob.frameLocator("iframe").locator("#clock");
+    // At 5000 on its own clock it shows run time 5310; the page's clock changes every 50 ms.
+    const stays = async () => {
+      await clock.filter({ hasText: /^5300$/ }).waitFor({ timeout: 10000 });
+      assert.equal(await slider.inputValue(), "5000");
+    };
+    assert.equal(await slider.inputValue(), "0", "a link's run time does not move the recording");
+    await page
+      .getByLabel("Replay caption")
+      .getByText(/^The recordings could not be aligned with this run\./)
+      .waitFor();
+    // A gap in the recording does not hide that its times are its own.
+    await bob.getByText("Parts of this recording are unavailable.", { exact: true }).waitFor();
+    await bob
+      .getByText("Not aligned with the run. Playing on its own clock.", { exact: true })
+      .waitFor();
+    assert.equal(await player.locator("[data-step], [data-step-end], [data-count]").count(), 0);
+    for (const name of ["Jump to failure", "Previous step", "Next step"])
+      assert.ok(await page.getByRole("button", { name, exact: true }).isDisabled(), name);
+    await slider.press("ArrowRight");
+    await stays();
+    await player.focus();
+    for (const key of ["[", "]", "ArrowLeft", "ArrowRight"]) await player.press(key);
+    // Opens the step and its actor's view. The recording stays where it is.
+    const steps = page.getByLabel("Run steps", { exact: true });
+    await steps.getByRole("button", { name: /review-order/ }).click();
+    await page.getByRole("tab", { name: "alice.web", exact: true, selected: true }).waitFor();
+    // Step keys go by the time on screen, so they do not pick another step either.
+    await player.focus();
+    for (const key of ["[", "]"]) await player.press(key);
+    assert.match(await steps.locator('button[aria-expanded="true"]').innerText(), /review-order/);
+    const actions = steps.getByRole("list", { name: "Actions in this step" });
+    for (const action of await actions.getByRole("button").all())
+      assert.ok(await action.isDisabled(), "an action does not jump");
+    await steps.getByRole("button", { name: /confirm-delivery/ }).click();
+    await page.getByRole("tab", { name: /bob\.web/, selected: true }).waitFor();
+    await stays();
+    assert.equal(new URL(page.url()).searchParams.get("t"), null);
+    await page.screenshot({ path: join(output, "unaligned.png") });
+    await player.getByRole("button", { name: "Play", exact: true }).click();
+    await page.waitForFunction(
+      () => Number(document.querySelector("#playback-position").value) >= 5600
+    );
+    await player.getByRole("button", { name: "Pause", exact: true }).click();
   }
   for (const width of [1440, 390])
     for (const theme of ["light", "dark"]) {

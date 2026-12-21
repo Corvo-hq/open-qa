@@ -26,11 +26,12 @@ const context = {
 /**
  * The stage's clock on the run's: run time = stage time + `offset`, wrong by `error` at most.
  * Recordings and the stage's own event log are in stage time; the run log is in run time. When
- * `unavailable`, nobody knows the offset: the stage did not answer in time, or too slowly to tell.
+ * `unavailable`, nobody knows the offset: the stage did not answer in time, or too slowly to tell,
+ * or the run is still `measuring` it.
  */
 export const stageClockSchema = z.union([
   z.strictObject({ offset: z.number().finite(), error: millisecondsSchema }),
-  z.strictObject({ unavailable: z.enum(["unanswered", "imprecise"]) }),
+  z.strictObject({ unavailable: z.enum(["measuring", "unanswered", "imprecise"]) }),
 ]);
 export type StageClock = z.infer<typeof stageClockSchema>;
 const recording = { view: idSchema, format: z.literal("rrweb"), index: idSchema };
@@ -292,12 +293,14 @@ const eventFields = new Set(runEventSchema.options.flatMap((schema) => Object.ke
 /**
  * What a run log says about the stage's clock. Null when it says nothing: the run recorded no
  * page, or the log predates the measurement and mixes run time with stage time. A run that tried
- * and failed says `unavailable` instead, and must not be read like an old log.
+ * and failed, or has not finished, says `unavailable` instead, and must not be read like an old
+ * log. The last word counts: a run says `measuring` before it says what it found.
  */
 export function readStageClock(events: readonly RunEvent[]): StageClock | null {
+  let clock: StageClock | null = null;
   for (const event of events)
-    if (event.kind === "run_phase" && event.stageClock) return event.stageClock;
-  return null;
+    if (event.kind === "run_phase" && event.stageClock) clock = event.stageClock;
+  return clock;
 }
 
 export function parseRunEvent(value: unknown, component: "Run log" | "Stage event"): RunEvent {

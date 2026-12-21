@@ -24,6 +24,12 @@ export type RunDetail = {
     taxonomy?: { project: string; version: string };
     reason: string;
   };
+  /**
+   * Why no run time can be used on the recordings, when that is so. `duration` and
+   * `recordings[].missing` are then on the recordings' own clock; steps, actions and events stay
+   * in run time and must not seek or label the player.
+   */
+  unaligned?: string;
   duration: number | null;
   target: string | null;
   runDuration: number | null;
