@@ -10,7 +10,7 @@ import {
   moveDuration,
   type TrackPoint,
 } from "./cursor";
-import { nativePointer, type ReplayView } from "./index";
+import { focusAt, nativePointer, type ReplayView } from "./index";
 
 const action = (fields: Partial<ReplayAction>): ReplayAction => ({
   seq: 1,
@@ -180,4 +180,46 @@ it("reads rrweb pointer positions, clicks and focus targets in run time", () => 
     presses: [{ t: 1010, x: 75, y: 60, kind: "dblclick" }],
     focus: [{ t: 500, id: 7 }],
   });
+});
+
+it("drops keyboard focus on blur and when the document is rebuilt", () => {
+  type Row = ReplayView["blocks"][string][number];
+  const row = (t: number, seq: number, type: number, data: Row["event"]["data"]): Row => ({
+    t,
+    seq,
+    view: "v",
+    event: { timestamp: t, type, data },
+  });
+  const view: ReplayView = {
+    offset: 0,
+    viewport: { width: 300, height: 300 },
+    index: { schemaVersion: 1, view: "v", blocks: [], checkpoints: [], calibrations: [] },
+    blocks: {
+      block: [
+        row(100, 1, 3, { source: 2, type: 5, id: 7 }),
+        row(300, 2, 3, { source: 2, type: 6, id: 7 }),
+        row(500, 3, 3, { source: 2, type: 5, id: 8 }),
+        // Focus moved to 9 before 8's blur arrived: 9 keeps focus.
+        row(600, 4, 3, { source: 2, type: 5, id: 9 }),
+        row(600, 5, 3, { source: 2, type: 6, id: 8 }),
+        row(900, 6, 2, { node: {}, initialOffset: { top: 0, left: 0 } }),
+      ],
+    },
+  };
+  const { focus } = nativePointer(view);
+  expect(focus).toEqual([
+    { t: 100, id: 7 },
+    { t: 300, id: null },
+    { t: 500, id: 8 },
+    { t: 600, id: 9 },
+    { t: 900, id: null },
+  ]);
+  expect([50, 200, 400, 550, 700, 1000].map((t) => focusAt(focus, t))).toEqual([
+    null,
+    7,
+    null,
+    8,
+    9,
+    null,
+  ]);
 });

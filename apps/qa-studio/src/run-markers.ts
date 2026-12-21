@@ -1,8 +1,18 @@
 import type { RunEvent } from "@corvo/qa-engine/protocol";
 import { describeCheck, runText } from "./run-steps";
 
-export type MarkerKind = "expect" | "judge" | "console" | "network" | "page_error" | "page_crash";
-/** A problem at one instant of the run, shown as a red dot on the progress bar. */
+export type MarkerKind =
+  | "expect"
+  | "judge"
+  | "inconclusive"
+  | "console"
+  | "network"
+  | "page_error"
+  | "page_crash";
+/**
+ * A problem at one instant of the run, shown as a red dot on the progress bar. A review the judge
+ * could not decide is a hollow dot: it is not a failure, but someone should look.
+ */
 export type RunMarker = {
   t: number;
   kind: MarkerKind;
@@ -42,8 +52,14 @@ export function errorMarkers(events: readonly RunEvent[]): RunMarker[] {
           };
         break;
       case "judge_result":
-        if (e.result.verdict === "failed")
-          marker = { kind: "judge", label: "Review failed: " + runText(e.condition) };
+        if (e.result.verdict !== "passed")
+          marker = {
+            kind: e.result.verdict === "failed" ? "judge" : "inconclusive",
+            label:
+              (e.result.verdict === "failed" ? "Review failed: " : "Review inconclusive: ") +
+              runText(e.condition) +
+              (e.result.reason ? ". " + runText(e.result.reason) : ""),
+          };
         break;
       case "console":
         if (e.level === "error")
@@ -110,10 +126,67 @@ export function chapters(
       status: step.status,
       start,
       end,
+      /** False while the step is still running: its span reaches the end of the run. */
+      ended: step.end !== null,
       left: position(start),
       width: Math.max(0, position(end) - position(start)),
     };
   });
+}
+type Chapter = ReturnType<typeof chapters>[number];
+
+/** A step boundary on the progress bar: every step starts, and finished steps also end. */
+export type StepTick = {
+  t: number;
+  left: number;
+  edge: "start" | "end";
+  id: string;
+  index: number;
+  name: string;
+  status: string;
+};
+export function stepTicks(list: readonly Chapter[]): StepTick[] {
+  return list
+    .flatMap((c) => {
+      const base = { id: c.id, index: c.index, name: c.name, status: c.status };
+      const start: StepTick = { ...base, t: c.start, left: c.left, edge: "start" };
+      return c.ended
+        ? [start, { ...base, t: c.end, left: c.left + c.width, edge: "end" as const }]
+        : [start];
+    })
+    .sort(
+      (a, b) => a.t - b.t || (a.edge === b.edge ? a.index - b.index : a.edge === "end" ? -1 : 1)
+    );
+}
+/** Steps running at run time t; none between steps. Parallel steps can overlap. */
+export function stepsAt(list: readonly Chapter[], t: number) {
+  return list.filter((c) => c.start <= t && t <= c.end);
+}
+/** The tick or marker nearest `t` within `near` display milliseconds, for hover and clicks. */
+export function snapTarget(
+  ticks: readonly StepTick[],
+  markers: readonly { t: number }[],
+  toDisplay: (t: number) => number,
+  display: number,
+  near: number
+): { t: number; step?: string } | undefined {
+  let best = near,
+    snap: { t: number; step?: string } | undefined;
+  for (const tick of ticks) {
+    const delta = Math.abs(toDisplay(tick.t) - display);
+    if (delta <= best) {
+      best = delta;
+      snap = tick.edge === "start" ? { t: tick.t, step: tick.id } : { t: tick.t };
+    }
+  }
+  for (const marker of markers) {
+    const delta = Math.abs(toDisplay(marker.t) - display);
+    if (delta <= best) {
+      best = delta;
+      snap = { t: marker.t };
+    }
+  }
+  return snap;
 }
 
 export const MISSING_LABELS: Record<string, string> = {

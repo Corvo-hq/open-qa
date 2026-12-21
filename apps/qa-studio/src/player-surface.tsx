@@ -1,10 +1,17 @@
 "use client";
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Maximize, Minimize, Pause, Play, Settings2 } from "lucide-react";
 import { Popover } from "radix-ui";
 import type { PlaybackTimeline } from "@corvo/qa-replay";
 import { timeLabel } from "./run-time";
-import { chapters, groupMarkers, type RunMarker } from "./run-markers";
+import {
+  chapters,
+  groupMarkers,
+  snapTarget,
+  stepsAt,
+  stepTicks,
+  type RunMarker,
+} from "./run-markers";
 import type { RunDetail } from "./run-types";
 import styles from "./player-surface.module.css";
 
@@ -113,8 +120,17 @@ export function PlayerSurface({
   const css = (n: number) => n + "%";
   const value = preview ?? timeline.toDisplay(time);
   const playhead = `var(--playhead, ${css(percent(value))})`;
-  const markers = groupMarkers(data.markers ?? [], at);
-  const steps = chapters(data.steps, timeline.runDuration, at);
+  // Positions depend only on the run and the timeline, not on the playing clock.
+  const { markers, steps, ticks } = useMemo(() => {
+    const position = (t: number) =>
+      Math.min(100, Math.max(0, (100 * timeline.toDisplay(t)) / (timeline.duration || 1)));
+    const steps = chapters(data.steps, timeline.runDuration, position);
+    return {
+      markers: groupMarkers(data.markers ?? [], position),
+      steps,
+      ticks: stepTicks(steps),
+    };
+  }, [data.markers, data.steps, timeline]);
   const idle = timeline.segments.length > 1 ? timeline.segments.filter((s) => s.idle) : [];
   // With compression off, idle ranges are still marked, at their real length.
   const thinking = prefs.compress
@@ -128,8 +144,16 @@ export function PlayerSurface({
       label: prefs.compress ? "Thinking (shortened)" : "Thinking",
     },
     missing.length > 0 && { key: "missing", label: "Not recorded" },
-    markers.length > 0 && { key: "error", label: "Problem" },
-    steps.length > 0 && { key: "step", label: "Step" },
+    markers.some((g) => g.items.some((m) => m.kind !== "inconclusive")) && {
+      key: "error",
+      label: "Problem",
+    },
+    markers.some((g) => g.items.some((m) => m.kind === "inconclusive")) && {
+      key: "warning",
+      label: "Inconclusive review",
+    },
+    steps.length > 0 && { key: "step", label: "Step start" },
+    steps.some((s) => s.ended) && { key: "step-end", label: "Step end" },
     interval &&
       (interval.openedAt > 0 || interval.closedAt !== null) && {
         key: "outside",
@@ -140,25 +164,9 @@ export function PlayerSurface({
   function describe(display: number, width: number): Hover {
     const t = timeline.toRun(display);
     const lines: string[] = [];
-    let snap: Hover["snap"];
     const near = (6 * duration) / width;
-    let best = near;
-    for (const step of steps) {
-      const delta = Math.abs(timeline.toDisplay(step.start) - display);
-      if (delta <= best) {
-        best = delta;
-        snap = { t: step.start, step: data.steps[step.index].id };
-      }
-    }
-    for (const group of markers) {
-      const delta = Math.abs(timeline.toDisplay(group.t) - display);
-      if (delta <= best) {
-        best = delta;
-        snap = { t: group.t };
-      }
-    }
-    const step = [...steps].reverse().find((s) => s.start <= t);
-    if (step) lines.push(`${step.index + 1}. ${step.name}`);
+    const snap = snapTarget(ticks, markers, timeline.toDisplay, display, near);
+    for (const step of stepsAt(steps, t).slice(-2)) lines.push(`${step.index + 1}. ${step.name}`);
     const group = markers.find((g) => Math.abs(timeline.toDisplay(g.t) - display) <= near);
     if (group) lines.push(...markerTitle(group.items).split("\n"));
     const gap = thinking.find((r) => r.start <= t && t < r.end);
@@ -227,13 +235,15 @@ export function PlayerSurface({
                 )}
               </>
             )}
-            {steps.map((s) => (
+            {ticks.map((tick) => (
               <i
-                key={s.index}
-                className={styles.step}
-                data-status={s.status}
-                data-step={s.id}
-                style={{ left: css(s.left) }}
+                key={tick.edge + tick.index}
+                className={tick.edge === "start" ? styles.step : styles.stepEnd}
+                data-status={tick.status}
+                {...(tick.edge === "start"
+                  ? { "data-step": tick.id }
+                  : { "data-step-end": tick.id })}
+                style={{ left: css(tick.left) }}
               />
             ))}
           </div>
@@ -243,6 +253,10 @@ export function PlayerSurface({
               aria-hidden="true"
               className={styles.marker}
               data-count={group.items.length > 1 ? group.items.length : undefined}
+              // Only undecided reviews here: a hollow dot instead of a red one.
+              data-level={
+                group.items.every((m) => m.kind === "inconclusive") ? "warning" : undefined
+              }
               title={markerTitle(group.items)}
               style={{ left: css(group.left) }}
             />

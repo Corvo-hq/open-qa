@@ -1,7 +1,14 @@
 import { expect, it } from "vitest";
 import type { RunEvent } from "@corvo/qa-engine/protocol";
 import { playbackTimeline } from "@corvo/qa-replay";
-import { chapters, errorMarkers, groupMarkers } from "./run-markers";
+import {
+  chapters,
+  errorMarkers,
+  groupMarkers,
+  snapTarget,
+  stepsAt,
+  stepTicks,
+} from "./run-markers";
 import { missingRanges, replayClockOffset } from "./run-adapter";
 import { inactivityRanges } from "./run-time";
 
@@ -71,9 +78,29 @@ const events = [
     condition: "The receipt is correct",
     result: { verdict: "failed", reason: "No", evidence: {} },
   },
+  {
+    ...base,
+    by: "conductor",
+    seq: 11,
+    t: 6100,
+    kind: "judge_result",
+    actor: "a",
+    condition: "The total matches",
+    result: { verdict: "passed", reason: "Yes", evidence: {} },
+  },
+  {
+    ...base,
+    by: "conductor",
+    seq: 12,
+    t: 6200,
+    kind: "judge_result",
+    actor: "a",
+    condition: "The tone is friendly",
+    result: { verdict: "inconclusive", reason: "The page did not load", evidence: {} },
+  },
 ] as RunEvent[];
 
-it("marks failed checks, failed reviews, console errors, HTTP errors and page errors", () => {
+it("marks failed checks, failed and inconclusive reviews, console errors, HTTP errors and page errors", () => {
   expect(errorMarkers(events)).toEqual([
     {
       t: 2000,
@@ -102,7 +129,14 @@ it("marks failed checks, failed reviews, console errors, HTTP errors and page er
     {
       t: 6000,
       kind: "judge",
-      label: "Review failed: The receipt is correct",
+      label: "Review failed: The receipt is correct. No",
+      view: "web",
+      step: "s1",
+    },
+    {
+      t: 6200,
+      kind: "inconclusive",
+      label: "Review inconclusive: The tone is friendly. The page did not load",
       view: "web",
       step: "s1",
     },
@@ -144,6 +178,7 @@ it("places markers and chapters on the compressed progress bar", () => {
       status: "passed",
       start: 0,
       end: 9000,
+      ended: true,
       left: 0,
       width: 900 / 21,
     },
@@ -154,6 +189,7 @@ it("places markers and chapters on the compressed progress bar", () => {
       status: "failed",
       start: 50000,
       end: 60000,
+      ended: false,
       left: (100 * 11000) / 21000,
       width: (100 * 10000) / 21000,
     },
@@ -174,26 +210,26 @@ it("treats long agent thinking as idle time for compression", () => {
 });
 
 it("aligns recordings with stage-reported events, not the conductor's record_started copy", () => {
-  const action = (t: number, tool: string, ms: number, by: "agent" | "conductor" = "agent") =>
+  const action = (t: number, tool: string, ms: number, view = "web") =>
     ({
       seq: 1,
       t,
       kind: "action",
-      by,
+      by: "agent",
       actor: "a",
-      view: "web",
+      view,
       tool,
       args: {},
       ok: true,
       ms,
     }) as RunEvent;
-  const started = (t: number) =>
+  const started = (t: number, view = "web") =>
     ({
       seq: 1,
       t,
       kind: "record_started",
       by: "conductor",
-      view: "web",
+      view,
       format: "rrweb",
       index: "i",
     }) as RunEvent;
@@ -216,6 +252,29 @@ it("aligns recordings with stage-reported events, not the conductor's record_sta
   // Without stage-reported events the anchors remain the fallback.
   expect(replayClockOffset([started(500)], [started(100)], "web")).toBe(400);
   expect(replayClockOffset([], [], "web")).toBeNull();
+  // Pairs from another view never decide this view's offset: "admin" acted, "web" did not.
+  const run = [
+    started(500, "web"),
+    started(900, "admin"),
+    action(3000, "web_click", 5, "admin"),
+    action(4000, "web_fill", 7, "admin"),
+  ];
+  const stage = [
+    started(100, "web"),
+    started(300, "admin"),
+    action(2700, "web_click", 5, "admin"),
+    action(3700, "web_fill", 7, "admin"),
+  ];
+  expect(replayClockOffset(run, stage, "admin")).toBe(300);
+  expect(replayClockOffset(run, stage, "web")).toBe(400);
+  // Once "web" has its own pair, that pair decides.
+  expect(
+    replayClockOffset(
+      [...run, action(5000, "web_click", 5, "web")],
+      [...stage, action(4950, "web_click", 5, "web")],
+      "web"
+    )
+  ).toBe(50);
 });
 
 it("turns manifest gaps into run time ranges with reasons", () => {
@@ -251,4 +310,42 @@ it("turns manifest gaps into run time ranges with reasons", () => {
       },
     ]
   );
+});
+
+it("marks where each finished step ends and leaves gaps between steps unnamed", () => {
+  // Idle from 10 s to 50 s is shown as one second; "Open" ends at 9 s, "Pay" is still running.
+  const timeline = playbackTimeline(60000, [{ start: 10000, end: 50000 }]);
+  const position = (t: number) => (100 * timeline.toDisplay(t)) / timeline.duration;
+  const list = chapters(
+    [
+      { id: "one", name: "Open", seek: 0, end: 9000, status: "passed" },
+      { id: "two", name: "Pay", seek: 50000, end: null, status: "failed" },
+    ],
+    60000,
+    position
+  );
+  const ticks = stepTicks(list);
+  expect(ticks.map((t) => [t.edge, t.id, t.t, Math.round(t.left * 100) / 100])).toEqual([
+    ["start", "one", 0, 0],
+    ["end", "one", 9000, 42.86],
+    ["start", "two", 50000, 52.38],
+  ]);
+  expect(stepsAt(list, 5000).map((s) => s.id)).toEqual(["one"]);
+  expect(stepsAt(list, 9500)).toEqual([]);
+  expect(stepsAt(list, 55000).map((s) => s.id)).toEqual(["two"]);
+  // A click near the end tick lands on the end, not on the next step.
+  expect(snapTarget(ticks, [], timeline.toDisplay, 9050, 200)).toEqual({ t: 9000 });
+  expect(snapTarget(ticks, [], timeline.toDisplay, 11050, 200)).toEqual({ t: 50000, step: "two" });
+  expect(snapTarget(ticks, [{ t: 9100 }], timeline.toDisplay, 9100, 200)).toEqual({ t: 9100 });
+  expect(snapTarget(ticks, [], timeline.toDisplay, 5000, 200)).toBeUndefined();
+  // With compression off the same ticks sit at their real times.
+  const real = playbackTimeline(60000, [{ start: 10000, end: 50000 }], null);
+  const flat = stepTicks(
+    chapters(
+      [{ id: "one", name: "Open", seek: 0, end: 9000, status: "passed" }],
+      60000,
+      (t) => (100 * real.toDisplay(t)) / real.duration
+    )
+  );
+  expect(flat.map((t) => t.left)).toEqual([0, 15]);
 });

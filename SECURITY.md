@@ -12,6 +12,8 @@ windows remain owner decisions; no SLA is promised by this candidate.
 Local Studio is loopback and read-only. Its session URL is a credential. Reports
 are portable documents with no login, revocation or expiration. Registered-secret
 masking cannot guarantee removal of unknown secrets, ordinary text or pixels.
+Studio replay labels mask typed text they cannot verify, but its before and after
+action screenshots are stored PNGs without pixel masking.
 Keep artifacts private until reviewed. TypeScript/program flows execute code;
 review them before running. Linux seccomp and Node permissions are defense in
 depth, not a hostile-code service boundary. Optional remote services require

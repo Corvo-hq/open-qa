@@ -4,9 +4,9 @@
 import { Replayer } from "@rrweb/replay";
 import "@rrweb/replay/dist/style.css";
 import "./cursor.css";
-import { replayWindow, nativePointer, checkpointTimes, type ReplayView } from "./index";
-import { actionMoment, type ReplayAction } from "./actions";
-import { CAMERA_DEFAULTS, cameraAt, type Box } from "./camera";
+import { replayWindow, nativePointer, checkpointTimes, focusAt, type ReplayView } from "./index";
+import { actionMoment, maskTypedLabel, sensitiveField, type ReplayAction } from "./actions";
+import { cameraAt, cameraShots, shotAt, type Box, type CameraShot } from "./camera";
 import {
   cursorEffects,
   cursorPosition,
@@ -67,7 +67,8 @@ export class ViewPlayer {
   private overlay?: HTMLElement;
   private readonly actions: ReplayAction[];
   private readonly track: CursorTrack;
-  private readonly focus: { t: number; id: number }[];
+  private readonly focus: { t: number; id: number | null }[];
+  private readonly shots: CameraShot[];
   private readonly boxes = new Map<number, Box | null>();
   private options: OverlayOptions;
   private refreshTimer?: ReturnType<typeof setTimeout>;
@@ -82,6 +83,7 @@ export class ViewPlayer {
     // The offline report draws inside the scaled wrapper and has no camera.
     this.options = { ...OVERLAY_DEFAULTS, ...(onOverlay ? {} : { camera: false }), ...options };
     this.actions = viewActions(view);
+    this.shots = cameraShots(this.actions);
     const native = nativePointer(view);
     this.focus = native.focus;
     // The previous window's cursor only seeds a window with no pointer data of its own yet.
@@ -308,22 +310,34 @@ export class ViewPlayer {
     }
     return this.boxes.get(action.seq) ?? null;
   }
+  /** The replayed element that has keyboard focus at t. */
+  private focusedElement(t: number): Element | null {
+    const id = focusAt(this.focus, t);
+    const node = id === null || !this.player ? null : this.player.getMirror().getNode(id);
+    return node && node.nodeType === 1 ? (node as Element) : null;
+  }
   private focusBox(t: number): Box | null {
-    const focus = this.focus.findLast((f) => f.t <= t);
-    if (!focus || !this.player) return null;
-    const node = this.player.getMirror().getNode(focus.id);
-    return node && node.nodeType === 1 ? this.viewportRect(node as Element) : null;
+    const element = this.focusedElement(t);
+    return element ? this.viewportRect(element) : null;
   }
   private currentSize() {
     return this.sizes.findLast((s) => s.t <= this.cursorTime) ?? this.view.viewport;
   }
+  /** The latest action whose label is still on screen at t; actions are sorted by start. */
   private activeAction(t: number) {
-    let active: ReplayAction | undefined;
-    for (const action of this.actions) {
-      if (action.start - LABEL_LEAD_MS > t) break;
-      if (t < Math.max(action.end, actionMoment(action)) + EFFECT_MS) active = action;
+    let lo = 0,
+      hi = this.actions.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (this.actions[mid].start - LABEL_LEAD_MS <= t) lo = mid + 1;
+      else hi = mid;
     }
-    return active;
+    // Labels last EFFECT_MS past the end, so only recent actions can still be showing.
+    for (let i = lo - 1; i >= 0 && i >= lo - 64; i--) {
+      const action = this.actions[i];
+      if (t < Math.max(action.end, actionMoment(action)) + EFFECT_MS) return action;
+    }
+    return undefined;
   }
   frameAt(t: number): OverlayFrame {
     const viewport = this.currentSize();
@@ -331,9 +345,15 @@ export class ViewPlayer {
     const effects = this.options.effects
       ? cursorEffects(this.track, t)
       : { ripples: [], drags: [], pressed: false };
-    const active = this.options.effects ? this.activeAction(t) : undefined;
+    let active = this.options.effects ? this.activeAction(t) : undefined;
     let label: OverlayFrame["label"] = null;
     let highlight: OverlayFrame["highlight"] = null;
+    if (active?.label && active.kind === "type") {
+      // The replayed field decides too: a password input is masked whatever the log says.
+      const field = this.focusedElement(t);
+      if (field && sensitiveField(field))
+        active = { ...active, label: maskTypedLabel(active.label) };
+    }
     if (active?.label) {
       if (active.point && cursor) label = { text: active.label, ...cursor, anchor: "cursor" };
       else {
@@ -355,14 +375,13 @@ export class ViewPlayer {
     }
     let camera = { scale: 1, x: viewport.width / 2, y: viewport.height / 2 };
     if (this.options.camera) {
+      // Only the shot on screen needs element boxes; shots were grouped once.
       const boxes = new Map<number, Box>();
-      for (const action of this.actions) {
-        if (action.start - CAMERA_DEFAULTS.lead > t) break;
-        if (!action.point || t > action.end + CAMERA_DEFAULTS.hold + CAMERA_DEFAULTS.out) continue;
-        const box = this.boxFor(action);
+      for (const action of shotAt(this.shots, t)?.actions ?? []) {
+        const box = this.boxFor(action as ReplayAction);
         if (box) boxes.set(action.seq, box);
       }
-      camera = cameraAt(this.actions, t, viewport, boxes);
+      camera = cameraAt({ shots: this.shots }, t, viewport, boxes);
     }
     return {
       cursor,

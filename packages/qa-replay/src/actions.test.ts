@@ -1,6 +1,13 @@
 import { expect, it } from "vitest";
 import type { RunEvent } from "@corvo/qa-engine/protocol";
-import { actionCaption, actionLabel, MASKED_TEXT, replayActions } from "./actions";
+import {
+  actionCaption,
+  actionLabel,
+  maskTypedLabel,
+  MASKED_TEXT,
+  replayActions,
+  sensitiveField,
+} from "./actions";
 
 type ActionEvent = Extract<RunEvent, { kind: "action" }>;
 const event = (tool: string, args: ActionEvent["args"], fields: Partial<ActionEvent> = {}) =>
@@ -25,8 +32,9 @@ it("labels every action kind", () => {
   expect(actionLabel(event("web_click", { ref: "e1" }))).toBe("Click");
   expect(actionLabel(event("screen_click", { x: 1, y: 2 }))).toBe("Click");
   expect(actionLabel(event("screen_double_click", { x: 1, y: 2 }))).toBe("Double click");
-  expect(actionLabel(event("web_fill", { value: "Ada Lovelace" }))).toBe('Type "Ada Lovelace"');
-  expect(actionLabel(event("screen_type", { text: "hello" }))).toBe('Type "hello"');
+  const shown = (e: ActionEvent) => actionLabel(e, undefined, true);
+  expect(shown(event("web_fill", { value: "Ada Lovelace" }))).toBe('Type "Ada Lovelace"');
+  expect(shown(event("screen_type", { text: "hello" }))).toBe('Type "hello"');
   expect(actionLabel(event("web_press", { key: "Enter" }))).toBe("Press Enter");
   expect(actionLabel(event("screen_key", { key: "Tab" }))).toBe("Press Tab");
   expect(actionLabel(event("web_select", { values: ["Taipei", "Tokyo"] }))).toBe(
@@ -40,41 +48,39 @@ it("labels every action kind", () => {
     "Go to /cart/items"
   );
   expect(actionLabel(event("web_click", {}, { ok: false }))).toBe("Click (failed)");
-  expect(actionLabel(event("web_fill", { value: "x".repeat(80) }))).toBe(
-    `Type "${"x".repeat(31)}…"`
-  );
+  expect(shown(event("web_fill", { value: "x".repeat(80) }))).toBe(`Type "${"x".repeat(31)}…"`);
 });
 
 it("masks typed secrets with the run redaction rules", () => {
+  const shown = (e: ActionEvent, sanitize?: (t: string) => string) =>
+    actionLabel(e, sanitize, true);
   // The stage logs *** for configured secret values and {{secrets.*}} references.
-  expect(actionLabel(event("web_fill", { value: "***" }))).toBe(`Type "${MASKED_TEXT}"`);
-  expect(actionLabel(event("web_fill", { value: "user-***-x" }))).toBe(`Type "${MASKED_TEXT}"`);
-  expect(actionLabel(event("screen_type", { text: "{{secrets.API_KEY}}" }))).toBe(
+  expect(shown(event("web_fill", { value: "***" }))).toBe(`Type "${MASKED_TEXT}"`);
+  expect(shown(event("web_fill", { value: "user-***-x" }))).toBe(`Type "${MASKED_TEXT}"`);
+  expect(shown(event("screen_type", { text: "{{secrets.API_KEY}}" }))).toBe(
     `Type "${MASKED_TEXT}"`
   );
   // Studio redacts password=, token: … assignments in all run text.
-  expect(actionLabel(event("web_fill", { value: "token: abc123" }))).toBe(`Type "${MASKED_TEXT}"`);
-  expect(actionLabel(event("web_fill", { value: "PASSWORD=hunter2" }))).toBe(
-    `Type "${MASKED_TEXT}"`
-  );
+  expect(shown(event("web_fill", { value: "token: abc123" }))).toBe(`Type "${MASKED_TEXT}"`);
+  expect(shown(event("web_fill", { value: "PASSWORD=hunter2" }))).toBe(`Type "${MASKED_TEXT}"`);
   // Password, code and key fields never show their contents.
   for (const name of ["Password", "密碼", "One-time code", "API key", "Card number", "PIN"])
-    expect(actionLabel(event("web_fill", { value: "visible" }, textbox(name)))).toBe(
+    expect(shown(event("web_fill", { value: "visible" }, textbox(name)))).toBe(
       `Type "${MASKED_TEXT}"`
     );
-  expect(actionLabel(event("web_select", { values: ["***"] }, textbox("Country")))).toBe(
+  expect(shown(event("web_select", { values: ["***"] }, textbox("Country")))).toBe(
     `Select "${MASKED_TEXT}"`
   );
-  expect(actionLabel(event("web_fill", { value: "Ada" }, textbox("Name")))).toBe('Type "Ada"');
-  expect(actionLabel(event("web_wait_for", { text: "{{secrets.TOKEN}}" }))).toBe(
+  expect(shown(event("web_fill", { value: "Ada" }, textbox("Name")))).toBe('Type "Ada"');
+  expect(shown(event("web_wait_for", { text: "{{secrets.TOKEN}}" }))).toBe(
     `Wait for "${MASKED_TEXT}"`
   );
-  // The caller's sanitizer still applies to visible text.
+  // The conductor's redactor writes [redacted] for registered secrets.
+  expect(shown(event("web_fill", { value: "pin [redacted]" }))).toBe(`Type "${MASKED_TEXT}"`);
+  // Text the caller's redaction would change is a secret, so none of it is shown.
   expect(
-    actionLabel(event("web_fill", { value: "see https://x.test/a?q=1" }), (t) =>
-      t.replace(/\?\S*/, "")
-    )
-  ).toBe('Type "see https://x.test/a"');
+    shown(event("web_fill", { value: "see https://x.test/a?q=1" }), (t) => t.replace(/\?\S*/, ""))
+  ).toBe(`Type "${MASKED_TEXT}"`);
 });
 
 it("projects browser actions with run time, points and evidence flags", () => {
@@ -155,4 +161,38 @@ it("names the element an action touched in captions", () => {
   expect(
     actionCaption({ ...base, kind: "type", label: `Type "${MASKED_TEXT}"`, name: "Password" })
   ).toBe(`Type "${MASKED_TEXT}" in “Password”`);
+});
+
+it("masks typed text the recording did not show in a plain field", () => {
+  // A native password field named "Code": nothing in the log says it is sensitive.
+  const code = event("web_fill", { value: "482913" }, { seq: 7, ...textbox("Code") });
+  // Keys sent without a semantic target: the destination is unknown.
+  const keys = event("screen_type", { text: "hunter2" }, { seq: 8 });
+  const name = event("web_fill", { value: "Ada" }, { seq: 9, ...textbox("Name") });
+  expect(actionLabel(code)).toBe(`Type "${MASKED_TEXT}"`);
+  expect(actionLabel(keys)).toBe(`Type "${MASKED_TEXT}"`);
+  const labels = replayActions([code, keys, name], undefined, new Set([9])).map((a) => a.label);
+  expect(labels).toEqual([`Type "${MASKED_TEXT}"`, `Type "${MASKED_TEXT}"`, 'Type "Ada"']);
+  // Even when shown in a plain field, a sensitive name or a secret value stays masked.
+  expect(
+    actionLabel(event("web_fill", { value: "Ada" }, textbox("Password")), undefined, true)
+  ).toBe(`Type "${MASKED_TEXT}"`);
+});
+
+it("masks the label when the replayed field is a password, code or card input", () => {
+  const field = (tagName: string, attributes: Record<string, string>) => ({
+    tagName,
+    getAttribute: (name: string) => attributes[name] ?? null,
+  });
+  expect(sensitiveField(field("INPUT", { type: "password", name: "code" }))).toBe(true);
+  expect(sensitiveField(field("INPUT", { type: "text", autocomplete: "one-time-code" }))).toBe(
+    true
+  );
+  expect(sensitiveField(field("INPUT", { autocomplete: "cc-number" }))).toBe(true);
+  expect(sensitiveField(field("INPUT", { name: "user_password" }))).toBe(true);
+  expect(sensitiveField(field("INPUT", { type: "email", name: "email" }))).toBe(false);
+  expect(sensitiveField(field("DIV", { type: "password" }))).toBe(false);
+  expect(maskTypedLabel('Type "482913"')).toBe(`Type "${MASKED_TEXT}"`);
+  expect(maskTypedLabel('Type "a" b"" (failed)')).toBe(`Type "${MASKED_TEXT}" (failed)`);
+  expect(maskTypedLabel("Click")).toBe("Click");
 });

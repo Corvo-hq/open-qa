@@ -130,15 +130,24 @@ export const EFFECT_MS = 800;
 
 /** Click rings and drag paths visible at t, with progress from 0 (new) to 1 (gone). */
 export function cursorEffects(track: CursorTrack, t: number) {
-  const ripples = track.presses
-    .filter((p) => p.t <= t && t - p.t < EFFECT_MS)
-    .map((p) => ({ x: p.x, y: p.y, kind: p.kind, progress: (t - p.t) / EFFECT_MS }));
+  // Presses are in time order: only those in the last EFFECT_MS can show, found by binary search.
+  const recent: Press[] = [];
+  for (let i = lastIndexAtOrBefore(track.presses, t); i >= 0; i--) {
+    if (t - track.presses[i].t >= EFFECT_MS) break;
+    recent.unshift(track.presses[i]);
+  }
+  const ripples = recent.map((p) => ({
+    x: p.x,
+    y: p.y,
+    kind: p.kind,
+    progress: (t - p.t) / EFFECT_MS,
+  }));
   const drags = track.drags
     .filter((d) => d.start <= t && t - d.end < EFFECT_MS)
     .map((d) => ({
       points: d.points,
       progress: t <= d.end ? 0 : (t - d.end) / EFFECT_MS,
     }));
-  const pressed = track.presses.some((p) => p.t <= t && t - p.t < 150);
+  const pressed = recent.some((p) => t - p.t < 150);
   return { ripples, drags, pressed };
 }

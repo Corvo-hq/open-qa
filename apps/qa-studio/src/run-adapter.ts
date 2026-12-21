@@ -1,7 +1,8 @@
 import { projectSteps, runText as text } from "./run-steps";
 import { runFlow } from "./run-flow";
-import { inactivityRanges } from "./run-time";
-import { replayActions, viewTimeline } from "@corvo/qa-replay";
+import { inactivityRanges, quietRanges } from "./run-time";
+import { replayActions, typedValue, viewTimeline } from "@corvo/qa-replay";
+import { scanView, typedValueVisible } from "./recording-scan";
 import { errorMarkers, MISSING_LABELS } from "./run-markers";
 import { createHash } from "node:crypto";
 import {
@@ -51,14 +52,16 @@ export function replayClockOffset(
       : e.kind === "network"
         ? `${e.kind}:${e.view}:${e.method}:${e.status}:${e.ms}`
         : null;
+  // Each recording has its own browser clock, so only this view's events say anything about it.
+  const own = (e: RunEvent) => e.by !== "conductor" && "view" in e && e.view === view;
   const pending = new Map<string, number[]>();
-  for (const e of stageEvents.slice(0, 2000)) {
-    const k = e.by !== "conductor" && key(e);
+  for (const e of stageEvents.filter(own).slice(0, 2000)) {
+    const k = key(e);
     if (k) pending.set(k, [...(pending.get(k) ?? []), e.t]);
   }
   const deltas: number[] = [];
   for (const e of runEvents) {
-    const k = e.by !== "conductor" && key(e);
+    const k = own(e) && key(e);
     const times = k ? pending.get(k) : undefined;
     if (!times?.length) continue;
     // The run log clamps times to stay monotonic, so it can only be later than the stage.
@@ -118,6 +121,10 @@ export function missingRanges(
   return ranges.slice(0, 200);
 }
 
+// Recording bytes one detail request may decode to find idle time and typed input. Summaries are
+// cached per block, so later requests for the same run read nothing new.
+const SCAN_BUDGET_BYTES = 64 * 1024 * 1024;
+
 export class RunAdapter {
   constructor(
     private readonly root: string,
@@ -145,6 +152,50 @@ export class RunAdapter {
       .split("\n")
       .filter(Boolean)
       .map((line) => runEventSchema.parse(JSON.parse(line)));
+  }
+  /**
+   * Reads what the recordings show during idle gaps and around typed input. Idle gaps where a page
+   * changed on its own are not played back shortened, and typed text is only shown when the
+   * recording showed it in a plain (not password) field.
+   */
+  private async scanRecordings(
+    id: string,
+    events: readonly RunEvent[],
+    replay: ReplayReader,
+    manifest: ReplayManifest,
+    stageEvents: readonly RunEvent[]
+  ) {
+    const gaps = inactivityRanges(events);
+    const typed = new Map<string, { seq: number; value: string; start: number; end: number }[]>();
+    for (const e of events) {
+      const value = e.kind === "action" && e.view ? typedValue(e) : null;
+      if (e.kind !== "action" || !e.view || value === null) continue;
+      const list = typed.get(e.view) ?? [];
+      list.push({ seq: e.seq, value, start: e.t - e.ms - 300, end: e.t + 1500 });
+      typed.set(e.view, list);
+    }
+    const budget = { bytes: SCAN_BUDGET_BYTES };
+    const busy: { start: number; end: number }[] = [];
+    const visible = new Set<number>();
+    for (const v of manifest.views) {
+      if (!validViewId(v.view)) continue;
+      const own = typed.get(v.view) ?? [];
+      const windows = [...gaps, ...own];
+      if (!windows.length) continue;
+      const { index } = await replay.index(v.view);
+      const result = await scanView({
+        key: `${this.root}|${id}|${v.view}`,
+        index,
+        offset: replayClockOffset(events, stageEvents, v.view) ?? 0,
+        windows,
+        budget,
+        read: (block) => replay.block(v.view, block.path),
+      });
+      busy.push(...result.busy);
+      for (const action of own)
+        if (typedValueVisible(action.value, result.inputs, action)) visible.add(action.seq);
+    }
+    return { inactivity: quietRanges(gaps, busy), visible };
   }
   async detail(context: ReadContext, id: string): Promise<ReadResult<RunDetail>> {
     await this.authorize(context, id);
@@ -185,13 +236,18 @@ export class RunAdapter {
           : config.timeZone;
       formatZoned(0, { timeZone });
       const flow = await runFlow(this.root, run.flow, executionSnapshot).catch(() => null);
+      // Without a readable recording there is nothing to show, so nothing to verify.
+      let scanned = { inactivity: inactivityRanges(p.events), visible: new Set<number>() };
       let recordings: RunDetail["recordings"] = [];
       let recording: RunDetail["recording"];
       try {
         const replay = new ReplayReader(this.root, `runs/${id}/stage/`);
         const manifest = await replay.manifest();
-        const damaged = manifest?.views.some((v) => v.segments.some((s) => s.missing.length));
-        const stageEvents = damaged ? await this.stageEvents(id).catch(() => []) : [];
+        const stageEvents = manifest ? await this.stageEvents(id).catch(() => []) : [];
+        if (manifest)
+          scanned = await this.scanRecordings(id, p.events, replay, manifest, stageEvents).catch(
+            () => scanned
+          );
         recordings = [];
         for (const v of manifest?.views ?? []) {
           if (!validViewId(v.view)) continue;
@@ -271,8 +327,8 @@ export class RunAdapter {
             result && result.finishedAt >= run.startedAt ? result.finishedAt - run.startedAt : null,
           duration: p.duration,
           initialTime: p.initialTime,
-          inactivity: inactivityRanges(p.events),
-          actions: replayActions(p.events, text),
+          inactivity: scanned.inactivity,
+          actions: replayActions(p.events, text, scanned.visible),
           narration: p.events
             .flatMap((e) =>
               e.kind === "agent_text" && e.text.trim()

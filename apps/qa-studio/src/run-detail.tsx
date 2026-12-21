@@ -47,10 +47,10 @@ import {
   type ReplayAction,
 } from "@corvo/qa-replay";
 import { PlayerSurface, type PlaybackPrefs } from "./player-surface";
-import { ActionEvidence } from "./action-evidence";
+import { ActionEvidence, ShotThumbnail } from "./action-evidence";
 import { readableStepText, RunStepsPanel } from "./run-steps-panel";
 import { ReplayViewPanel, readJson } from "./replay-view";
-import { parseTime, timeLabel, stepAt } from "./run-time";
+import { narrationAt, parseTime, timeLabel, stepAt } from "./run-time";
 import { studioUrl, validId, type LinkQuery } from "./urls";
 import type { RunDetail } from "./run-types";
 
@@ -215,6 +215,11 @@ function subscribePrefs(listener: () => void) {
     window.removeEventListener("storage", listener);
   };
 }
+// Focus mode keeps other views as live previews up to this many views; beyond it, previews are
+// the latest screenshot so only the main view runs a replay.
+const LIVE_THUMBNAILS = 4;
+// Live previews refresh this often while playing instead of every frame.
+const THUMBNAIL_STEP_MS = 1000;
 // Keys typed into fields, menus and tab lists belong to those controls.
 function ownsKeys(target: EventTarget | null, key: string) {
   if (!(target instanceof HTMLElement)) return false;
@@ -329,7 +334,26 @@ export function RunDetailView({
   const activeView = chosenView ?? recordings[0]?.view ?? null;
   const selectedRecording = recordings.find((r) => r.view === activeView);
   const actor = selectedRecording?.actor;
-  const step = chosenStep ?? stepAt(data.steps, t, actor);
+  const actionsByView = useMemo(() => {
+    const map = new Map<string, ReplayAction[]>();
+    for (const a of actions) {
+      const list = map.get(a.view);
+      if (list) list.push(a);
+      else map.set(a.view, [a]);
+    }
+    return map;
+  }, [actions]);
+  const viewActions = useMemo(
+    () => actionsByView.get(activeView ?? "") ?? [],
+    [actionsByView, activeView]
+  );
+  // The step of the action on screen; parallel actors can run overlapping steps.
+  const stepFor = (time: number, view = activeView) => {
+    const on = actionsByView.get(view ?? "") ?? [];
+    const owner = recordings.find((r) => r.view === view)?.actor;
+    return stepAt(data.steps, time, owner, on.findLast((a) => a.start <= time)?.step);
+  };
+  const step = chosenStep ?? stepFor(t);
   const interval = selectedRecording?.interval;
   const recording = selectedRecording ?? {
     ...data.recording,
@@ -361,15 +385,12 @@ export function RunDetailView({
     clock.current = { ...clock.current, d: timeline.toDisplay(run), at: wall() };
     shown.current = timeline;
   }, [timeline, nowDisplay]);
-  const linkQuery = (
-    time: number,
-    stepId = chosenStep ?? stepAt(data.steps, time, actor)
-  ): LinkQuery => ({
+  const linkQuery = (time: number, stepId = chosenStep ?? stepFor(time)): LinkQuery => ({
     t: time,
     ...(stepId && validId(stepId) ? { step: stepId } : {}),
     ...(activeView ? { view: activeView } : {}),
   });
-  const seek = (time: number, stepId = stepAt(data.steps, time, actor), viewId = activeView) => {
+  const seek = (time: number, stepId = stepFor(time), viewId = activeView) => {
     setActiveView(viewId);
     const value = Math.min(duration, Math.max(0, Math.floor(time)));
     clock.current = {
@@ -629,32 +650,22 @@ export function RunDetailView({
   // A manual choice holds until the agent acts again.
   function chooseView(view: string) {
     const value = now();
-    const actor = recordings.find((r) => r.view === view)?.actor;
     followed.current = actions.findLast((a) => actionMoment(a) - 500 <= value)?.seq ?? null;
     setT(value);
     setActiveView(view);
     setStep(undefined);
-    const nextStep = stepAt(data.steps, value, actor);
+    const nextStep = stepFor(value, view);
     onQuery({
       t: value,
       view,
       ...(nextStep && validId(nextStep) ? { step: nextStep } : {}),
     });
   }
-  const said = data.narration?.findLast(
-    (n) =>
-      n.t <= t &&
-      (!current || n.t >= current.seek) &&
-      (!current || !n.step || n.step === current.id) &&
-      t - n.t < 60000
-  );
-  const viewActions = useMemo(
-    () => actions.filter((a) => a.view === activeView),
-    [actions, activeView]
-  );
+  const said = narrationAt(data.narration ?? [], t, current);
   const liveAction = viewActions.findLast(
     (a) => a.start - 150 <= t && t < Math.max(a.end, actionMoment(a)) + 1500
   );
+  const thumbTime = Math.floor(t / THUMBNAIL_STEP_MS) * THUMBNAIL_STEP_MS;
   const missing = selectedRecording?.missing;
   const overlayOptions = useMemo(
     () => ({ effects: prefs.effects, camera: prefs.camera }),
@@ -988,18 +999,40 @@ export function RunDetailView({
                               {r.label}
                             </p>
                           )}
-                          <ReplayViewPanel
-                            base={base}
-                            recording={r}
-                            t={t}
-                            playing={playing}
-                            speed={speed * playbackRate}
-                            seekVersion={version}
-                            onFailure={keepPlaying}
-                            actions={actions}
-                            options={overlayOptions}
-                            thumbnail={!main}
-                          />
+                          {main ? (
+                            <ReplayViewPanel
+                              base={base}
+                              recording={r}
+                              t={t}
+                              playing={playing}
+                              speed={speed * playbackRate}
+                              seekVersion={version}
+                              onFailure={keepPlaying}
+                              actions={actions}
+                              options={overlayOptions}
+                            />
+                          ) : recordings.length > LIVE_THUMBNAILS ? (
+                            <ShotThumbnail
+                              base={base}
+                              actions={actionsByView.get(r.view ?? "") ?? []}
+                              t={t}
+                              label={r.label}
+                            />
+                          ) : (
+                            // Previews stay paused and jump once a second instead of playing.
+                            <ReplayViewPanel
+                              base={base}
+                              recording={r}
+                              t={playing ? thumbTime : t}
+                              playing={false}
+                              speed={1}
+                              seekVersion={playing ? -1 - thumbTime : version}
+                              onFailure={keepPlaying}
+                              actions={actions}
+                              options={overlayOptions}
+                              thumbnail
+                            />
+                          )}
                           {!main && r.view && (
                             <button
                               type="button"

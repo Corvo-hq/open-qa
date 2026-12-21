@@ -206,6 +206,11 @@ export async function multiViewFixture(root, id = "multi") {
   events.push(
     { kind: "step_started", by: "conductor", actor: "alice", step: "review-order", t: 1800 },
     { kind: "step_started", by: "conductor", actor: "bob", step: "confirm-delivery", t: 1900 },
+    // Parallel narration: each actor's words belong to that actor's view and step.
+    ...[
+      ["alice", "review-order", 2500, "Alice checks the order total."],
+      ["bob", "confirm-delivery", 3000, "Bob looks for the delivery note."],
+    ].map(([actor, step, t, text]) => ({ kind: "agent_text", by: "agent", actor, step, t, text })),
     {
       kind: "expect_result",
       by: "conductor",
