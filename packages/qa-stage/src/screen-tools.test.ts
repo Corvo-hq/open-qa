@@ -8,6 +8,7 @@ import { inject, afterEach, beforeEach, expect, it, vi } from "vitest";
 import { FakeClock, FakeStage } from "@corvo/qa-engine/testing";
 import type { JsonObject, RunEvent } from "@corvo/qa-engine/protocol";
 import { PageViews } from "./page-views";
+import { maskedScreenshot } from "./screenshot-mask";
 import { pixelTarget, saveTargetCrop } from "./page-pixels";
 import { pageConfigSchema } from "./page-policy";
 import { ToolGateway } from "./tool-gateway";
@@ -94,7 +95,9 @@ it("refreshes browser state for captures and downgrades coverage when the read f
     document.body.style.cssText = "margin:0;font:18px/30px monospace;color:red;background:white";
     document.body.innerHTML = "<div>synthetic-late-storage</div><div>synthetic-late-cookie</div>";
   });
+  const capture = vi.spyOn(page, "screenshot");
   const first = await pages.screenshot("web", { actor: "alice" });
+  expect(capture).toHaveBeenCalledTimes(1);
   expect(first.masked).toBe(true);
   for (const top of [5, 35]) {
     const pixels = await sharp(Buffer.from(first.data, "base64"))
@@ -116,9 +119,46 @@ it("refreshes browser state for captures and downgrades coverage when the read f
     .raw()
     .toBuffer();
   expect(sample.every((channel) => channel === 0)).toBe(true);
-  vi.spyOn(page.context(), "storageState").mockRejectedValue(new Error("synthetic read failure"));
-  expect(await pages.screenshot("web", { actor: "alice" })).toMatchObject({ masked: false });
+  await page.evaluate(() => localStorage.setItem("cart", "Wireless keyboard"));
+  await maskedScreenshot(page);
+  await page.evaluate(() => localStorage.removeItem("cart"));
+  expect(pages.redactEvidence("Wireless keyboard")).toBe("***");
+  vi.spyOn(page.context(), "cookies").mockRejectedValue(new Error("synthetic read failure"));
+  expect(await maskedScreenshot(page, { verifyPoint: { x: 300, y: 100 } })).toMatchObject({
+    masked: false,
+    pointVerified: false,
+  });
 });
+it.each([true, false])(
+  "only retries a capture when a newly stored token is visible (%s)",
+  async (visible) => {
+    const page = pages.entry("web").page;
+    await page.setViewportSize({ width: 400, height: 160 });
+    await page.setContent(
+      '<body style="margin:0;background:white;font:20px monospace;color:red">' +
+        (visible ? "synthetic-mid-capture" : "Cart total") +
+        "</body>"
+    );
+    const screenshot = page.screenshot.bind(page);
+    const capture = vi.spyOn(page, "screenshot").mockImplementationOnce(async (options) => {
+      const png = await screenshot(options);
+      await page.evaluate(() => localStorage.setItem("accessToken", "synthetic-mid-capture"));
+      return png;
+    });
+    const shot = await maskedScreenshot(page);
+    expect(capture).toHaveBeenCalledTimes(visible ? 2 : 1);
+    expect(shot.masked).toBe(true);
+    if (visible) {
+      const pixels = await sharp(shot.buffer)
+        .extract({ left: 0, top: 0, width: 100, height: 18 })
+        .removeAlpha()
+        .raw()
+        .toBuffer();
+      expect(pixels.every((channel) => channel === 0)).toBe(true);
+    }
+  }
+);
+
 it("uses the masked raster for persisted action evidence, the pixel tool and assessment images", async () => {
   const page = pages.entry("web").page;
   await page.setViewportSize({ width: 400, height: 300 });

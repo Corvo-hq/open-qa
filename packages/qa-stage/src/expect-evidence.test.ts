@@ -1,3 +1,4 @@
+import { pixelStateSecrets } from "./pixel-state-secrets";
 import { expect, it } from "vitest";
 import { browserStateSecrets, redactExpectEvidence } from "./expect-evidence";
 
@@ -73,4 +74,35 @@ it("preserves full condition arrays, text and safe URL queries while masking cre
       )
     )
   ).not.toMatch(/sk-12345|sk-999|private-/);
+});
+
+it("selects cookie and credential-shaped pixel values without retaining cart JSON", () => {
+  const jwt = "eyJhbGciOiJub25lIn0.eyJzdWIiOiJ0ZXN0In0.signature";
+  const opaque = "2c4d81a399cae632e99da38b3c6701bf";
+  const state = {
+    product: "Wireless keyboard",
+    author: "Human readable name",
+    keyboard: "Mechanical keyboard",
+    total: "NT$3,030.00",
+    nested: {
+      access_token: "fake token value",
+      password: "fake password",
+      secret: "fake secret",
+      key: "fake key here",
+      id: opaque,
+      value: jwt,
+    },
+  };
+  expect(
+    new Set(
+      [
+        { name: "cart", value: JSON.stringify(state) },
+        { name: "any", value: "cookie%2Btext", cookie: true },
+        { name: "token", value: "fake%broken" },
+        { name: "token", value: "short" },
+      ].flatMap(({ name, value, cookie }) => pixelStateSecrets(name, value, cookie))
+    )
+  ).toEqual(
+    new Set([...Object.values(state.nested), "cookie%2Btext", "cookie+text", "fake%broken"])
+  );
 });

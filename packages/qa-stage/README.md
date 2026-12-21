@@ -473,7 +473,13 @@ from each layout run and registered value. Values shorter than three characters 
 Three-character values are trimmed before literal comparison. A match found only
 after removing separators is masked and leaves coverage unverified. Configured
 secrets supplied to the stage enter the registry before cookies and local storage.
-The stage refreshes browser state for each screenshot. A failed read leaves coverage
+Each screenshot refreshes cookies (including HttpOnly) and localStorage in the
+page's current frames. Previously registered values remain available after navigation.
+Browser-state pixel matching registers strings of at least eight characters from
+all cookies and from credential-named localStorage fields, JWTs and long random-looking
+tokens, including values in JSON and URL-decoded forms. It does not read
+sessionStorage or IndexedDB. Mark human-readable secrets under ordinary field
+names with `sensitiveSelectors`. Text evidence retains its broader redaction rules. A failed read leaves coverage
 unverified. Verified coverage excludes host-only secrets and lease credentials
 unless their values are independently registered in the stage. The scan prioritizes registry
 order and reports incomplete coverage when its text or comparison budget runs

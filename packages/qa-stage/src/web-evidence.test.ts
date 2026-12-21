@@ -1,3 +1,4 @@
+import sharp from "sharp";
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -278,6 +279,66 @@ it("compares an explicitly approved baseline and writes a failing pixel diff wit
     expect.stringMatching(/\.json$/),
   ]);
 }, 15_000);
+
+it("keeps cart contents visible to web.visual while masking the decoded cookie token", async () => {
+  const opened = await open();
+  await step("cart");
+  const page = pages.entry("web").page;
+  async function render(product: string, total: string) {
+    await page.evaluate(
+      ({ product, total }) => {
+        localStorage.cart = JSON.stringify({ product, total });
+        const token = "fake+cookie/credential==";
+        document.cookie = "cartId=" + encodeURIComponent(JSON.stringify({ token }));
+        document.body.style.cssText =
+          "margin:0;background:white;color:red;font:20px/32px monospace";
+        document.body.innerHTML = [product, total, token]
+          .map((s) => "<div>" + s + "</div>")
+          .join("");
+      },
+      { product, total }
+    );
+  }
+  await render("Wireless keyboard", "NT$3,030.00");
+  const condition = { type: "web.visual", baseline: "cart", maxDiffRatio: 0 };
+  const key = {
+    caseId: "fixture",
+    caseRevision: "a".repeat(64),
+    check: "cart",
+    environment: "dev",
+    device: opened.browserSettings!,
+  };
+  const first = await check(condition, { attemptId: "before", key }, "cart");
+  const paths = first.evidence.artifactPaths as string[];
+  const png = await readFile(join(dir, paths.find((path) => path.endsWith("-actual.png"))!));
+  for (const top of [0, 32, 64]) {
+    const rgb = await sharp(png)
+      .extract({ left: 0, top, width: 100, height: 32 })
+      .removeAlpha()
+      .raw()
+      .toBuffer();
+    const ink = rgb.some((r, i) => i % 3 === 0 && r > rgb[i + 1]!);
+    expect(ink).toBe(top < 64);
+  }
+  const manifest = {
+    schemaVersion: 1 as const,
+    key,
+    sha256: createHash("sha256").update(png).digest("hex"),
+    version: 1,
+    updatedBy: "fixture",
+    reason: "cart baseline",
+    sourceAttempt: "before",
+  };
+  const baseline = { manifest, png: png.toString("base64") };
+  expect(await check(condition, { attemptId: "same", key, baseline }, "cart")).toMatchObject({
+    passed: true,
+  });
+  await render("Wireless trackpad", "NT$9,999.99");
+  expect(await check(condition, { attemptId: "changed", key, baseline }, "cart")).toMatchObject({
+    passed: false,
+    reason: "Visual difference exceeds threshold",
+  });
+});
 
 it("flushes redacted network and operation evidence after a selector timeout and cancellation", async () => {
   await open();

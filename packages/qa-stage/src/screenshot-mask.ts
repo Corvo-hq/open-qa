@@ -417,7 +417,6 @@ async function captureScreenshot(
     };
     for (let attempt = 0; ; attempt++) {
       const refreshedBefore = await refresh();
-      const size = values.size;
       const before = await read();
       const start = await generation(session);
       let fallback: string[] | undefined;
@@ -440,6 +439,7 @@ async function captureScreenshot(
       const png = await capture(fallback);
       const refreshedAfter = await refresh();
       const registryKnown = refreshedBefore && refreshedAfter;
+      const size = values.size;
       const after = await read();
       const stable =
         !!before &&
