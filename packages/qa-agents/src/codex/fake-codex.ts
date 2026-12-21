@@ -1,6 +1,6 @@
 import { createInterface } from "node:readline";
 import { spawn } from "node:child_process";
-import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export interface Scenario {
@@ -53,7 +53,9 @@ if (args.includes("--bundled")) {
     cwd: process.cwd(),
     config: readFileSync(join(home, "config.toml"), "utf8"),
     catalog: JSON.parse(readFileSync(join(home, "qa-model-catalog.json"), "utf8")),
-    auth: JSON.parse(readFileSync(join(home, "auth.json"), "utf8")),
+    auth: existsSync(join(home, "auth.json"))
+      ? JSON.parse(readFileSync(join(home, "auth.json"), "utf8"))
+      : null,
     pid: process.pid,
     supervisor: process.ppid,
   };

@@ -23,7 +23,7 @@ import {
   type ReviewerConfig,
   type Judge,
   type JudgeConfig,
-  credentialSecrets,
+  privateEnvSecrets,
   type AgentRuntime,
   type CredentialResolver,
   type Executor,
@@ -113,6 +113,7 @@ export interface EngineOptions extends EngineAdapters {
   // Trusted assembly only: enable host code and public env metadata from this root.
   allowConsumerHooks?: boolean;
   consumerPublicEnv?: readonly string[];
+  model?: string;
   modelAccess?: "login" | "env";
   modelCredentials?: ModelAccess;
   healCredentials?: ModelAccess;
@@ -136,44 +137,14 @@ export interface EngineOptions extends EngineAdapters {
   principalId?: string;
 }
 
-export const PUBLIC_ENV_KEYS = new Set([
-  "QA_TARGET_ENV",
-  "QA_WEB_URL",
-  "QA_AGENT_SERVER_URL",
-  "QA_LITELLM_BASE_URL",
-  "QA_GMAIL_ADDRESS",
-  "QA_DISCORD_GUILD_ID",
-  "QA_DISCORD_CHANNEL_ID",
-  "QA_ENV_FILE",
-]);
-const PUBLIC_INDEXED_ENV_KEY = /^QA_TELEGRAM_(?:BOT_\d+_USERNAME|GROUP_\d+_CHAT_ID)$/;
-const PRIVATE_ENV_KEY = /(?:TOKEN|PASSWORD|SECRET|API_KEY)$/;
+// Studio masks the same private values before it shows resources.
+export { privateEnvSecrets };
 
-// Unclassified env flags/aliases are not reliable secret identifiers. Explicit
-// subscription tokens and selected system credentials are masked at every length.
-export function privateEnvSecrets(
-  env: NodeJS.ProcessEnv,
-  publicEnv: readonly string[] = []
-): string[] {
-  const publicKeys = new Set([...PUBLIC_ENV_KEYS, ...publicEnv]);
-  return Object.entries(env)
-    .filter(([key]) => !publicKeys.has(key) && !PUBLIC_INDEXED_ENV_KEY.test(key))
-    .flatMap(([key, value]) => {
-      if (key === "QA_RESOURCES" || key === "QA_RESOURCE_POOLS") {
-        try {
-          const resources: unknown = JSON.parse(value ?? "{}");
-          if (!resources || typeof resources !== "object") return [];
-          return Object.values(resources).flatMap((resource: unknown) =>
-            key === "QA_RESOURCE_POOLS" && resource && typeof resource === "object"
-              ? Object.values(resource).flatMap((item: unknown) => credentialSecrets(item))
-              : credentialSecrets(resource)
-          );
-        } catch {
-          return value ? [value] : [];
-        }
-      }
-      return value && value.length >= (PRIVATE_ENV_KEY.test(key) ? 1 : 8) ? [value] : [];
-    });
+function modelSecrets(access?: ModelAccess): string[] {
+  if (access?.mode !== "env") return [];
+  return Object.entries(access.env)
+    .filter(([name]) => /_(?:KEY|TOKEN)$/.test(name))
+    .map(([, value]) => value);
 }
 
 export function createEngine(options: EngineOptions) {
@@ -185,13 +156,13 @@ export function createEngine(options: EngineOptions) {
     modelAccess,
   });
   if (
-    modelAccess === "env" &&
+    (agentAt === "stage" || options.origin === "server") &&
     [
       options.runtime?.id ?? options.runtimeId,
       options.healRuntime?.id ?? options.heal?.runtime,
     ].includes("codex")
   )
-    throw new Error("Codex supports host subscription login only");
+    throw new Error("Codex requires a local host agent");
   let activeHandle: StageHandle | undefined;
   if (options.runId && options.retries !== 0)
     throw new Error("A supplied run ID requires queue-managed retries");
@@ -210,6 +181,8 @@ export function createEngine(options: EngineOptions) {
     ...Object.values(options.stage?.page?.accessHeaders?.headers ?? {}),
   ].filter(Boolean);
   redactor.add([
+    ...modelSecrets(options.modelCredentials),
+    ...modelSecrets(options.healCredentials),
     ...privateEnvSecrets(options.env ?? {}, publicEnv),
     options.subscriptionToken ?? "",
     ...stageSecrets,
@@ -217,6 +190,7 @@ export function createEngine(options: EngineOptions) {
   const runtime =
     options.runtime ??
     (options.runtimeId === "codex" ? new CodexRuntime() : new ClaudeCodeRuntime());
+  const provider = (options.runtimeId ?? runtime.id) === "codex" ? "openai" : "anthropic";
   const credentials = options.credentials ?? new LocalCredentialResolver();
   const observation: ExecutionObservation = {
     runtime: null,
@@ -253,7 +227,7 @@ export function createEngine(options: EngineOptions) {
                 : { mode: "inherit-login" },
       });
       if (access.mode === "env") {
-        redactor.add(Object.values(access.env));
+        redactor.add(modelSecrets(access));
       }
       const selectedRuntime =
         agentAt === "stage"
@@ -262,7 +236,18 @@ export function createEngine(options: EngineOptions) {
               e2b?.agentRuntime(activeHandle, runtime.id))
           : runtime;
       if (!selectedRuntime) throw new Error("Stage agent transport unavailable");
-      const session = await selectedRuntime.start({ ...start, access }, signal);
+      const session = await selectedRuntime.start(
+        {
+          ...start,
+          model:
+            start.model ??
+            (runtime.id === (options.runtime?.id ?? options.runtimeId ?? "claude-code")
+              ? options.model
+              : undefined),
+          access,
+        },
+        signal
+      );
       if (observe) {
         observation.runtime =
           runtime.id === "claude-code" || runtime.id === "codex" || runtime.id === "scripted"
@@ -364,13 +349,17 @@ export function createEngine(options: EngineOptions) {
               redactor,
               purpose: "classifier",
               model: options.classifierConfig?.model,
+              localModel: options.classifierConfig?.localModel?.[provider] ?? options.model,
               subscriptionToken: options.subscriptionToken,
               localAccess: modelAccess === "env" ? options.modelCredentials : undefined,
               requireTeam: options.origin === "server",
             }),
             {
               ...options.classifierConfig,
-              modelVersion: options.classifierConfig?.model,
+              modelVersion:
+                options.origin === "server"
+                  ? options.classifierConfig?.model
+                  : (options.classifierConfig?.localModel?.[provider] ?? options.model),
               scope,
               redactor,
             }
@@ -452,6 +441,7 @@ export function createEngine(options: EngineOptions) {
           runtime,
           redactor,
           model: options.judgeConfig?.model,
+          localModel: options.judgeConfig?.localModel?.[provider] ?? options.model,
           subscriptionToken: options.subscriptionToken,
           localAccess: modelAccess === "env" ? options.modelCredentials : undefined,
           requireTeam: options.origin === "server",
@@ -469,6 +459,7 @@ export function createEngine(options: EngineOptions) {
           redactor,
           purpose: "reviewer",
           model: options.reviewerConfig?.model,
+          localModel: options.reviewerConfig?.localModel?.[provider] ?? options.model,
           subscriptionToken: options.subscriptionToken,
           localAccess: modelAccess === "env" ? options.modelCredentials : undefined,
           requireTeam: options.origin === "server",

@@ -1,3 +1,4 @@
+import { providerKeyPattern } from "@corvo/qa-engine/model-settings";
 import enginePackage from "@corvo/qa-engine/package.json" with { type: "json" };
 import ts from "typescript";
 import { isAlias, isMap, isNode, isScalar, isSeq, LineCounter, parseDocument, visit } from "yaml";
@@ -40,7 +41,15 @@ export function sourceError(
   );
 }
 
+function rejectInlineCredentials(content: string) {
+  if (providerKeyPattern.test(content))
+    throw new Error(
+      "Inline provider credentials are forbidden. Reference an environment variable using modelSettings.keyEnv."
+    );
+}
+
 export function parseYamlSource(file: string, content: string): FlowSource {
+  rejectInlineCredentials(content);
   const lineCounter = new LineCounter();
   const document = parseDocument(content, { lineCounter, strict: true, uniqueKeys: true });
   const source: FlowSource = {
@@ -81,6 +90,7 @@ export function parseYamlSource(file: string, content: string): FlowSource {
 }
 
 export function parseTypeScriptSource(file: string, content: string): FlowSource {
+  rejectInlineCredentials(content);
   const ast = ts.createSourceFile(file, content, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   const offsets = new Map<string, number>();
   const source: FlowSource = {

@@ -29,7 +29,7 @@ export function allowsExecution(request: Request, port: number) {
     Number(h.get("content-length") ?? 0) <= 2048
   );
 }
-export async function readExecutionRequest(request: Request) {
+export async function readBoundedJson(request: Request) {
   const reader = request.body?.getReader();
   if (!reader) throw new Error();
   const chunks: Uint8Array[] = [];
@@ -48,5 +48,9 @@ export async function readExecutionRequest(request: Request) {
   } finally {
     reader.releaseLock();
   }
-  return executionRequest.parse(JSON.parse(Buffer.concat(chunks).toString()));
+  return JSON.parse(Buffer.concat(chunks).toString()) as unknown;
+}
+
+export async function readExecutionRequest(request: Request) {
+  return executionRequest.parse(await readBoundedJson(request));
 }
