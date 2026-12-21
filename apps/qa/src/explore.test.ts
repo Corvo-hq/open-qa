@@ -12,6 +12,8 @@ import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { type AgentRuntime } from "@corvo/qa-engine";
 import { toolResultSchema } from "@corvo/qa-engine/protocol";
 import { FileRunReader } from "@corvo/qa-inspect/server";
+import { findingCommand } from "./finding-command";
+import { findingDraft } from "@corvo/qa-inspect/server";
 import { explore } from "./explore";
 import { FileRunStore } from "./adapters/file-run-store";
 import { startApp } from "../examples/local-web/server";
@@ -148,6 +150,10 @@ it.each(["steps", "time", "completed"] as const)(
       expect(run.projection.status.status).toBe("explored");
       expect(run.findings).toEqual(result.findings);
       if (ending === "completed") {
+        const firstDraft = findingDraft(run, { finding: 1 }, "issue");
+        expect(firstDraft.body).toContain("Show schedule");
+        expect(firstDraft.body).not.toContain("Read the guide");
+        expect(firstDraft.body).not.toContain("report.html");
         const { stdout } = await promisify(execFile)(process.execPath, [
           "--import",
           "tsx",
@@ -163,7 +169,7 @@ it.each(["steps", "time", "completed"] as const)(
         ]);
         expect(stdout).toContain("Help guide is missing");
         expect(stdout).toContain("The guide opens");
-        expect(stdout).toContain(result.runId);
+        expect(stdout).toContain("Source: finding:" + result.runId.replace("_", "\\_") + ":2");
       }
 
       const evidence = run.projection.events.filter((e) => finding!.eventSeqs.includes(e.seq));
@@ -395,15 +401,18 @@ it.each([true, false])(
       });
       expect(report.stop).toBe("completed");
       const events = await new FileRunStore(root).readEvents(report.runId);
+      const opened = events.find((e) => e.kind === "view_opened");
+      expect(opened?.pagePathHash).toMatch(/^[a-f0-9]{64}$/);
+      expect(opened?.pagePathHash).not.toBe(
+        createHash("sha256").update("/workshop-help/syntheticlongpathsegment").digest("hex")
+      );
       expect(events).toContainEqual(
         expect.objectContaining({
           kind: "action",
           tool: "web_click",
           data: expect.objectContaining({
             pagePath: "/workshop-help/[omitted]",
-            pagePathHash: createHash("sha256")
-              .update("/workshop-help/syntheticlongpathsegment")
-              .digest("hex"),
+            pagePathHash: opened!.pagePathHash,
           }),
         })
       );
@@ -526,7 +535,9 @@ it("keeps a finding after an automatic blocked navigation without reloading", as
                 })
               ).toMatchObject({
                 ok: true,
-                data: { navigationNotice: expect.stringContaining("url_forbidden") },
+                data: {
+                  navigationNotice: expect.stringMatching(/url_forbidden.*incomplete.*web_goto/),
+                },
               });
               yield { kind: "turn_end", reason: "done" };
             },
@@ -541,3 +552,73 @@ it("keeps a finding after an automatic blocked navigation without reloading", as
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 }, 20000);
+
+it("blocks every draft and GitHub publication when a finding quotes a private project value", async () => {
+  const marker = "synthetic-workshop-password";
+  const server = createServer((_, res) => {
+    res.setHeader("content-type", "text/html");
+    res.end("<p>" + marker + "</p>");
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const url = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
+    await writeFile(
+      join(root, "config.yaml"),
+      JSON.stringify({ targets: { local: { url, allow: ["127.0.0.1"] } } })
+    );
+    await writeFile(join(root, ".env.local"), "QA_TEST_PASSWORD=" + marker, { mode: 0o600 });
+    await expect(
+      explore(undefined, {
+        root,
+        charter: "Inspect the banner",
+        runtime: {
+          id: "fake",
+          async start({ mcp }) {
+            return {
+              async close() {},
+              async *turn() {
+                const page = await mcpCall(mcp, "view_text", {});
+                if (!page.ok || page.data.text !== marker)
+                  throw new Error("Expected the test banner");
+                expect(
+                  await mcpCall(mcp, "report_finding", {
+                    title: "Unexpected banner",
+                    description: String(page.data.text),
+                    expected: "A welcome message",
+                    reproductionSteps: ["Open the site"],
+                    severity: "medium",
+                    category: "content",
+                  })
+                ).toMatchObject({ ok: true });
+                yield { kind: "turn_end", reason: "done" };
+              },
+            };
+          },
+        },
+      })
+    ).rejects.toThrow("failed publication scan");
+    const [stored] = await new FileRunStore(root).listRuns();
+    expect(stored?.findings[0]?.description).toBe(marker);
+    expect(stored?.run.metadata?.artifactScan).toMatchObject({ status: "secret-leak" });
+    const id = stored!.run.id;
+    const provider = { openIssue: vi.fn() };
+    const approve = vi.fn(async () => true);
+    for (const format of ["issue", "pr", "flow"] as const)
+      await expect(
+        findingCommand(id, { root, finding: "1", format }, provider, approve)
+      ).rejects.toThrow("blocked by the run secret scan");
+    await expect(
+      findingCommand(
+        id,
+        { root, finding: "1", format: "issue", github: "fixture/test" },
+        provider,
+        approve
+      )
+    ).rejects.toThrow("requires a passing artifact scan");
+    expect(approve).not.toHaveBeenCalled();
+    expect(provider.openIssue).not.toHaveBeenCalled();
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+}, 30000);

@@ -99,7 +99,9 @@ const outputSchema = z.strictObject({
   error: z.strictObject({ code: idSchema, message: z.string() }).optional(),
 });
 const observationSchema = z.object({
-  navigationNotice: z.string().optional(),
+  takeNavigationNotice: z
+    .custom<() => string | undefined>((fn) => typeof fn === "function")
+    .optional(),
   shot: idSchema.max(1024),
   thumbnail: z.instanceof(Uint8Array),
   fingerprint: z.string(),
@@ -501,8 +503,6 @@ export class ToolGateway {
           }
         }
       }
-      const notice = after?.navigationNotice ?? before?.navigationNotice;
-      if (notice && output) output.data.navigationNotice = notice;
       if (output?.error) throw new ToolFailure(output.error.code, output.error.message);
       result = {
         ok: true,
@@ -552,6 +552,10 @@ export class ToolGateway {
       ...(output?.evidence ? { data: output.evidence } : {}),
     };
     session.emit(event);
+    if (safeResult.ok) {
+      const notice = (after ?? before)?.takeNavigationNotice?.();
+      if (notice) safeResult.data.navigationNotice = redact(notice);
+    }
     if (safeResult.ok && this.options.exploreSteps !== undefined)
       safeResult.data.remainingSteps = Math.max(0, this.options.exploreSteps - this.exploreCalls);
     return { ...safeResult, ...(image ? { image } : {}) };

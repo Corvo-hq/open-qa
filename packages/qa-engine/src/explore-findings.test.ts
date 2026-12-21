@@ -126,3 +126,26 @@ it("distinguishes pages that have the same redacted diagnostic path", () => {
     ])
   ).toHaveLength(2);
 });
+
+it("deduplicates a report before and after an untargeted action on the opened page", () => {
+  const hash = "a".repeat(64);
+  const result = exploreFindings([
+    {
+      by: "conductor",
+      actor: "explorer",
+      view: "page",
+      kind: "view_opened",
+      type: "page",
+      seq: 1,
+      t: 0,
+      url: "https://example.test/private",
+      pagePathHash: hash,
+    },
+    { ...report, step: "explore", seq: 2, t: 1 },
+    { ...click, seq: 3, t: 2, target: undefined, data: { pagePathHash: hash } },
+    { ...report, step: "explore", seq: 4, t: 3 },
+  ]);
+  expect(result).toHaveLength(1);
+  expect(result[0]).not.toHaveProperty("step");
+  expect(result[0]!.eventSeqs).toEqual([2]);
+});

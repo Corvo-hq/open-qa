@@ -16,7 +16,10 @@ export function exploreFindings(events: readonly RunEvent[]): Finding[] {
   const paths = new Map<string, string>();
   for (const [index, event] of events.entries()) {
     if (!event.view) continue;
-    if (event.kind === "view_opened") paths.set(event.view, new URL(event.url).pathname);
+    if (event.kind === "view_opened") {
+      actions.delete(event.view);
+      paths.set(event.view, event.pagePathHash ?? new URL(event.url).pathname);
+    }
     if (event.kind === "action" && event.tool.startsWith("web_")) actions.set(event.view, event);
     if (event.kind !== "action" || event.tool !== "report_finding" || !event.ok) continue;
     const parsed = findingInputSchema.safeParse(event.args);
@@ -56,7 +59,6 @@ export function exploreFindings(events: readonly RunEvent[]): Finding[] {
       ...input,
       fingerprint,
       actor: event.actor,
-      step: event.step,
       replay: {
         view,
         from: Math.max(0, event.t - 30000, action ? action.t - action.ms : 0),

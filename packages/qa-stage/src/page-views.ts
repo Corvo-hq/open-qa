@@ -1,5 +1,5 @@
 import { BrowserPool, type BrowserLease, type BrowserCloseReason } from "./browser-pool";
-import { randomUUID } from "node:crypto";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { devices, type Browser, type BrowserContext, type Page } from "playwright";
@@ -68,6 +68,10 @@ export interface PageViewLifecycle {
   closing(view: string): Promise<void>;
 }
 export class PageViews implements ViewDriver {
+  private readonly pathKey = randomBytes(32);
+  pagePathHash(url: string) {
+    return createHmac("sha256", this.pathKey).update(new URL(url).pathname).digest("hex");
+  }
   private readonly visualChecks = new Set<string>();
   private readonly evidenceViews: PageView[] = [];
   private readonly entries = new Map<string, PageView>();
@@ -435,6 +439,9 @@ export class PageViews implements ViewDriver {
         view: info.view,
         type: request.type,
         url: eventUrl.href,
+        ...(this.config.exploreSteps !== undefined && {
+          pagePathHash: this.pagePathHash(eventUrl.href),
+        }),
       });
       entry.info = info;
       this.opening.delete(request.view);
@@ -586,7 +593,7 @@ export class PageViews implements ViewDriver {
       fingerprint,
       thumbnail,
       pixels: buffer,
-      navigationNotice: takeNavigationNotice(page),
+      takeNavigationNotice: () => takeNavigationNotice(page),
     };
   }
 }

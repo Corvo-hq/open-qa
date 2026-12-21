@@ -353,3 +353,59 @@ it("uses project model defaults and project env credentials for the exploration 
     expect.any(AbortSignal)
   );
 });
+
+it("passes an explicit model through to an injected runtime without project env files", async () => {
+  const start = vi.fn(async () => ({
+    async close() {},
+    async *turn() {
+      yield { kind: "turn_end" as const, reason: "done" as const };
+    },
+  }));
+  const result = await explore(undefined, {
+    ...options(),
+    model: "gpt-5.4",
+    runtime: { id: "custom", start },
+  });
+  expect(result.stop).toBe("completed");
+  expect(start).toHaveBeenCalledWith(
+    expect.objectContaining({ model: "gpt-5.4" }),
+    expect.any(AbortSignal)
+  );
+});
+
+it("rejects an unpriced Codex cap before provisioning and completes an uncapped turn", async () => {
+  vi.stubEnv("QA_MODEL_PROVIDER", "openai");
+  vi.stubEnv("OPENAI_API_KEY", "sk-test-fixture");
+  const args = {
+    ...options(),
+    modelAccess: "env" as const,
+    runtime: runtime(async function* () {
+      yield { kind: "usage", inputTokens: 3, outputTokens: 1 };
+      yield { kind: "turn_end", reason: "done" };
+    }),
+  };
+  await expect(explore(undefined, { ...args, usd: 0.1 })).rejects.toThrow(
+    "Codex does not report prices"
+  );
+  expect(mocks.options).not.toHaveBeenCalled();
+  const result = await explore(undefined, args);
+  expect(result.stop).toBe("completed");
+  expect(await new FileRunStore(root).readEvents(result.runId)).toContainEqual(
+    expect.objectContaining({ kind: "usage", costUnknown: true })
+  );
+});
+
+it("stops with a pricing error if a capped runtime unexpectedly omits usage cost", async () => {
+  await expect(
+    explore(undefined, {
+      ...options(),
+      modelAccess: "env",
+      usd: 0.1,
+      runtime: runtime(async function* () {
+        yield { kind: "usage", inputTokens: 1, outputTokens: 2 };
+        yield { kind: "turn_end", reason: "done" };
+      }),
+    })
+  ).rejects.toThrow("cannot enforce its USD budget");
+  expect((await new FileRunStore(root).listRuns())[0]?.exploration?.stop).toBe("error");
+});

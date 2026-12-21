@@ -75,6 +75,30 @@ function gate() {
 }
 
 describe("tool gateway", () => {
+  it("delivers a pending navigation notice once, after conductor evidence and a failed actor call", async () => {
+    const { gateway, adapter, session } = fixture();
+    const take = vi.fn<() => string | undefined>().mockReturnValueOnce("QA blocked a navigation.");
+    adapter.views.observe = async () => ({ ...observation(), takeNavigationNotice: take });
+    gateway.setStep({ actor: "alice", step: "login", level: "semantic" });
+    await gateway.captureEvidence(
+      { actor: "alice", step: "login" },
+      { signal: new AbortController().signal, emit: session.emit }
+    );
+    adapter.views.text = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("Unavailable"))
+      .mockResolvedValue("Ready");
+    expect(await gateway.call(session, "view_text", { view: "a" })).toMatchObject({ ok: false });
+    expect(take).not.toHaveBeenCalled();
+    expect(await gateway.call(session, "view_text", { view: "a" })).toMatchObject({
+      ok: true,
+      data: { navigationNotice: "QA blocked a navigation." },
+    });
+    expect(await gateway.call(session, "view_text", { view: "a" })).not.toHaveProperty(
+      "data.navigationNotice"
+    );
+  });
+
   it("resizes the exact saved raster, keeps pixels unmasked, and records missing images", async () => {
     const { gateway, adapter, events } = fixture();
     const pixels = await sharp({

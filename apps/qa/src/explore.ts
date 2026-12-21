@@ -1,4 +1,6 @@
 import { readModelEnv, resolveRunModel } from "./run-model";
+import { modelIdSchema } from "@corvo/qa-engine/model-settings";
+import { readConsumerManifest } from "./hooks/consumer";
 import { scanRunArtifacts } from "./artifact-scan";
 import { randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
@@ -12,6 +14,7 @@ import {
   loadProviderRegistry,
   SecretRedactor,
   measureUsage,
+  privateEnvSecrets,
   exploreFindings,
   hostMatches,
   isProtectedTarget,
@@ -44,7 +47,7 @@ const charterSchema = z.strictObject({
   minutes: z.number().positive().max(60).default(5),
   steps: z.number().int().min(1).max(256).default(24),
   usd: z.number().positive().finite().optional(),
-  model: z.string().trim().min(1).optional(),
+  model: z.string().trim().pipe(modelIdSchema).optional(),
   readOnly: z.boolean().default(false),
 });
 export type ExploreOptions = {
@@ -178,13 +181,14 @@ export async function explore(path: string | undefined, options: ExploreOptions 
       charter.hosts.some((host) => !target.allow.some((pattern) => hostMatches(pattern, host))))
   )
     throw new Error("Charter hosts must narrow the target allow list and include the start host");
+  const localEnv = await readLocalEnv(root).catch((error) => {
+    if (hasCode(error.cause, "ENOENT")) return {};
+    throw error;
+  });
   const access = target.access
     ? resolveAccessBinding(providers, target.access, charter.target, target.url, {
         ...process.env,
-        ...(await readLocalEnv(root).catch((error) => {
-          if (hasCode(error.cause, "ENOENT")) return {};
-          throw error;
-        })),
+        ...localEnv,
       })
     : undefined;
   const personas = await loadPersonas(root, [charter.persona]);
@@ -203,13 +207,18 @@ export async function explore(path: string | undefined, options: ExploreOptions 
     config.defaults?.modelSettings,
     env,
     {
-      model: charter.model,
+      model: options.runtime ? undefined : charter.model,
       modelAccess: z.enum(["env", "login"]).optional().parse(options.modelAccess),
     },
     !!options.runtime,
     join(root, ".env")
   );
-  const { runtimeId, modelAccess, model } = selection;
+  const { runtimeId, modelAccess } = selection;
+  const model = charter.model ?? selection.model;
+  if (charter.usd !== undefined && (runtimeId === "codex" || options.runtime?.id === "codex"))
+    throw new Error(
+      "Codex does not report prices or enforce a USD budget. Remove --usd or select a metered Claude runtime."
+    );
   if (!options.runtime && runtimeId === "codex" && modelAccess === "login" && model)
     await validateCodexSubscriptionModels(new Map([[model, "Exploration actor"]]));
   const modelCredentials =
@@ -220,14 +229,14 @@ export async function explore(path: string | undefined, options: ExploreOptions 
           env: { CLAUDE_CODE_OAUTH_TOKEN: process.env.CLAUDE_CODE_OAUTH_TOKEN },
         }
       : undefined);
-  if (charter.usd && runtimeId === "codex" && !options.runtime)
-    console.warn(
-      "Codex does not enforce a per-session dollar cap. Only reported usage can be checked."
-    );
   if (charter.usd && modelAccess !== "env")
     throw new Error("A dollar budget requires --model-access env");
   const redactor = new SecretRedactor();
-  redactor.add([...(access?.secrets ?? []), ...Object.values(modelCredentials?.env ?? {})]);
+  redactor.add([
+    ...privateEnvSecrets(localEnv, readConsumerManifest(root)?.publicEnv),
+    ...(access?.secrets ?? []),
+    ...Object.values(modelCredentials?.env ?? {}),
+  ]);
   const executor = new LocalHostExecutor({
     redactions: access?.secrets,
     page: {
@@ -355,8 +364,12 @@ export async function explore(path: string | undefined, options: ExploreOptions 
           seq: 0,
           t: 0,
         });
+        if (charter.usd !== undefined && measured.costUnknown)
+          throw new Error(
+            "The runtime did not report a price. Exploration cannot enforce its USD budget."
+          );
         spent += measured.costUsd ?? 0;
-        return charter.usd !== undefined && (spent >= charter.usd || !!measured.costUnknown);
+        return charter.usd !== undefined && spent >= charter.usd;
       }
     );
     signal.throwIfAborted();

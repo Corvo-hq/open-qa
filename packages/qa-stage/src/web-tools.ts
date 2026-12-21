@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { replayLocator, verifyReplayCrop } from "./page-replay";
 import { pixelCoordinates, movePointer, pixelTarget, saveTargetCrop } from "./page-pixels";
@@ -116,7 +116,8 @@ export async function describeTarget(
 }
 
 const browserErrors: Record<string, string> = {
-  url_forbidden: "Navigation was blocked by the QA target policy",
+  url_forbidden:
+    "Navigation was blocked by the QA target policy. The page may be incomplete. Use web_goto to reopen it.",
   stale_ref: "Element ref is no longer available; read a new snapshot",
   timeout: "Browser action timed out",
   canceled: "Browser action canceled",
@@ -195,7 +196,7 @@ export function webTools(views: PageViews, fallback?: PixelFallback): ToolComman
       const operationId = randomUUID();
       const startedMs = diagnostics.elapsed();
       const page = views.entry(context.view!, context.actor).page;
-      const pagePathHash = createHash("sha256").update(new URL(page.url()).pathname).digest("hex");
+      const pagePathHash = views.pagePathHash(page.url());
       const safeUrl = diagnosticUrl(page.url());
       const pagePath = URL.canParse(safeUrl) ? new URL(safeUrl).pathname : "/";
       const deniedBefore = deniedNavigations(page);

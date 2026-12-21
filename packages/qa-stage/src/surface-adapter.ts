@@ -16,7 +16,8 @@ export interface ToolImage {
   mimeType: "image/png" | "image/jpeg" | "image/webp";
 }
 export interface ViewObservation {
-  navigationNotice?: string;
+  /** Called only when returning an observation to an actor. */
+  takeNavigationNotice?(): string | undefined;
   shot: string;
   // The exact raster saved at shot, for conductor-only model evidence.
   pixels?: Uint8Array;

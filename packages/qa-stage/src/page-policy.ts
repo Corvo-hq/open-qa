@@ -92,7 +92,10 @@ export function notePopup(page: Page) {
 }
 function denyNavigation(page: Page) {
   denied.set(page, deniedNavigations(page) + 1);
-  notices.set(page, "url_forbidden: QA blocked a navigation.");
+  notices.set(
+    page,
+    "url_forbidden: QA blocked a navigation. The page may be incomplete. Use web_goto to reopen it."
+  );
 }
 export function takeNavigationNotice(page: Page) {
   const notice = notices.get(page);
