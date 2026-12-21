@@ -38,6 +38,7 @@ import {
   type ConductorDeps,
   type QaConfig,
   type ExecutionObservation,
+  type ProviderRegistry,
 } from "@corvo/qa-engine";
 import { ClaudeCodeRuntime, CodexRuntime, PiRuntime } from "@corvo/qa-agents";
 import { FileReplayCache, FileRunStore, FixedLeasePool, LocalCredentialResolver } from "./adapters";
@@ -134,6 +135,8 @@ export interface EngineOptions extends EngineAdapters {
   replay?: "off";
   heal?: QaConfig["heal"];
   principalId?: string;
+  // Registry the plan was compiled with, for program steps on custom surfaces and tools.
+  providers?: ProviderRegistry;
 }
 
 export const PUBLIC_ENV_KEYS = new Set([
@@ -442,6 +445,7 @@ export function createEngine(options: EngineOptions) {
     healModel: options.heal?.model,
     healModelAccess: healRuntime.id === "pi" ? "env" : modelAccess,
     principalId: options.principalId,
+    providers: options.providers,
     store: classifying?.store ?? store,
     onCleanup: options.onCleanup,
     judge:

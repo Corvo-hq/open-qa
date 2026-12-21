@@ -288,6 +288,7 @@ export function createJobExecution(deps: WorkerExecution) {
         },
         batchId: job.batchId,
         principalId: job.createdBy,
+        providers,
         executor,
         redactor,
         credentials,

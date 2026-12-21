@@ -1,9 +1,12 @@
-import { expect, expectTypeOf, it, vi } from "vitest";
+import { describe, expect, expectTypeOf, it, vi } from "vitest";
 import * as compiler from "./compile";
 import { compile } from "./compile";
 import { runFlow, type ConductorDeps } from "./conductor";
-import { defineFlow, parseFlow } from "./flow";
+import { defineFlow, parseFlow, type FlowInput } from "./flow";
 import { LaneScheduler } from "./lane-scheduler";
+import type { ProgramContext } from "./program-flow";
+import { ProviderRegistry } from "./providers";
+import type { ReplayCache, ReplayCacheKey } from "./replay-cache";
 import {
   FakeClock,
   FakeExecutor,
@@ -13,9 +16,9 @@ import {
   ScriptedRuntime,
 } from "./testing";
 
-function fixture(passed = true) {
+function fixture(passed = true, expects = 1) {
   const clock = new FakeClock();
-  const stage = new FakeStage(clock, [{ passed, evidence: {} }]);
+  const stage = new FakeStage(clock, Array(expects).fill({ passed, evidence: {} }));
   const store = new MemoryRunStore();
   const runtime = new ScriptedRuntime([[{ kind: "turn_end", reason: "done" }]]);
   let id = 0;
@@ -480,4 +483,94 @@ it("observes unawaited queued failures without dispatching more tools", async ()
     f.store.getRun(result.runId)!.events.filter((event) => event.kind === "step_started")
   ).toHaveLength(1);
   expect(f.stage.flushRequests).toHaveLength(1);
+});
+
+describe("program step context", () => {
+  const base = {
+    key: "program.context",
+    name: "Program context",
+    story: "Program steps compile with the plan they belong to",
+    actors: { alice: { views: ["web"] } },
+    views: { web: { surface: "web" } },
+  } satisfies Partial<FlowInput>;
+  const check = { "web.visible": { text: "Ready" } };
+  const suite = (text: string) => ({ acceptance: [{ id: "ready", text }] });
+  const variants: [string, Partial<FlowInput>, unknown][] = [
+    ["defaults", {}, {}],
+    ["a version bump", { version: 2 }, {}],
+    ["flow-level invariants", { expect_always: [{ "web.visible": { text: "Header" } }] }, {}],
+    ["covered acceptance criteria", { covers: ["ready"] }, suite("Ready is visible.")],
+    ["traceability", { traceability: { caseId: "CASE-1" } }, {}],
+  ];
+
+  async function programStepHashes(flow: Partial<FlowInput>, suite: unknown) {
+    const f = fixture(true, 4);
+    const keys: ReplayCacheKey[] = [];
+    f.deps.replayCache = {
+      append: vi.fn(),
+      latest: vi.fn(async () => undefined),
+      history: vi.fn(async () => []),
+      pending: vi.fn(async (key?: ReplayCacheKey) => {
+        keys.push(key!);
+        return [];
+      }),
+    } satisfies ReplayCache;
+    const plan = compile(
+      parseFlow(
+        {
+          ...base,
+          ...flow,
+          async run({ expect }: ProgramContext) {
+            await expect.web.visible(check["web.visible"]);
+          },
+        },
+        {},
+        suite
+      )
+    );
+    expect((await runFlow(plan, f.deps)).verdict).toBe("passed");
+    return keys.map((key) => key.stepHash);
+  }
+
+  it.each(variants)(
+    "hashes a program step like the equivalent YAML step under %s",
+    async (_, flow, suite) => {
+      const yaml = compile(
+        parseFlow({ ...base, ...flow, steps: [{ actor: "alice", expect: [check] }] }, {}, suite)
+      );
+      expect(await programStepHashes(flow, suite)).toEqual([yaml.lanes[0]!.steps[0]!.stepHash]);
+    }
+  );
+
+  it("changes program step replay keys when the flow version changes", async () => {
+    const [v1] = await programStepHashes({ version: 1 }, {});
+    const [v2] = await programStepHashes({ version: 2 }, {});
+    expect(v1).toBeDefined();
+    expect(v2).not.toBe(v1);
+  });
+
+  it("compiles program steps on custom provider surfaces with the run's registry", async () => {
+    const providers = new ProviderRegistry().register({
+      apiVersion: 1,
+      id: "kiosk-provider",
+      version: "1.0.0",
+      surfaces: [{ id: "kiosk", placements: ["local-host"] }],
+      stage: () => [],
+    });
+    const f = fixture();
+    const flow = {
+      ...base,
+      views: { web: { surface: "kiosk" } },
+      async run({ alice }: ProgramContext) {
+        await alice.do("Check in at the kiosk");
+        await alice.tool("view_list", {});
+      },
+    };
+    const plan = compile(parseFlow(flow, {}, {}, providers), undefined, { providers });
+    const result = await runFlow(plan, { ...f.deps, providers });
+    expect(result.verdict).toBe("passed");
+    expect(f.stage.openRequests).toMatchObject([{ type: "provider", surface: "kiosk" }]);
+    expect(f.runtime.sessions[0]!.instructions[0]).toContain("Check in at the kiosk");
+    expect(f.stage.toolRequests).toHaveLength(1);
+  });
 });
