@@ -194,7 +194,7 @@ try {
     "missing duration stays Not recorded",
     await page
       .locator('[data-run-id="run-06"]')
-      .getByText("Not recorded", { exact: true })
+      .getByRole("cell", { name: "Not recorded", exact: true })
       .isVisible()
   );
   check(
