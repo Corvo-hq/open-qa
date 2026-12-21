@@ -1720,3 +1720,202 @@ it("identifies the flow missing its provider's default key in a suite", async ()
     "Flow local.smoke: Missing openai API key. Set OPENAI_API_KEY"
   );
 });
+
+it("keeps the upstream key out of the agent process, output and run data in hard budget mode", async () => {
+  const root = await fixture();
+  const key = "sk-ant-api03-budget-synthetic-key";
+  const record = join(root, "child.jsonl");
+  const binary = join(root, "fake-agent.mjs");
+  const file = join(root, "test.flow.yaml");
+  await appendFile(
+    file,
+    "budget: { usd: 0.01, enforcement: hard }\nmodelSettings: {provider: anthropic, model: sonnet, auth: api-key}\n"
+  );
+  vi.stubEnv("ANTHROPIC_API_KEY", key);
+  vi.stubEnv(
+    "QA_BUDGET_PRICES",
+    JSON.stringify([
+      {
+        provider: "anthropic",
+        model: "sonnet",
+        max_input_tokens: 8,
+        max_output_tokens: 8,
+        input_cost_per_token: 0.001,
+        output_cost_per_token: 0.001,
+        cache_read_input_token_cost: 0,
+        cache_creation_input_token_cost: 0,
+      },
+    ])
+  );
+  const calls: string[] = [];
+  const provider = createServer((req, res) => {
+    calls.push(req.url!);
+    if (req.headers["x-api-key"] !== key) return void res.writeHead(401).end();
+    res.end(
+      JSON.stringify({ usage: { input_tokens: 2, output_tokens: 1 }, stop_reason: "end_turn" })
+    );
+  });
+  await new Promise<void>((resolve) => provider.listen(0, "127.0.0.1", resolve));
+  const base = `http://127.0.0.1:${(provider.address() as { port: number }).port}`;
+  vi.stubEnv("ANTHROPIC_BASE_URL", base);
+  await writeFile(
+    binary,
+    `#!${process.execPath}
+import { appendFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+for await (const line of createInterface({input:process.stdin})) {
+  if (JSON.parse(line).type !== "user") continue;
+  appendFileSync(${JSON.stringify(record)},JSON.stringify({env:process.env,argv:process.argv})+'\\n');
+  const response = await fetch(process.env.ANTHROPIC_BASE_URL + "/v1/messages",{method:"POST",headers:{"x-api-key":process.env.ANTHROPIC_API_KEY},body:JSON.stringify({model:"sonnet",messages:[],max_tokens:8})});
+  console.log(JSON.stringify({type:"system",subtype:"init",tools:["mcp__qa__read_screen","mcp__qa__step_blocked","mcp__qa__wait"],mcp_servers:[{name:"qa",status:"connected"}]}));
+  console.log(JSON.stringify({type:"result",subtype:response.ok?"success":"error_during_execution",is_error:!response.ok}));
+}`,
+    { mode: 0o700 }
+  );
+  const lines: string[] = [];
+  try {
+    const { ClaudeCodeRuntime } = await import("@corvo/qa-agents");
+    expect(
+      await runCommand(
+        file,
+        { root, retries: 0 },
+        {
+          runtime: new ClaudeCodeRuntime({ command: binary }),
+          executor: new FakeExecutor(),
+          connectStage: () => new FakeStage(undefined, [{ passed: true, evidence: {} }]),
+          output: (line) => lines.push(line),
+        }
+      )
+    ).toBe(0);
+    const child = await readFile(record, "utf8");
+    expect(child).not.toContain(key);
+    expect(JSON.parse(child.trim()).env.ANTHROPIC_BASE_URL).not.toBe(base);
+    expect(calls).toEqual(["/v1/messages"]);
+    const store = new FileRunStore(root);
+    const [run] = await store.listRuns();
+    expect(run.run.metadata?.modelBudget).toEqual({
+      limitUsd: 0.01,
+      spentUsd: 0.003,
+      reservedUsd: 0,
+      blockedRequests: 0,
+    });
+    expect(lines.join("\n")).toContain("blocked requests 0");
+    expect(JSON.stringify([lines, run, await store.readEvents(run.run.id)])).not.toContain(key);
+  } finally {
+    provider.closeAllConnections();
+    await new Promise<void>((resolve) => provider.close(() => resolve()));
+  }
+});
+
+it("explains subscription billing and rejects a hard USD limit before provisioning", async () => {
+  const root = await fixture();
+  await appendFile(join(root, "test.flow.yaml"), "budget: { usd: 0.01, enforcement: hard }\n");
+  const executor = new FakeExecutor();
+  const lines: string[] = [];
+  await expect(
+    runCommand(
+      root,
+      { root, retries: 0, modelAccess: "login" },
+      { executor, output: (line) => lines.push(line) }
+    )
+  ).rejects.toThrow(/does not apply to subscription/);
+  expect(executor.handles).toHaveLength(0);
+  expect(lines.join("\n")).toContain("does not apply to subscription");
+});
+
+it.each([true, false])(
+  "shares actor spend with independent evaluations and preserves the verdict (expectation passed=%s)",
+  async (passed) => {
+    const root = await fixture();
+    const file = join(root, "test.flow.yaml");
+    await writeFile(
+      file,
+      (await readFile(file, "utf8")).replace(
+        "    expect:",
+        "    judge: The page is ready\n    expect:"
+      ) +
+        "budget: { usd: 0.01, enforcement: hard }\nmodelSettings: {provider: anthropic, model: sonnet, auth: api-key}\n"
+    );
+    vi.stubEnv("ANTHROPIC_API_KEY", "synthetic-budget-upstream");
+    vi.stubEnv(
+      "QA_BUDGET_PRICES",
+      JSON.stringify([
+        {
+          provider: "anthropic",
+          model: "sonnet",
+          max_input_tokens: 8,
+          max_output_tokens: 8,
+          input_cost_per_token: 0.001,
+          output_cost_per_token: 0.001,
+          cache_read_input_token_cost: 0,
+          cache_creation_input_token_cost: 0,
+        },
+      ])
+    );
+    const calls: string[] = [];
+    const provider = createServer((req, res) => {
+      calls.push(req.url!);
+      res.end(JSON.stringify({ usage: { input_tokens: 8, output_tokens: 2 } }));
+    });
+    await new Promise<void>((resolve) => provider.listen(0, "127.0.0.1", resolve));
+    vi.stubEnv(
+      "ANTHROPIC_BASE_URL",
+      `http://127.0.0.1:${(provider.address() as { port: number }).port}`
+    );
+    const scripted = new ScriptedRuntime([[{ kind: "turn_end", reason: "done" }]]);
+    const roles: string[] = [];
+    const runtime: AgentRuntime = {
+      id: "claude-code",
+      async start(start, signal) {
+        roles.push(start.actor);
+        if (start.access?.mode !== "env") throw new Error("Test requires an explicit credential");
+        const { ANTHROPIC_BASE_URL: base, ANTHROPIC_API_KEY: token } = start.access.env;
+        const res = await fetch(base + "/v1/messages", {
+          method: "POST",
+          headers: { "x-api-key": token },
+          body: JSON.stringify({ model: "sonnet", max_tokens: 8, messages: [] }),
+          signal,
+        });
+        if (!res.ok) throw new Error("Model denied");
+        return scripted.start(start, signal);
+      },
+    };
+    try {
+      await runCommand(
+        file,
+        { root, retries: 0 },
+        {
+          executor: new FakeExecutor(),
+          runtime,
+          connectStage: () =>
+            Object.assign(new FakeStage(undefined, [{ passed, evidence: {} }]), {
+              captureEvidence: async () => ({
+                views: [{ view: "web", text: "Ready", truncated: false, unavailable: false }],
+              }),
+            }),
+          output: () => {},
+        }
+      );
+      const store = new FileRunStore(root);
+      const [run] = await store.listRuns();
+      expect(run.result?.verdict).toBe(passed ? "inconclusive" : "failed");
+      const events = await store.readEvents(run.run.id);
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          kind: "reviewer_result",
+          result: expect.objectContaining({ status: "incomplete" }),
+        })
+      );
+      if (passed) expect(roles).toContain("judge");
+      expect(roles).toContain("reviewer");
+      expect(calls).toEqual(["/v1/messages"]);
+      expect(run.run.metadata?.modelBudget).toMatchObject({
+        spentUsd: 0.01,
+        blockedRequests: roles.length - 1,
+      });
+    } finally {
+      provider.closeAllConnections();
+      await new Promise<void>((resolve) => provider.close(() => resolve()));
+    }
+  }
+);

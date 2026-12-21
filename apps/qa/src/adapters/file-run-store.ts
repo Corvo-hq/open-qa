@@ -11,6 +11,7 @@ import {
   readExecutionSnapshot,
   loadClassificationRegistry,
   type FinishRun,
+  type ModelBudgetSummary,
   type ProjectClassificationRegistry,
   type RunStore,
 } from "@corvo/qa-engine";
@@ -177,6 +178,14 @@ export class FileRunStore implements RunStore {
       );
       if (attemptAudit) stored.run.metadata = { ...stored.run.metadata, attemptAudit };
       await this.save(runId, runSchema.parse({ ...stored, result: outcome, findings }));
+    });
+  }
+
+  async recordBudget(runId: string, summary: ModelBudgetSummary) {
+    await withRunLock(this.qaRoot, runId, async () => {
+      const stored = await this.requireRun(runId);
+      stored.run.metadata = { ...stored.run.metadata, modelBudget: { ...summary } };
+      await this.save(runId, stored);
     });
   }
 

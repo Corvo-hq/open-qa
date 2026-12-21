@@ -29,9 +29,14 @@ export async function sourceVersions(root: string): Promise<ExecutionSnapshot["v
   let commit: string | null = null;
   let dirty: boolean | null = null;
   try {
-    const revision = await execute("git", ["rev-parse", "HEAD"], { cwd: root, timeout: 3000 });
+    const revision = await execute("git", ["rev-parse", "HEAD"], {
+      cwd: root,
+      env: { PATH: process.env.PATH },
+      timeout: 3000,
+    });
     const status = await execute("git", ["status", "--porcelain", "--untracked-files=normal"], {
       cwd: root,
+      env: { PATH: process.env.PATH },
       timeout: 3000,
     });
     commit = /^[a-f0-9]{40,64}$/.test(revision.stdout.trim()) ? revision.stdout.trim() : null;

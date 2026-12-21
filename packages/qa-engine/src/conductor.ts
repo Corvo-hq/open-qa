@@ -120,6 +120,11 @@ const PROGRESS = new Set<RunEventInput["type"]>([
 ]);
 
 export interface ConductorDeps {
+  withHardBudget?(
+    runId: string,
+    usd: number,
+    run: () => Promise<AttemptRecord>
+  ): Promise<AttemptRecord>;
   billing?: "metered" | "subscription";
   healBilling?: "metered" | "subscription";
   judge?: Judge;
@@ -213,7 +218,12 @@ export async function runFlow(
   const runs: AttemptRecord[] = [];
   while (state.phase !== "finished") {
     const attempt = new Attempt(plan, lanes, deps, state, runs.at(-1)?.runId);
-    const record = await attempt.run(signal);
+    let record: AttemptRecord;
+    if (plan.budget?.enforcement === "hard") {
+      if (!deps.withHardBudget || plan.budget.usd === undefined)
+        throw new Error("Hard budget requires budget.usd and a supported local API key runtime");
+      record = await deps.withHardBudget(attempt.runId, plan.budget.usd, () => attempt.run(signal));
+    } else record = await attempt.run(signal);
     runs.push(record);
     state = attempt.state;
   }
@@ -271,7 +281,7 @@ function leaseFailure(error: unknown): LeaseFailure {
 
 class Attempt {
   state: RunState;
-  private readonly runId: string;
+  readonly runId: string;
   private readonly marker: string;
   private leaseTimer?: ReturnType<typeof setTimeout>;
   private infrastructureFailure?: AttemptRecord["infrastructureFailure"];
@@ -527,7 +537,7 @@ class Attempt {
       ...(step && { step }),
       ...measured,
     });
-    const limit = this.plan.budget?.usd;
+    const limit = this.plan.budget?.enforcement === "hard" ? undefined : this.plan.budget?.usd;
     if (limit !== undefined && this.usage.costUsd !== undefined && this.usage.costUsd >= limit)
       this.interrupt(new Interrupt("budget", `Run exceeded its budget of $${limit}`));
   }
@@ -1500,7 +1510,10 @@ class Attempt {
       qaMd: this.deps.brief.qaMd,
       personas: this.deps.brief.personas,
     });
-    const limit = this.deps.billing === "metered" ? this.plan.budget?.usd : undefined;
+    const limit =
+      this.plan.budget?.enforcement !== "hard" && this.deps.billing === "metered"
+        ? this.plan.budget?.usd
+        : undefined;
     const maxBudgetUsd = limit === undefined ? undefined : limit - (this.usage.costUsd ?? 0);
     if (maxBudgetUsd !== undefined && maxBudgetUsd <= 0) {
       this.interrupt(new Interrupt("budget", `Run exceeded its budget of $${limit}`));

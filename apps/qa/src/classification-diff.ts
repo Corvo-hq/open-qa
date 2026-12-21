@@ -35,7 +35,14 @@ export async function scopedClassificationDiff(options: {
   if (!files?.length || files.length > 64 || !files.every(safeClassificationSource)) return null;
   const paths = [...new Set(files)].map((file) => `:(top,literal)${file}`);
   const git = async (args: string[]) =>
-    (await execute("git", args, { cwd: options.root, timeout: 5000, maxBuffer: 128_000 })).stdout;
+    (
+      await execute("git", args, {
+        cwd: options.root,
+        env: { PATH: process.env.PATH },
+        timeout: 5000,
+        maxBuffer: 128_000,
+      })
+    ).stdout;
   try {
     for (const revision of [options.baseline, options.current]) {
       const entries = (await git(["ls-tree", "-rz", revision, "--", ...paths]))

@@ -112,7 +112,7 @@ recursively and arrays replace completely (including `[]`). A flow with
 
 `config.yaml` also accepts top-level `judge: { confidenceThreshold, timeoutMs, model }`: threshold 0–1 (default 0.7), timeout 1–300000 ms (default 60000), and an optional team LiteLLM deployment alias (required for team calls). Local tool-free sessions use the role’s optional provider-specific override (for example, `localModel: { anthropic: opus, openai: gpt-5.6-sol }`) or the effective flow model. See [independent judge](manual.md#獨立-judge).
 
-`config.yaml` also accepts top-level `budgets` keyed by `T1`–`T4`, and `confirmAbove`. Resolve the effective tier from defaults → suite → flow first, then merge each budget field in ascending precedence: `budgets[resolvedTier]` → `defaults.budget` → suite `budget` → flow `budget`. An omitted limit is unrestricted. Every actions limit is a positive integer; minutes and usd are positive finite numbers. Subscription runs have no dollar amount and do not apply usd limits. USD limits stop work once reported spend reaches the limit. Overshoot depends on runtime reporting frequency; there is no 110% guarantee (H96=A). Pre-call hard limits are tracked separately in [#1266](../../../ARCHITECTURE.md).
+`config.yaml` also accepts top-level `budgets` keyed by `T1`–`T4`, and `confirmAbove`. Resolve the effective tier from defaults → suite → flow first, then merge each budget field in ascending precedence: `budgets[resolvedTier]` → `defaults.budget` → suite `budget` → flow `budget`. An omitted limit is unrestricted. Every actions limit is a positive integer; minutes and usd are positive finite numbers. Subscription runs have no dollar amount and do not apply usd limits. By default, USD limits stop work once reported spend reaches the limit. Overshoot depends on runtime reporting frequency. For local API keys, see [per-attempt pre-call enforcement](#per-attempt-usd-hard-limit-local-api-keys).
 
 `confirmAbove` uses the same positive field constraints, with omitted fields defaulting to 500 actions, 30 minutes and USD 5. It controls CLI estimate confirmation, separately from run limits. Both local and remote CLI read it from `--root` (default `.qa`); remote still executes published flows. Estimates exclude budget-interrupted attempts.
 
@@ -550,3 +550,48 @@ Gateway deployment aliases remain in `judge.model`, `reviewer.model`, and `class
 Local defaults apply to CLI and Studio runs. Queued server runs use the operator's credential resolver and team gateway configuration.
 
 Inline credential detection recognizes provider prefixes and opaque legacy `sk-` keys with at least 32 payload characters. Short gateway credentials must also come from the environment. Their registered values are masked during runs.
+
+### Per-attempt USD hard limit (local API keys)
+
+Set `budget: { usd: 2, enforcement: hard }` to reserve funds before sending model requests. Omit
+`enforcement` or select `reported` for the existing stop-on-reported-spend behavior. A retry starts
+a new attempt with its own limit. Actor lanes, judge, reviewer batches, classifier (including
+post-retry classification) and heal share the original attempt's allowance. Use API key authentication
+and local host placement. Hard mode rejects subscription runs before model execution. Subscription
+usage has no per-call USD charge.
+
+Set `QA_BUDGET_PRICES` in the process environment or the private project `.env`. It is a JSON array.
+This synthetic example illustrates the format for a gateway with an enforced input ceiling of
+4096 tokens. Supply the exact model ID **sent over HTTP** and replace every number with values
+verified for your provider, deployment, cache policy and context tier.
+
+```dotenv
+QA_BUDGET_PRICES='[{"provider":"openai","model":"fixture","max_input_tokens":4096,"max_output_tokens":512,"input_cost_per_token":0.000002,"output_cost_per_token":0.00001,"cache_read_input_token_cost":0.000001,"cache_creation_input_token_cost":0}]'
+```
+
+For an OpenAI-compatible gateway exposing `model/info`, replace the four rate fields with
+`"pricing":"gateway"` to reuse the Pi adapter’s price snapshot. The exact alias must have
+unambiguous flat prices, including explicit cache rates. Supply the provider limits in either mode.
+
+Rates use the gateway pricing field names, in USD per token at nanodollar precision. The four rates
+must cover every permitted request to this deployment. Reserve the provider's **entire enforced
+billable input maximum** at the most expensive input rate, including cached tokens, tool definitions,
+images and protocol overhead. A typical or desired prompt size is unsafe. This conservative
+reservation can reject a short prompt. The proxy reduces the output limit to fit the unreserved
+balance and rejects the request if even one output token cannot fit. Update the configuration
+when pricing, model limits or routes change. Tiered prices, variable surcharges, hosted tools,
+priority processing, batch, audio and background jobs are outside this contract. Only use a
+gateway with a fixed flat token tariff, a single model execution per request and enforced token
+limits. Incorrect tariff or routing data invalidates the dollar guarantee.
+
+The host routes Messages, Responses and Chat Completions over HTTP or SSE. The private upstream key
+stays with the host. Children receive an attempt-scoped loopback URL and credential. Set
+`ANTHROPIC_BASE_URL` (base before `/v1/messages`) or `OPENAI_BASE_URL` (usually ending in `/v1`)
+for a trusted gateway. Unknown models and unsupported request parameters fail closed. The credential expires after one hour or when the host closes the proxy, whichever comes first. This limit covers framework model traffic on the trusted host;
+consumer hook code and external tools with independent credentials have their own billing.
+
+The CLI and `run.json` (`run.metadata.modelBudget`) show the limit, settled spend, outstanding
+reservations and number of denials for insufficient funds. Settled spend uses a final gateway charge
+when provided (rounded up to the nearest nanodollar), otherwise terminal provider usage and the configured rates. Failed requests, disconnects and streams without complete usage can leave
+funds reserved. A cancellation may still incur charges. Compare unresolved reservations with the
+provider invoice. If the host dies before saving its final report, the final figures may be missing.

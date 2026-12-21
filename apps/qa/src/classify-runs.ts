@@ -35,13 +35,21 @@ export async function lastPassedDiff(options: {
     if (!options.sourceFiles?.length)
       return unavailable("No trusted classifier.sourceFiles configured");
     const current = (
-      await execute("git", ["rev-parse", "HEAD"], { cwd: options.root, timeout: 3000 })
+      await execute("git", ["rev-parse", "HEAD"], {
+        cwd: options.root,
+        env: { PATH: process.env.PATH },
+        timeout: 3000,
+      })
     ).stdout.trim();
     if (!/^[a-f0-9]{40,64}$/.test(current) || (options.revision && current !== options.revision))
       return unavailable("Checkout HEAD does not match the declared target revision");
     if (
       (
-        await execute("git", ["status", "--porcelain"], { cwd: options.root, timeout: 3000 })
+        await execute("git", ["status", "--porcelain"], {
+          cwd: options.root,
+          env: { PATH: process.env.PATH },
+          timeout: 3000,
+        })
       ).stdout.trim()
     )
       return unavailable("Checkout is dirty; classification requires committed source files");
@@ -96,6 +104,7 @@ export class ClassifyingRuns {
       store: RunStore;
       classifications: ClassificationStore;
       classifier: Classifier;
+      classifierForAttempt?: (id: string, classifier: Classifier) => Classifier;
       scope?: ProjectClassificationRegistry;
       redactor: SecretRedactor;
       diff: (flow: string) => Promise<string | null | { gitDiff: string | null; reason: string }>;
@@ -159,9 +168,12 @@ export class ClassifyingRuns {
         };
         const samples: Usage[] = [];
         const onUsage = (usage: Usage) => samples.push(this.options.redactor.json(usage));
+        const classifier =
+          this.options.classifierForAttempt?.(run.runId, this.options.classifier) ??
+          this.options.classifier;
         let classification = await classifyFailure(
           context,
-          this.options.classifier,
+          classifier,
           signal,
           this.options.scope,
           onUsage
@@ -175,7 +187,7 @@ export class ClassifyingRuns {
               ...(typeof diff === "object" &&
                 diff !== null && { gitDiffUnavailableReason: diff.reason }),
             },
-            this.options.classifier,
+            classifier,
             signal,
             this.options.scope,
             onUsage

@@ -123,6 +123,7 @@ export async function prepareEnvironment(
     );
     if (login) await writeFile(join(home, "auth.json"), login.authJson, { mode: 0o600 });
     if (apiKey) env.OPENAI_API_KEY = apiKey;
+    const baseUrl = start.access?.mode === "env" && start.access.env.OPENAI_BASE_URL;
     const config = [
       `model = ${tomlString(model)}`,
       `web_search = "disabled"`,
@@ -133,7 +134,7 @@ export async function prepareEnvironment(
             'model_provider = "qa_openai"',
             "[model_providers.qa_openai]",
             'name = "OpenAI"',
-            'base_url = "https://api.openai.com/v1"',
+            `base_url = ${tomlString(baseUrl || "https://api.openai.com/v1")}`,
             'wire_api = "responses"',
             'env_key = "OPENAI_API_KEY"',
           ]

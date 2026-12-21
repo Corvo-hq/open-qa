@@ -47,7 +47,7 @@ function lockFile(file: FileHandle, waitSeconds?: number, signal?: AbortSignal):
     const child = spawn(
       "flock",
       ["-x", "-E", "75", ...(waitSeconds === undefined ? [] : ["-w", String(waitSeconds)]), "3"],
-      { stdio: ["ignore", "ignore", "ignore", file.fd], signal }
+      { stdio: ["ignore", "ignore", "ignore", file.fd], signal, env: { PATH: process.env.PATH } }
     );
     child.once("error", () =>
       reject(

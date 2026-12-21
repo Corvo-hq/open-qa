@@ -103,7 +103,10 @@ export function resolveRunModel(
       mode: "env",
       env: {
         ...(key ? { [canonical]: key } : token ? { ANTHROPIC_AUTH_TOKEN: token } : {}),
-        ...(gateway && env.ANTHROPIC_BASE_URL && { ANTHROPIC_BASE_URL: env.ANTHROPIC_BASE_URL }),
+        ...(provider === "anthropic" &&
+          env.ANTHROPIC_BASE_URL && { ANTHROPIC_BASE_URL: env.ANTHROPIC_BASE_URL }),
+        ...(provider === "openai" &&
+          env.OPENAI_BASE_URL && { OPENAI_BASE_URL: env.OPENAI_BASE_URL }),
       },
     };
   }
@@ -147,6 +150,8 @@ export function resolveRoleModels(
       mode: "env" as const,
       env: {
         ...(key && { [name]: key }),
+        ...(provider === "anthropic" &&
+          modelEnv.ANTHROPIC_BASE_URL && { ANTHROPIC_BASE_URL: modelEnv.ANTHROPIC_BASE_URL }),
         ...(provider === "openai" &&
           modelEnv.OPENAI_BASE_URL && { OPENAI_BASE_URL: modelEnv.OPENAI_BASE_URL }),
       },

@@ -8,6 +8,7 @@ import {
   selectAgentPlacement,
   type AgentPlacement,
   type ModelAccess,
+  type ModelBudgetSummary,
   SecretRedactor,
   ModelJudge,
   ModelReviewer,
@@ -55,6 +56,10 @@ import { E2bExecutor } from "./adapters/e2b-executor";
 import { createQaE2bClient, e2bConfig, type QaE2bClient } from "./adapters/e2b-client";
 import { systemSecretValues } from "./system-config";
 
+import { AsyncLocalStorage } from "node:async_hooks";
+import { tariffs } from "./model-budget/ledger";
+import { startBudgetProxy } from "./model-budget/proxy";
+
 export class FlowStatusWriteError extends Error {
   constructor(
     readonly result: Awaited<ReturnType<typeof runFlow>> & {
@@ -98,6 +103,8 @@ export interface EngineAdapters {
   connectStage?: (handle: StageHandle) => StageClient;
 }
 export interface EngineOptions extends EngineAdapters {
+  budgetPrices?: string;
+  onBudget?: (id: string, summary: ModelBudgetSummary) => void;
   billing?: "metered" | "subscription";
   runId?: string;
   // SHA-256 of the flow file, recorded with a draft's first run so accept can detect later edits.
@@ -191,6 +198,17 @@ export function createEngine(options: EngineOptions) {
     options.runtime ??
     (options.runtimeId === "codex" ? new CodexRuntime() : new ClaudeCodeRuntime());
   const provider = (options.runtimeId ?? runtime.id) === "codex" ? "openai" : "anthropic";
+  type Proxy = Awaited<ReturnType<typeof startBudgetProxy>>;
+  const account = new AsyncLocalStorage<Proxy>();
+  const accounts = new Map<string, Proxy>();
+  const createdBudgetRuns = new Set<string>();
+  let hardBudget = false;
+  const localAccess = (heal = false) => {
+    if (!hardBudget) return (heal && options.healCredentials) || options.modelCredentials;
+    const proxy = account.getStore();
+    if (!proxy) throw new Error("Attempt budget is unavailable");
+    return (heal && proxy.access[1]) || proxy.access[0];
+  };
   const credentials = options.credentials ?? new LocalCredentialResolver();
   const observation: ExecutionObservation = {
     runtime: null,
@@ -219,9 +237,9 @@ export function createEngine(options: EngineOptions) {
         actor: start.actor,
         access:
           runtime.id === "pi"
-            ? (options.healCredentials ?? options.modelCredentials)
+            ? localAccess(true)
             : modelAccess === "env"
-              ? options.modelCredentials
+              ? localAccess()
               : runtime.id !== "codex" && options.subscriptionToken
                 ? { mode: "env", env: { CLAUDE_CODE_OAUTH_TOKEN: options.subscriptionToken } }
                 : { mode: "inherit-login" },
@@ -285,6 +303,7 @@ export function createEngine(options: EngineOptions) {
       observation.credentialSource = null;
       observation.modelAccess = null;
       await physicalStore.createRun(run);
+      if (accounts.has(run.id)) createdBudgetRuns.add(run.id);
       captures.set(run.id, new AttemptAuditCapture());
       views.set(run.id, []);
     },
@@ -340,6 +359,15 @@ export function createEngine(options: EngineOptions) {
         classifications,
         scope,
         redactor,
+        classifierForAttempt: (id, classifier) => {
+          const proxy = accounts.get(id);
+          return proxy
+            ? {
+                version: classifier.version,
+                classify: (...args) => account.run(proxy, () => classifier.classify(...args)),
+              }
+            : classifier;
+        },
         classifier:
           options.classifier ??
           new ModelClassifier(
@@ -351,7 +379,9 @@ export function createEngine(options: EngineOptions) {
               model: options.classifierConfig?.model,
               localModel: options.classifierConfig?.localModel?.[provider] ?? options.model,
               subscriptionToken: options.subscriptionToken,
-              localAccess: modelAccess === "env" ? options.modelCredentials : undefined,
+              get localAccess() {
+                return modelAccess === "env" ? localAccess() : undefined;
+              },
               requireTeam: options.origin === "server",
             }),
             {
@@ -406,6 +436,32 @@ export function createEngine(options: EngineOptions) {
       : runtime);
   const deps: ConductorDeps = {
     billing: options.billing ?? (modelAccess === "env" ? "metered" : "subscription"),
+    withHardBudget: async (id, usd, run) => {
+      if (modelAccess !== "env")
+        throw new Error(
+          "A USD hard limit does not apply to subscription login. Select API key authentication for hard budgets."
+        );
+      const primary = options.modelCredentials;
+      if (
+        options.origin === "server" ||
+        options.placement === "e2b" ||
+        agentAt !== "host" ||
+        options.credentials ||
+        primary?.mode !== "env"
+      )
+        throw new Error("Hard budgets require local host agents with explicit API keys");
+      const heal = options.healCredentials;
+      if (heal && heal.mode !== "env")
+        throw new Error("Hard budgets require explicit API keys for heal");
+      const proxy = await startBudgetProxy(
+        usd,
+        tariffs(options.budgetPrices),
+        heal ? [primary, heal] : [primary]
+      );
+      accounts.set(id, proxy);
+      for (const access of proxy.access) redactor.add(modelSecrets(access));
+      return account.run(proxy, run);
+    },
     healBilling: healRuntime.id === "pi" ? "metered" : undefined,
     executor: {
       async provision(spec, signal) {
@@ -443,7 +499,9 @@ export function createEngine(options: EngineOptions) {
           model: options.judgeConfig?.model,
           localModel: options.judgeConfig?.localModel?.[provider] ?? options.model,
           subscriptionToken: options.subscriptionToken,
-          localAccess: modelAccess === "env" ? options.modelCredentials : undefined,
+          get localAccess() {
+            return modelAccess === "env" ? localAccess() : undefined;
+          },
           requireTeam: options.origin === "server",
         }),
         { ...options.judgeConfig, redactor }
@@ -461,7 +519,9 @@ export function createEngine(options: EngineOptions) {
           model: options.reviewerConfig?.model,
           localModel: options.reviewerConfig?.localModel?.[provider] ?? options.model,
           subscriptionToken: options.subscriptionToken,
-          localAccess: modelAccess === "env" ? options.modelCredentials : undefined,
+          get localAccess() {
+            return modelAccess === "env" ? localAccess() : undefined;
+          },
           requireTeam: options.origin === "server",
         }),
         { ...options.reviewerConfig, redactor }
@@ -517,8 +577,24 @@ export function createEngine(options: EngineOptions) {
   return {
     observation,
     run: async (plan: ExecutionPlan, signal?: AbortSignal) => {
-      const result = await runFlow(plan, deps, signal);
-      await classifying?.finish(plan.key, result, signal);
+      hardBudget = plan.budget?.enforcement === "hard";
+      let result: Awaited<ReturnType<typeof runFlow>>;
+      try {
+        result = await runFlow(plan, deps, signal);
+        await classifying?.finish(plan.key, result, signal);
+      } finally {
+        try {
+          await Promise.all([...accounts.values()].map((proxy) => proxy.close()));
+          for (const [id, proxy] of accounts) {
+            const summary = proxy.ledger.snapshot();
+            options.onBudget?.(id, summary);
+            if (createdBudgetRuns.has(id)) await physicalStore.recordBudget?.(id, summary);
+          }
+        } finally {
+          accounts.clear();
+          createdBudgetRuns.clear();
+        }
+      }
       const records = await Promise.all(
         result.runs.map((run) => classifications?.getClassification(run.runId))
       );

@@ -28,7 +28,7 @@ const keys = [
 
 /** Snapshot the configured gateway's prices once per session, never a bundled catalog. */
 export async function loadPiPrices(
-  start: AgentStartOptions,
+  start: Pick<AgentStartOptions, "access" | "model">,
   signal?: AbortSignal
 ): Promise<PiPriceSnapshot | undefined> {
   if (start.access?.mode !== "env") return;

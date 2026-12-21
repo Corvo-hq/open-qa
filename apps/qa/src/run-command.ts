@@ -396,6 +396,8 @@ export async function runCommand(
         );
       if (subscriptionToken && index === 1)
         output("Using CLAUDE_CODE_OAUTH_TOKEN for subscription login");
+      if (plan.budget?.usd !== undefined && modelAccess === "login")
+        output("A USD limit does not apply to subscription model calls.");
       const context = { runtime: runtimeId, modelAccess, agentAt } as const;
       const reporter = new TerminalReporter(plan, output);
       const redactor = new SecretRedactor();
@@ -470,6 +472,7 @@ export async function runCommand(
       };
       const finished: string[] = [];
       const runStore: RunStore = {
+        recordBudget: store.recordBudget?.bind(store),
         ...(store.listRuns && { listRuns: store.listRuns.bind(store) }),
         async recordClassifierUsage(id, samples) {
           await store.recordClassifierUsage?.(id, samples);
@@ -573,6 +576,12 @@ export async function runCommand(
         },
       };
       const engine = createEngine({
+        budgetPrices: modelEnv.QA_BUDGET_PRICES,
+        onBudget: (id, summary) => {
+          output(
+            `  ${id} · model budget $${summary.limitUsd} · spent $${summary.spentUsd} · reserved $${summary.reservedUsd} · blocked requests ${summary.blockedRequests}`
+          );
+        },
         runId: adapters.studio?.runId,
         batchId,
         heal: { ...config.heal, model: healModel },
