@@ -36,8 +36,9 @@ const PROTOCOL_FIELDS = new Map<string, ReadonlySet<string>>([
   ["layer", new Set(actionTargetSchema.options.map(({ shape }) => shape.layer.value))],
 ]);
 
-// V8 takes seconds on the first use of one alternation above roughly 50,000 characters,
-// which blocks the event loop past the stage's recording and keep-alive deadlines.
+// V8 can take seconds on the first use of one large alternation (measured from roughly 50,000
+// characters, depending on the forms), which blocks the event loop past the stage's recording
+// and keep-alive deadlines. Patterns stay well below that.
 const MAX_PATTERN_LENGTH = 16_000;
 
 // Replaces known secret values in everything the conductor persists. Adapters keep their own
