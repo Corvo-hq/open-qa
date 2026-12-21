@@ -121,14 +121,34 @@ function actionText(event: RunEvent, baseUrl: string, format: DraftFormat) {
   );
 }
 
-function evidenceRedactor(events: readonly RunEvent[], known?: SecretRedactor) {
+function evidenceRedactor(events: readonly RunEvent[], runId: string, known?: SecretRedactor) {
   const redactor = new SecretRedactor();
   const sensitiveValues = new Set(known?.values());
+  const otpDigits = new Set<string>();
+  let otp = "",
+    otpContext = "";
   // Older artifacts can echo form input in a later label or failure reason.
   // Only unnamed inputs use the length threshold; named credentials can be a single digit.
   for (const event of events) {
     if (event.kind !== "action") continue;
     const name = targetName(event);
+    const digit =
+      event.tool === "web_fill" &&
+      typeof event.args.value === "string" &&
+      /^\d$/.test(event.args.value) &&
+      /\botp\b|one[_ -]?time|verification[_ -]?code|[驗验][證证][碼码]/i.test(name)
+        ? event.args.value
+        : undefined;
+    const context = JSON.stringify([event.actor, event.view, event.step]);
+    if (!digit || context !== otpContext) {
+      if (otp) sensitiveValues.add(otp);
+      otp = "";
+    }
+    if (digit) {
+      otp += digit;
+      otpContext = context;
+      otpDigits.add(digit);
+    }
     const sensitiveInput = (value: string) =>
       name ? SecretRedactor.sensitiveField(name) : value.length >= 4;
     if (event.tool === "web_select" && Array.isArray(event.args.values))
@@ -137,6 +157,7 @@ function evidenceRedactor(events: readonly RunEvent[], known?: SecretRedactor) {
     for (const [key, value] of Object.entries(event.args)) {
       if (
         typeof value === "string" &&
+        !(digit && key === "value") &&
         (SecretRedactor.sensitiveField(key) ||
           (["web_fill", "screen_type"].includes(event.tool) &&
             ["value", "text"].includes(key) &&
@@ -145,8 +166,13 @@ function evidenceRedactor(events: readonly RunEvent[], known?: SecretRedactor) {
         sensitiveValues.add(value);
     }
   }
+  if (otp) sensitiveValues.add(otp);
   redactor.add(sensitiveValues);
-  return redactor;
+  // The run ID is structured metadata. Protect the complete code there; mask
+  // individual OTP field values as well in free-form evidence.
+  const sharedId = redactor.shareableText(runId);
+  redactor.add(otpDigits);
+  return { redactor, sharedId };
 }
 
 function recordedAssertions(
@@ -237,7 +263,11 @@ export function findingDraft(
 ) {
   if (run.secretScanFailed)
     throw new DraftUnavailable("Draft export blocked by the run secret scan");
-  const redactor = evidenceRedactor(run.projection.events, options.redactor);
+  const { redactor, sharedId } = evidenceRedactor(
+    run.projection.events,
+    run.run.id,
+    options.redactor
+  );
   const clean = (s: string) => redactor.shareableText(s);
   const finding = "finding" in selector ? run.findings[selector.finding - 1] : undefined;
   if (finding === null) throw new DraftUnavailable("Selected finding has invalid metadata");
@@ -403,6 +433,10 @@ export function findingDraft(
     "finding" in selector
       ? `finding:${run.run.id}:${selector.finding}`
       : `${run.run.id}/${lane}/${id}`;
+  const sharedRef =
+    "finding" in selector
+      ? `finding:${sharedId}:${selector.finding}`
+      : `${sharedId}/${clean(String(lane))}/${clean(id)}`;
   const issue = options.issueUrl ? sharedUrl(options.issueUrl, clean) : undefined;
   const title = (clean(finding?.title ?? "") || actual || "QA finding").slice(0, 160);
   const scanNote = run.shareable ? "" : "This run has no passing artifact scan.";
@@ -422,7 +456,7 @@ export function findingDraft(
     const flow = {
       key: "regression." + createHash("sha256").update(ref).digest("hex").slice(0, 16),
       name: title,
-      story: "Regression for " + clean(ref) + ". " + actual + (issue ? "\nIssue: " + issue : ""),
+      story: "Regression for " + sharedRef + ". " + actual + (issue ? "\nIssue: " + issue : ""),
       status: "draft",
       tier: "T4",
       prod: "never",
@@ -449,7 +483,7 @@ export function findingDraft(
   const prefix = options.artifactBase
     ? sharedUrl(options.artifactBase, clean).replace(/\/?$/, "/")
     : "";
-  const linkable = clean(run.run.id) === run.run.id;
+  const linkable = sharedId === run.run.id;
   const replay = `${prefix}runs/${run.run.id}/report.html`;
   const shots = new Set([
     ...(finding?.shots ?? []),
@@ -491,7 +525,7 @@ export function findingDraft(
     ...(unsupported ? ["A recorded failure requires a manually authored assertion."] : []),
     "",
     "## Evidence",
-    "Source: " + literal(clean(ref)),
+    "Source: " + literal(sharedRef),
     ...(issue ? [`[Related issue](${issue})`] : []),
     linkable
       ? prefix

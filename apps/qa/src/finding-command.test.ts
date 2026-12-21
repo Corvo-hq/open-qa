@@ -1000,7 +1000,8 @@ it.each([
 ] as const)("masks short %s values when the server echoes them", async (name, values, echoed) => {
   const { run } = await fixture();
   const action = run.projection.events.find((e) => e.kind === "action")!;
-  for (const [i, value] of values.entries())
+  run.run.id = "run_9128";
+  for (const [i, value] of [...values.entries()].reverse())
     run.projection.events.unshift({
       ...action,
       tool: "web_fill",
@@ -1019,13 +1020,13 @@ it.each([
   run.findings[0]!.description = "Server said " + name + " " + echoed + " is wrong xy zz";
   const draft = findingDraft(run, { finding: 1 }, "issue");
   expect(draft.title).toBe(
-    "Server said " +
-      name +
-      " " +
-      "[redacted]".repeat(values.length) +
-      " is wrong [redacted] [redacted]"
+    "Server said " + name + " " + "[redacted]" + " is wrong [redacted] [redacted]"
   );
   expect(draft.body).not.toContain(echoed);
+  expect(draft.body).toContain("runs/run_9128/report.html");
+  expect(draft.body).toContain("finding:run\\_9128:1");
+  run.run.id = "run_" + echoed;
+  expect(findingDraft(run, { finding: 1 }, "issue").body).toContain("Run link redacted.");
 });
 
 it("preserves the closing backtick when removing a URL query", () => {
