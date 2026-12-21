@@ -87,7 +87,13 @@ export function nativePointer(view: ReplayView): NativePointer {
     ) {
       points.push({ t, x: data.x, y: data.y, source: "native" });
       if (data.type === 2 || data.type === 4 || data.type === 7)
-        presses.push({ t, x: data.x, y: data.y, kind: data.type === 4 ? "dblclick" : "click" });
+        presses.push({
+          t,
+          x: data.x,
+          y: data.y,
+          kind: data.type === 4 ? "dblclick" : "click",
+          ...(typeof data.id === "number" && data.id > 0 ? { nodeId: data.id } : {}),
+        });
     }
   }
   const order = (a: { t: number }, b: { t: number }) => a.t - b.t;
