@@ -1135,6 +1135,7 @@ export function RunDetailView({
           </section>
         </Tabs>
         <RunStepsPanel
+          base={base}
           data={data}
           currentIndex={currentIndex}
           noStep={noStep}

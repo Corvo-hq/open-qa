@@ -35,3 +35,12 @@ it("routes draft CLI flags to the API assembly without loading a real runtime", 
     })
   );
 });
+
+it("passes an issue draft without a model override to project model selection", async () => {
+  const draft = vi.fn(async () => 0);
+  await createCli({ draft }).parseAsync(["node", "qa", "draft", "--issue", "42"]);
+  expect(draft).toHaveBeenCalledWith(expect.objectContaining({ issue: "42" }));
+  expect(draft.mock.calls[0]).not.toContainEqual(
+    expect.objectContaining({ model: expect.anything() })
+  );
+});

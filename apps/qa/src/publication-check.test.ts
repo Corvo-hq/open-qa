@@ -102,3 +102,18 @@ it.each(["missing-root", "invalid-json", "symlink"])(
     expect((error as Error).stack).not.toContain(secret);
   }
 );
+
+it("requires a rescan for legacy or changed finding evidence", async () => {
+  const { root, directory, receipt } = await fixture();
+  await receipt();
+  const path = join(directory, "run.json");
+  const stored = JSON.parse(await readFile(path, "utf8"));
+  stored.findings = [
+    { category: "functional", severity: "low", description: "Updated", shots: [], eventSeqs: [] },
+  ];
+  await writeFile(path, JSON.stringify(stored));
+  await expect(assertPublishableRuns(root, [])).rejects.toThrow("Rerun this flow");
+  delete stored.run.metadata.artifactScan.findingsSha256;
+  await writeFile(path, JSON.stringify(stored));
+  await expect(assertPublishableRuns(root, [])).rejects.toThrow("Rerun this flow");
+});
