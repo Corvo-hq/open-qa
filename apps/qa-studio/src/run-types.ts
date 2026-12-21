@@ -11,6 +11,7 @@ export type RunDetail = {
     prerequisites: string[];
     actors: string[];
   } | null;
+  findings?: { index: number; description: string }[];
   startedAt: number;
   timeZone: string;
   status: RunProjection["status"];

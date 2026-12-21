@@ -50,10 +50,49 @@ export function createCli(
     });
   }
   cli
+    .command("finding <run>")
+    .description("Draft a local issue, regression flow or PR description from run evidence")
+    .option("--root <directory>", "QA directory containing runs", ".qa")
+    .option("--finding <index>", "One-based finding index from the run's CTRF report")
+    .option("--step <id>", "Failed step ID")
+    .option("--actor <name>", "Actor for the failed step")
+    .option(
+      "--reproduce <instructions...>",
+      "Override reproduction with one quoted argument per step"
+    )
+    .option("--expected <text>", "Override the expected result")
+    .addOption(
+      new Option("--format <format>", "Draft format")
+        .choices(["issue", "flow", "pr"])
+        .default("issue")
+    )
+    .option("--screenshots", "Include reviewed local screenshot references (unmasked pixels)")
+    .option("--issue-url <url>", "Link a previously opened issue in this draft")
+    .option("--artifact-base <url>", "HTTPS base for already shared QA artifacts")
+    .option("--github <owner/repository>", "Preview, then confirm opening a GitHub issue")
+    .action(async (run, options) => {
+      const { tsImport } = await import("tsx/esm/api");
+      const { findingCommand } = (await tsImport(
+        "./finding-command.ts",
+        import.meta.url
+      )) as typeof import("./finding-command.ts");
+      await findingCommand(run, options);
+    });
+  cli
     .command("draft")
-    .description("Generate a reviewed-later flow draft from issue acceptance criteria")
-    .requiredOption("--issue <number>", "GitHub issue number")
-    .requiredOption("--model <model>", "Team Pi model identifier")
+    .description("Generate a flow draft from a QA finding or issue acceptance criteria")
+    .addOption(
+      new Option("--finding <id>", "Export regression YAML for finding:<run>:<index>").conflicts([
+        "issue",
+        "model",
+        "repo",
+        "suite",
+        "timeout",
+        "screenshots",
+      ])
+    )
+    .option("--issue <number>", "GitHub issue number")
+    .option("--model <model>", "Team Pi model identifier for issue acceptance criteria")
     .option("--root <directory>", "QA directory containing qa.md", ".qa")
     .option("--suite <directory>", "Existing suite path relative to root", ".")
     .option("--repo <owner/name>", "GitHub repository (gh defaults to current repository)")
@@ -65,6 +104,20 @@ export function createCli(
     )
     .action(async (options) => {
       const { tsImport } = await import("tsx/esm/api");
+      if (options.finding) {
+        const match = /^finding:([a-zA-Z0-9][a-zA-Z0-9_-]{0,127}):([1-9]\d*)$/.exec(
+          options.finding
+        );
+        if (!match) throw new Error("Expected finding:<run>:<index>");
+        const { findingCommand } = (await tsImport(
+          "./finding-command.ts",
+          import.meta.url
+        )) as typeof import("./finding-command.ts");
+        await findingCommand(match[1], { root: options.root, finding: match[2], format: "flow" });
+        return;
+      }
+      if (!options.issue || !options.model)
+        throw new Error("Issue drafts require --issue and --model");
       const command =
         overrides.draft ??
         (

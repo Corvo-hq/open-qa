@@ -6,3 +6,9 @@ export { parseTypeScriptSource, parseYamlSource, sourceError } from "./flow-sour
 export type { FieldPath, FlowSource, ValidationIssue } from "./flow-source";
 export { assetMime, embeddedAssets } from "./embedded-assets";
 export { readHealShot } from "./heal-shot";
+export {
+  findingDraft,
+  screenshotWarning,
+  type DraftFormat,
+  type FindingSelection,
+} from "./finding-draft";

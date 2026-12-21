@@ -22,6 +22,17 @@ export async function GET(
         await adapter.streamPage(context, runId, request.headers.get("Last-Event-ID")),
         { headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-store" } }
       );
+    if (kind === "draft") {
+      const draft = await adapter.draft(context, runId, new URL(request.url).searchParams);
+      return new Response(draft.content, {
+        headers: {
+          "Content-Type": "text/plain; charset=utf-8",
+          "Cache-Control": "no-store",
+          "Content-Disposition": 'attachment; filename="' + draft.filename + '"',
+          "X-Content-Type-Options": "nosniff",
+        },
+      });
+    }
     if (kind === "events")
       return Response.json(
         await adapter.events(context, runId, new URL(request.url).searchParams.get("after"))

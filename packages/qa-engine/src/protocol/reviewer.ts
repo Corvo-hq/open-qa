@@ -23,6 +23,8 @@ export const findingSchema = z.strictObject({
   category: z.enum(["scope", "other"]),
   severity: z.enum(["low", "medium", "high"]),
   description: z.string().min(1).max(4000),
+  reproductionSteps: z.array(z.string().trim().min(1).max(2000)).min(1).max(64).optional(),
+  expected: z.string().trim().min(1).max(2000).optional(),
   ...references,
 });
 export const reviewEvidenceSchema = z.strictObject({

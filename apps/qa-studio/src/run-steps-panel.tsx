@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, Copy } from "lucide-react";
 import { Button } from "@/ui/components/button";
+import { FindingActions } from "./finding-actions";
 import { timeLabel } from "./run-time";
 import type { RunDetail } from "./run-types";
 
@@ -75,11 +76,13 @@ function StepDetails({ step }: { step: Step }) {
 }
 
 export function RunStepsPanel({
+  base,
   data,
   currentIndex,
   playing,
   seekStep,
 }: {
+  base: string;
   data: RunDetail;
   currentIndex: number;
   playing: boolean;
@@ -178,6 +181,14 @@ export function RunStepsPanel({
           </Button>
         </div>
       </section>
+      {data.findings?.map((finding) => (
+        <div key={finding.index} className="border-hairline border-b px-2 py-2">
+          <p className="text-small">
+            Finding {finding.index}. {finding.description}
+          </p>
+          <FindingActions base={base} selection={{ finding: finding.index }} />
+        </div>
+      ))}
       <section aria-labelledby="steps-title" className="min-w-0 px-1 pb-1">
         <h2 id="steps-title" className="text-body px-2 py-2 font-semibold">
           Steps
@@ -185,7 +196,10 @@ export function RunStepsPanel({
         {!data.steps.length && <p className="text-small text-fg-2 px-2 pb-2">No steps recorded.</p>}
         <ol ref={list} className="max-h-[60svh] space-y-1 overflow-y-auto overscroll-contain p-1">
           {data.steps.map((step, i) => (
-            <li key={step.id} className="border-hairline min-w-0 rounded-md border">
+            <li
+              key={step.actor + "/" + step.id}
+              className="border-hairline min-w-0 rounded-md border"
+            >
               <button
                 className="hover:bg-surface-2 aria-[current=step]:bg-surface-2 aria-[current=step]:border-fg-2 flex min-h-11 w-full min-w-0 flex-col gap-0.5 rounded-md border border-transparent px-2 py-1.5 text-left"
                 onClick={() => seekStep(step)}
@@ -213,6 +227,9 @@ export function RunStepsPanel({
                 </span>
               </button>
               <StepDetails step={step} />
+              {step.status === "failed" && (
+                <FindingActions base={base} selection={{ step: step.id, actor: step.actor }} />
+              )}
             </li>
           ))}
         </ol>

@@ -451,3 +451,24 @@ it("projects heal evidence and authorizes only referenced, bounded PNG screensho
   await symlink(join(root, "config.yaml"), join(stage, "shots/before.png"));
   await expect(adapter.shot(context, "heal", "3", "before")).rejects.toThrow();
 });
+
+it("exports a selected failed step through the authorized Studio adapter", async () => {
+  const root = await mkdtemp(join(process.cwd(), ".next-run-test-"));
+  roots.push(root);
+  await writeFile(join(root, "config.yaml"), "projectId: fixture\n");
+  await runFixture(root);
+  const adapter = new RunAdapter(root, "fixture");
+  const context = { principal: "local-owner" as const, projectId: "fixture" };
+  const query = new URLSearchParams({ format: "issue", step: "checkout", actor: "visitor" });
+  const draft = await adapter.draft(context, "checkout", query);
+  expect(draft.filename).toBe("issue.md");
+  expect(draft.content).toContain("click Reserve");
+  expect(draft.content).not.toContain("ACTION_SENTINEL");
+  query.set("format", "flow");
+  expect((await adapter.draft(context, "checkout", query)).content).toContain("web.visible");
+  await expect(
+    adapter.draft({ ...context, projectId: "other" }, "checkout", query)
+  ).rejects.toThrow("accessible");
+  query.set("finding", "1");
+  await expect(adapter.draft(context, "checkout", query)).rejects.toThrow("selection");
+});

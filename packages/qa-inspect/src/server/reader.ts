@@ -2,6 +2,7 @@ import { lstat, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import {
+  findingSchema,
   readExecutionSnapshot,
   readResultTrace,
   runEventSchema,
@@ -14,6 +15,7 @@ import { hasCode, ArtifactReader, MAX_ARTIFACT_BYTES } from "./files";
 
 const number = z.number().safe().nonnegative();
 const metadataSchema = z.object({
+  findings: z.array(findingSchema).default([]),
   classification: z.unknown().optional(),
   classificationLabels: z.unknown().optional(),
   run: z.object({
@@ -23,6 +25,7 @@ const metadataSchema = z.object({
     metadata: z
       .object({
         target: z.unknown().optional(),
+        artifactScan: z.object({ status: z.string() }).optional().catch(undefined),
         executionSnapshot: z.unknown().optional(),
         resultTrace: z.unknown().optional(),
       })
@@ -82,6 +85,8 @@ export class FileRunReader {
             ? legacyTarget
             : null;
       return {
+        findings: stored.findings,
+        secretScanFailed: metadata?.artifactScan?.status === "secret-leak",
         target,
         run,
         eventIndex: stored.eventIndex,

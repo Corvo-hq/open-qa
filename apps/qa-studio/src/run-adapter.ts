@@ -5,6 +5,7 @@ import { viewTimeline } from "@corvo/qa-replay";
 import { createHash } from "node:crypto";
 import {
   FileRunReader,
+  findingDraft,
   readHealShot,
   ReplayReader,
   ArtifactReader,
@@ -42,6 +43,27 @@ export class RunAdapter {
       throw new Error("Run is not accessible");
     if ((await readProject(this.root, false)).projectId !== context.projectId)
       throw new Error("Project changed");
+  }
+  async draft(context: ReadContext, id: string, query: URLSearchParams) {
+    await this.authorize(context, id);
+    const format = query.get("format");
+    if (format !== "flow" && format !== "pr" && format !== "issue")
+      throw new Error("Invalid draft format");
+    const index = query.get("finding"),
+      step = query.get("step");
+    if (Boolean(index) === Boolean(step) || (index && !/^[1-9]\d*$/.test(index)))
+      throw new Error("Invalid selection");
+    const run = await new FileRunReader(this.root, this.projectId).readRun(id);
+    const draft = findingDraft(
+      run,
+      index ? { finding: Number(index) } : { step: step!, actor: query.get("actor") ?? undefined },
+      format,
+      { screenshots: query.get("screenshots") === "1" }
+    );
+    return {
+      content: format === "flow" ? draft.body : "# " + draft.markdownTitle + "\n\n" + draft.body,
+      filename: format === "flow" ? "regression.flow.yaml" : format + ".md",
+    };
   }
   async detail(context: ReadContext, id: string): Promise<ReadResult<RunDetail>> {
     await this.authorize(context, id);
@@ -124,6 +146,10 @@ export class RunAdapter {
         data: {
           id,
           title: text(run.flow),
+          findings: stored.findings.map((f, i) => ({
+            index: i + 1,
+            description: text(f.description),
+          })),
           ...(acceptance.length > 0 && { acceptance }),
           testCase: flow
             ? {

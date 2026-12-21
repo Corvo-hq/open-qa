@@ -123,6 +123,19 @@ try {
   const sse = await stream.text();
   assert.match(sse, /event: committed/);
   assert.doesNotMatch(sse, /^id: 1$/m);
+  await page.goto(base + "/runs/example");
+  const exportDraft = page
+    .locator("#steps-title")
+    .locator("..")
+    .getByText("Export draft", { exact: true });
+  await exportDraft.click();
+  const issueLink = page.getByRole("link", { name: "Issue Markdown" });
+  assert.doesNotMatch(await issueLink.getAttribute("href"), /screenshots/);
+  await page.getByRole("checkbox", { name: /screenshot/i }).check();
+  assert.match(await issueLink.getAttribute("href"), /screenshots=1/);
+  const download = page.waitForEvent("download");
+  await issueLink.click();
+  assert.equal((await download).suggestedFilename(), "issue.md");
   for (const width of [1440, 390])
     for (const theme of ["light", "dark"]) {
       await context.addCookies([{ url: origin, name: "cv-theme", value: theme }]);
