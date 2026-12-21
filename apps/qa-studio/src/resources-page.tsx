@@ -188,7 +188,9 @@ function ResourcesContent({
           clock={clock}
         />
       ))}
-      {(data.waiting.runs.length > 0 || data.waiting.database.state === "unavailable") && (
+      {(data.waiting.runs.length > 0 ||
+        data.waiting.unread > 0 ||
+        data.waiting.database.state === "unavailable") && (
         <WaitingSection projectId={projectId} waiting={data.waiting} clock={clock} />
       )}
       <BudgetSection budget={data.budget} clock={clock} />
@@ -229,6 +231,12 @@ function WaitingSection({
         <p className="text-small text-fg mb-3" role="status">
           Couldn&apos;t read which runs wait for the shared pools. The shared database may be
           unavailable or need its latest migration.
+        </p>
+      )}
+      {waiting.unread > 0 && (
+        <p className="text-small text-fg mb-3" role="status">
+          {plural(waiting.unread, "waiting run")} in the shared database couldn&apos;t be read and{" "}
+          {waiting.unread === 1 ? "is" : "are"} not listed.
         </p>
       )}
       <ul className="divide-hairline divide-y">
@@ -325,16 +333,14 @@ function WaitHolders({
       {list(holders.slice(0, HOLDERS_SHOWN), "Runs that may be in the way")}
       {rest.length > 0 && (
         <details className="mt-1">
-          <summary className="cursor-pointer">
-            Show {plural(rest.length + moreHolders, "more run")}
-          </summary>
+          <summary className="cursor-pointer">Show {plural(rest.length, "more run")}</summary>
           {list(rest, "More runs that may be in the way")}
-          {moreHolders > 0 && (
-            <p className="text-fg-2 mt-1">
-              {plural(moreHolders, "run")} not listed here; the pool tables show every holder.
-            </p>
-          )}
         </details>
+      )}
+      {moreHolders > 0 && (
+        <p className="text-fg-2 mt-1">
+          {plural(moreHolders, "run")} not listed here; the pool tables show every holder.
+        </p>
       )}
     </div>
   );

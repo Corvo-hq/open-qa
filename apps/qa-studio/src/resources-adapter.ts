@@ -328,14 +328,15 @@ export class ResourcesAdapter {
 
     const shared = databaseRead.waiting;
     const sharedIds = new Set(shared?.runs.map((run) => run.id));
-    // A run in both stores is listed once, and a verdict in either one ends its wait. The
-    // database copy says which pools it waits for, because only the shared pools write there.
+    // The database decides whether a run that it has still waits: a local copy can be behind, so
+    // it counts only for a run that the database lacks. Such a run waits for the shared pools,
+    // because only they record there. One that has finished here waits for nothing.
     const waiting = [
       ...(shared?.runs ?? [])
         .filter((run) => !holders.get(run.id)?.finished)
         .map((run) => ({ run, source: "database" as const, rows: sharedRows ?? null })),
       ...history.waiting
-        .filter((run) => !sharedIds.has(run.id) && !shared?.finished.has(run.id))
+        .filter((run) => !sharedIds.has(run.id) && !shared?.known.has(run.id))
         .map((run) => ({
           run,
           source: "local" as const,
@@ -354,6 +355,7 @@ export class ResourcesAdapter {
             waitingRun(run, source, rows, ref(run.id, source === "local" || holders.has(run.id)))
           ),
         more: Math.max(0, waiting.length - WAITING_LIMIT) + (shared?.more ?? 0),
+        unread: shared?.unread ?? 0,
         database: {
           state: !this.options.db ? "not-configured" : shared ? "available" : "unavailable",
         },
@@ -370,7 +372,8 @@ export class ResourcesAdapter {
       localRead.unreadable ||
       !["available", "not-configured"].includes(local.state) ||
       databaseRead.state === "unavailable" ||
-      (databaseRead.inventory?.truncated ?? false);
+      (databaseRead.inventory?.truncated ?? false) ||
+      (databaseRead.waiting?.unread ?? 0) > 0;
     return {
       ...metadata,
       completeness: partial ? "partial" : "complete",
@@ -803,6 +806,12 @@ const FIXED_FIELDS: Readonly<Record<string, readonly string[]>> = {
 };
 /** Checked formats: a time zone this machine knows, and ISO times. */
 const CHECKED_FIELDS: readonly string[] = ["timeZone", "checkedAt"];
+const SHOWN_LENGTH = 256;
+/** Names have no length limit where they are written. Cut only after masking, never through a secret. */
+function clip(text: string) {
+  if (text.length <= SHOWN_LENGTH) return text;
+  return text.slice(0, SHOWN_LENGTH).replace(/[\uD800-\uDBFF]$/, "") + "…";
+}
 /**
  * The last boundary: every string that leaves the server passes the run's masking, whatever
  * field it is in. Only the fixed fields above are exempt, and only for their own values, so a
@@ -813,7 +822,7 @@ export function maskResources(data: Resources, mask: (value: string) => string):
     if (typeof value === "string")
       return CHECKED_FIELDS.includes(key) || FIXED_FIELDS[key]?.includes(value)
         ? value
-        : mask(value);
+        : clip(mask(value));
     if (Array.isArray(value)) return value.map((item) => walk(item, key));
     if (value === null || typeof value !== "object") return value;
     return Object.fromEntries(

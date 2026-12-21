@@ -228,6 +228,21 @@ describe.skipIf(!fixture)(integrationSuite, () => {
       { id: "early", flow: "flow early", since: 4010, requested: null },
     ]);
     expect(await waiting(randomUUID())).toEqual([]);
+    // The protocol sets no length for a step ID, so a long one hides neither run.
+    const long = "s".repeat(257);
+    await store.createRun({ id: "long", flow: "flow long", startedAt: 3000 });
+    await store.appendEvents("long", [
+      phase(1, "leasing"),
+      { ...requested, resources: [{ ...resources[0]!, step: long }] },
+    ]);
+    const both = await reader.waiting(project, []);
+    expect(both.unread).toBe(0);
+    expect(both.runs.map((run) => [run.id, run.requested?.[0]?.step])).toEqual([
+      ["w1", "sign_in"],
+      ["early", undefined],
+      ["long", long],
+    ]);
+    await store.finishRun("long", { verdict: "error", finishedAt: 6000 });
     await store.appendEvents("early", [phase(2, "setup")]);
     await store.appendEvents("w1", [
       {
@@ -251,11 +266,12 @@ describe.skipIf(!fixture)(integrationSuite, () => {
       "UPDATE qa.runs SET verdict='error',phase='finished' WHERE project_id=$1 AND id='lost'",
       [project]
     );
-    const { runs, more, finished } = await reader.waiting(project, ["failed", "lost", "here"]);
-    expect({ runs, more, finished: [...finished] }).toEqual({
+    // A local copy of any of these can be behind: w1 has its lease and no verdict yet.
+    const { runs, more, known } = await reader.waiting(project, ["w1", "failed", "lost", "here"]);
+    expect({ runs, more, known: [...known].sort() }).toEqual({
       runs: [],
       more: 0,
-      finished: ["lost"],
+      known: ["failed", "lost", "w1"],
     });
     const { rows } = await db!.pool.query<{ lease_wait: unknown }>(
       "SELECT lease_wait FROM qa.runs WHERE project_id=$1 AND id IN ('failed','finished','w1')",

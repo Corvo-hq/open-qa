@@ -190,7 +190,13 @@ function database(
       elsewhere: { ...NO_SPEND, ...other.elsewhere },
       shared: new Map(Object.entries(other.shared ?? {})),
     }),
-    waiting: async () => ({ runs: [], more: 0, finished: new Set(), ...other.waiting }),
+    waiting: async () => ({
+      runs: [],
+      more: 0,
+      unread: 0,
+      known: new Set(),
+      ...other.waiting,
+    }),
   };
 }
 const claim = (runId: string, extra: Partial<DbClaim> = {}): DbClaim => ({
@@ -534,6 +540,7 @@ it("shows what a waiting run needs, since when, and every run that holds some of
   const { data } = await read(root, lockRoot);
   expect(data.waiting).toEqual({
     more: 0,
+    unread: 0,
     database: { state: "not-configured" },
     runs: [
       {
@@ -686,17 +693,19 @@ it("lists runs that wait for the shared pools with the holders of those pools", 
   ]);
 });
 
-it("lists a waiting run of both stores once and drops one that either store finished", async () => {
+it("lets the database decide whether a run of both stores still waits", async () => {
   const { root, lockRoot } = await project(envText);
   const requested = [{ actor: "a", kind: "app-user", count: 1 }];
   await run(root, "both", { startedAt: NOW - 1000, requested });
-  await run(root, "done-there", { startedAt: NOW - 2000, requested });
+  // The database has an answer or a verdict for this one; the local copy is behind.
+  await run(root, "leased-there", { startedAt: NOW - 2000, requested });
+  await run(root, "only-here", { startedAt: NOW - 2500, requested });
   await run(root, "done-here", { startedAt: NOW - 3000, requested, verdict: "error" });
   const wait = (id: string) => ({ id, flow: "checkout", since: NOW - 900, requested });
   const db = database([{ id: "u1", kind: "app-user", claim: claim("holder") }], {
     waiting: {
       runs: [wait("both"), wait("done-here")],
-      finished: new Set(["done-there"]),
+      known: new Set(["both", "leased-there"]),
     },
   });
   const waiting = vi.spyOn(db, "waiting");
@@ -707,10 +716,36 @@ it("lists a waiting run of both stores once and drops one that either store fini
       source: "database",
       holders: [{ run: { runId: "holder" } }],
     },
+    { run: { runId: "only-here", linkId: "only-here" }, source: "local", holders: [] },
   ]);
-  expect(data.waiting.runs).toHaveLength(1);
+  expect(data.waiting.runs).toHaveLength(2);
   expect(waiting.mock.calls[0]![0]).toBe("demo");
-  expect([...waiting.mock.calls[0]![1]].sort()).toEqual(["both", "done-there"]);
+  expect([...waiting.mock.calls[0]![1]].sort()).toEqual(["both", "leased-there", "only-here"]);
+});
+
+it("shortens a long name only after masking it, and passes on what could not be read", async () => {
+  const { root, lockRoot } = await project(envText);
+  // Cutting first would leave the start of the password, which no longer matches anything.
+  const step = "s".repeat(250) + PASSWORD + "tail".repeat(10);
+  const db = database([], {
+    waiting: {
+      unread: 1,
+      runs: [
+        {
+          id: "w1",
+          flow: "f".repeat(255) + "\u{1F600}",
+          since: NOW - 1000,
+          requested: [{ actor: "a", kind: "app-user", count: 1, step }],
+        },
+      ],
+    },
+  });
+  const { data, completeness } = await read(root, lockRoot, { db });
+  expect(completeness).toBe("partial");
+  expect(data.waiting.unread).toBe(1);
+  const [wait] = data.waiting.runs;
+  expect(wait!.needs![0]!.requests[0]!.step).toBe("s".repeat(250) + "[redac…");
+  expect(wait!.flow).toBe("f".repeat(255) + "…");
 });
 
 it("counts the waiting runs and holders that one page leaves out", async () => {

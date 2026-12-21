@@ -25,7 +25,7 @@ pnpm --filter @corvo/qa db:migrate
 
 `0018_classification_registry` 保留既有分類與人工標籤，為新的標籤明細增加 nullable JSON 欄位，並以形狀與列內一致性檢查取代固定分類清單。部署時序、備份與回滾限制見 [失敗分類](classification.md#postgresql-upgrade-and-rollback)。
 
-`0020_run_lease_wait` 為 `qa.runs` 新增 nullable `lease_wait` 與部分索引。run 等待共用資源時記錄需要的 actor、種類、數量、資源名稱與 step，不含任何資源內容；借到、失敗或 run 完成就清空。Studio 的 Resources 頁據此列出等待中的 run。先套用 migration 再啟動新 worker；尚未套用時，Studio 仍會顯示資源與花費，並註明讀不到共用池的等待狀態。
+`0020_run_lease_wait` 為 `qa.runs` 新增 nullable `lease_wait` 與部分索引。run 等待共用資源時記錄需要的 actor、種類、數量、資源名稱與 step，不含任何資源內容；借到、失敗或 run 完成就清空。Studio 的 Resources 頁據此列出等待中的 run。使用 PostgreSQL 的環境要先套用 migration 再升級 CLI 與 worker，否則新版寫入 run 會失敗；本機檔案模式不受影響。尚未套用時，Studio 仍會顯示資源與花費，並註明讀不到共用池的等待狀態。
 
 ## 連線與權限
 

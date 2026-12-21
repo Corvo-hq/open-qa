@@ -4,7 +4,8 @@
 
 - Added a read-only Resources page to Studio settings: account pools, lease holders,
   recent results per account, runs waiting for resources, and recorded spend. Apply
-  PostgreSQL migration `0020_run_lease_wait` before starting the new worker.
+  PostgreSQL migration `0020_run_lease_wait` before upgrading a CLI or worker that
+  uses PostgreSQL; without it their run writes fail. Local file mode is not affected.
 
 ## 0.1.0-alpha.5
 

@@ -14,7 +14,7 @@ const resourceSchema = z.object({
   state: z.enum(["active", "quarantined"]).nullable(),
   expires_at: z.date().nullable(),
   expired: z.boolean().nullable(),
-  actor: z.string().max(256).nullable(),
+  actor: z.string().nullable(),
   held_as: z.string().max(256).nullable(),
 });
 export type DbClaim = {
@@ -68,7 +68,8 @@ export type DbSpend = {
   /** The database's record of each run that the local store has too, by run ID. */
   shared: ReadonlyMap<string, RunSpend>;
 };
-const name = z.string().max(256);
+// As long as the event protocol allows, which sets no limit. The page shortens what it shows.
+const name = z.string().min(1);
 const waitingSchema = z.object({
   id: z.string().max(128),
   flow: z.string(),
@@ -87,7 +88,6 @@ const waitingSchema = z.object({
       )
       .nullable(),
   }),
-  total: count,
 });
 export type RequestedResource = {
   actor: string;
@@ -107,8 +107,10 @@ export type DbWaiting = {
   runs: Waiting[];
   /** Waiting runs beyond the ones one read returns. */
   more: number;
-  /** The named runs that have a verdict here, whatever another copy of them says. */
-  finished: ReadonlySet<string>;
+  /** Waiting runs whose record could not be understood; they are not in `runs`. */
+  unread: number;
+  /** The `local` runs that the database has, waiting or not. */
+  known: ReadonlySet<string>;
 };
 export interface ResourcesDbReader {
   inventory(projectId: string): Promise<DbInventory>;
@@ -171,8 +173,7 @@ const SHARED_SPEND = `SELECT ${RUN_SPEND}
 const WAITING = `SELECT id,flow,started_at,lease_wait,count(*) OVER () AS total
   FROM qa.runs WHERE project_id=$1 AND lease_wait IS NOT NULL AND verdict IS NULL AND started_at IS NOT NULL
   ORDER BY started_at DESC,id LIMIT ${WAITING_LIMIT}`;
-const FINISHED = `SELECT id FROM qa.runs
-  WHERE project_id=$1 AND id = ANY($2::text[]) AND verdict IS NOT NULL`;
+const KNOWN = "SELECT id FROM qa.runs WHERE project_id=$1 AND id = ANY($2::text[])";
 
 /**
  * Reads the shared lease inventory and recorded spend with SELECT only. It never returns
@@ -258,11 +259,14 @@ export class PgResourcesReader implements ResourcesDbReader {
   }
   async waiting(projectId: string, local: readonly string[]): Promise<DbWaiting> {
     return this.attempt("waiting", async () => {
-      const runs = z.array(waitingSchema).parse((await this.query(WAITING, [projectId])).rows);
-      const finished = local.length
+      const { rows } = await this.query(WAITING, [projectId]);
+      const total = rows.length ? z.object({ total: count }).parse(rows[0]).total : 0;
+      // One by one: a record that cannot be understood does not hide the other runs.
+      const runs = rows.flatMap((row) => waitingSchema.safeParse(row).data ?? []);
+      const known = local.length
         ? z
             .array(z.object({ id: z.string() }))
-            .parse((await this.query(FINISHED, [projectId, [...local]])).rows)
+            .parse((await this.query(KNOWN, [projectId, [...local]])).rows)
         : [];
       return {
         runs: runs.map((run) => ({
@@ -271,8 +275,9 @@ export class PgResourcesReader implements ResourcesDbReader {
           since: run.started_at + run.lease_wait.t,
           requested: run.lease_wait.resources,
         })),
-        more: (runs[0]?.total ?? 0) - runs.length,
-        finished: new Set(finished.map((run) => run.id)),
+        more: total - rows.length,
+        unread: rows.length - runs.length,
+        known: new Set(known.map((run) => run.id)),
       };
     });
   }

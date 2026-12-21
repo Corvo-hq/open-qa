@@ -46,7 +46,7 @@ function fake(rows: { resources?: unknown[]; waits?: unknown[] }, fail = "") {
     if (fail && text.includes(fail)) throw new Error("connection refused");
     if (text.includes("lease_wait")) return { rows: rows.waits ?? [waits] };
     if (text.startsWith("WITH recent")) return { rows: [spend] };
-    if (text.includes("verdict IS NOT NULL")) return { rows: [{ id: "ended" }] };
+    if (text.startsWith("SELECT id FROM qa.runs")) return { rows: [{ id: "ended" }] };
     if (text.includes("qa.runs")) return { rows: [copied] };
     return { rows: rows.resources ?? [] };
   });
@@ -116,7 +116,8 @@ it("reads the project's inventory, spend and waits with SELECT only", async () =
       },
     ],
     more: 2,
-    finished: new Set(["ended"]),
+    unread: 0,
+    known: new Set(["ended"]),
   });
   for (const query of queries) {
     expect(query.text.trim()).toMatch(/^(SELECT|WITH recent AS \(\s+SELECT) /);
@@ -136,6 +137,22 @@ it("reads the project's inventory, spend and waits with SELECT only", async () =
   expect(queries).toHaveLength(before + 2);
 });
 
+it("skips only the waiting run it cannot read, and counts it", async () => {
+  const { reader } = fake({
+    waits: [
+      { ...waits, id: "odd", lease_wait: { t: -1, resources: null } },
+      waits,
+      { ...waits, id: "newer-format", lease_wait: "later" },
+    ],
+  });
+  const { runs, unread, more } = await reader.waiting("demo", []);
+  expect({ ids: runs.map((run) => run.id), unread, more }).toEqual({
+    ids: ["w1"],
+    unread: 2,
+    more: 0,
+  });
+});
+
 it("says when the inventory has more resources than one read returns", async () => {
   const resources = Array.from({ length: 10_001 }, (_, index) => ({
     id: `u${index}`,
@@ -150,8 +167,6 @@ it("says when the inventory has more resources than one read returns", async () 
 it("rejects rows outside the contract and backs off per read after a failure", async () => {
   const bad = fake({ resources: [{ id: "has space", kind: "app-user", ...free }] });
   await expect(bad.reader.inventory("demo")).rejects.toThrow();
-  const odd = fake({ waits: [{ ...waits, lease_wait: { t: -1, resources: null } }] });
-  await expect(odd.reader.waiting("demo", [])).rejects.toThrow();
   const down = fake({}, "qa.runs");
   await expect(down.reader.spend("demo", 0, local)).rejects.toThrow("connection refused");
   const calls = down.queries.length;

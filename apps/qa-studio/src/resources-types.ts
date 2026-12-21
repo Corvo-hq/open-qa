@@ -166,6 +166,8 @@ export type Resources = {
   waiting: {
     runs: WaitingRun[];
     more: number;
+    /** Waiting runs in the database whose record could not be understood. */
+    unread: number;
     database: { state: (typeof DATABASE_STATES)[number] };
   };
   budget: Budget;

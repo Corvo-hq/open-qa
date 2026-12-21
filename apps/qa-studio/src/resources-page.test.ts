@@ -53,6 +53,7 @@ function data(override: {
     waiting: {
       runs: override.waiting ?? [],
       more: 0,
+      unread: 0,
       database: { state: "not-configured" },
       ...override.waits,
     },
@@ -220,8 +221,9 @@ it("keeps every holder of a long list on the page and says what is left out", ()
   for (const { run } of holders) expect(html).toContain(`href="/projects/demo/runs/${run!.runId}"`);
   expect(html.indexOf("runs/h-4")).toBeLessThan(html.indexOf("<details"));
   expect(html.indexOf("runs/h-5")).toBeGreaterThan(html.indexOf("<details"));
-  expect(text).toContain("Show 5 more runs");
-  expect(text).toContain("3 runs not listed here");
+  // The button promises what it opens. What the page does not have is said outside it.
+  expect(text).toContain("Show 2 more runs");
+  expect(html.indexOf("3 runs not listed here")).toBeGreaterThan(html.indexOf("</details>"));
   expect(text).toContain("4 older waiting runs not shown");
 });
 
@@ -231,6 +233,9 @@ it("says when the waits for the shared pools could not be read", () => {
   expect(text).toContain("Waiting for resources");
   expect(text).toContain(unread);
   expect(render({}).text).not.toContain("Waiting for resources");
+  expect(render({ waits: { unread: 1 } }).text).toContain(
+    "1 waiting run in the shared database couldn't be read and is not listed."
+  );
   expect(render({ waiting: [waits] }).text).not.toContain(unread);
 });
 
