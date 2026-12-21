@@ -21,7 +21,7 @@ receipt, rescans current artifacts using the caller's additional secret values,
 and compares both file digests and the stored findings digest with the receipt. A missing/failed receipt, changed,
 added or deleted artifact, newly recognized secret, or unreadable run rejects.
 It checks encoded/split secrets using the same scanner as run completion.
-A missing or mismatched findings digest requests a rescan. Other failures throw
+A missing or mismatched findings digest prompts you to rerun the affected flow. Other failures throw
 `Artifact publication check failed; upload blocked`. Errors omit
 raw paths, file contents, parser details and nested causes. The function does not
 log or write files. Do not print the supplied secrets in caller diagnostics.

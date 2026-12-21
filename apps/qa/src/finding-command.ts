@@ -69,7 +69,7 @@ export async function findingCommand(
   if (options.github && (!run.shareable || !run.scannedFiles))
     throw new Error("GitHub publication requires a passing artifact scan");
   if (options.github && !run.verifiedFindingsSha256)
-    throw new Error("Missing or mismatched findings digest. Rescan the run before publishing");
+    throw new Error("Missing or mismatched findings digest. Rerun this flow before publishing");
   const draft = findingDraft(
     run,
     options.finding
@@ -93,7 +93,7 @@ export async function findingCommand(
       !isDeepStrictEqual(latest.scannedFiles, run.scannedFiles)
     )
       throw new Error(
-        "Artifact scan changed after preview. Rescan the run and review the draft again"
+        "Artifact scan changed after preview. Rerun this flow and review the draft again"
       );
     await verifyScannedFiles(
       options.root,

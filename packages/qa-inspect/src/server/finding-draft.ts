@@ -47,10 +47,12 @@ function summarize(labels: string[]) {
 }
 
 type Action = Extract<RunEvent, { kind: "action" }>;
-function sensitiveTarget(event: Action) {
+function targetName(event: Action) {
   const target = event.target;
-  if (target?.layer !== "semantic") return true;
-  const name = [target.name, target.label].join(" ").trim();
+  return target?.layer === "semantic" ? [target.name, target.label].join(" ").trim() : "";
+}
+function sensitiveTarget(event: Action) {
+  const name = targetName(event);
   return !name || SecretRedactor.sensitiveField(name);
 }
 const controlKeys = new Set([
@@ -123,20 +125,22 @@ function evidenceRedactor(events: readonly RunEvent[], known?: SecretRedactor) {
   const redactor = new SecretRedactor();
   const sensitiveValues = new Set(known?.values());
   // Older artifacts can echo form input in a later label or failure reason.
-  // Short inferred values are too ambiguous for full-text matching; known secrets remain masked.
+  // Only unnamed inputs use the length threshold; named credentials can be a single digit.
   for (const event of events) {
     if (event.kind !== "action") continue;
-    if (event.tool === "web_select" && sensitiveTarget(event) && Array.isArray(event.args.values))
+    const name = targetName(event);
+    const sensitiveInput = (value: string) =>
+      name ? SecretRedactor.sensitiveField(name) : value.length >= 4;
+    if (event.tool === "web_select" && Array.isArray(event.args.values))
       for (const value of event.args.values)
-        if (typeof value === "string" && value.length >= 4) sensitiveValues.add(value);
+        if (typeof value === "string" && sensitiveInput(value)) sensitiveValues.add(value);
     for (const [key, value] of Object.entries(event.args)) {
       if (
         typeof value === "string" &&
-        value.length >= 4 &&
         (SecretRedactor.sensitiveField(key) ||
           (["web_fill", "screen_type"].includes(event.tool) &&
             ["value", "text"].includes(key) &&
-            sensitiveTarget(event)))
+            sensitiveInput(value)))
       )
         sensitiveValues.add(value);
     }
@@ -328,9 +332,12 @@ export function findingDraft(
       .reverse()
       .filter((event) => {
         const target = event.target?.layer === "semantic" ? event.target : undefined;
-        if (!event.ok && target?.role === "document" && typeof event.args.ref === "string")
+        if (
+          !event.ok &&
+          (!event.target || (target?.role === "document" && typeof event.args.ref === "string"))
+        )
           return false;
-        const { ref: _ref, ...args } = event.args;
+        const { ref: argRef, ...args } = event.args;
         const key = JSON.stringify([
           event.actor,
           event.step,
@@ -341,8 +348,13 @@ export function findingDraft(
           target?.label,
           args,
         ]);
-        if (!event.ok) return !successes.has(key);
-        successes.add(key);
+        const ref = target?.ref ?? argRef;
+        const point = event.target?.point;
+        const locations = [];
+        if (typeof ref === "string") locations.push(key + JSON.stringify(ref));
+        if (point) locations.push(key + JSON.stringify([point.x, point.y]));
+        if (!event.ok) return !locations.some((location) => successes.has(location));
+        for (const location of locations) successes.add(location);
         return true;
       })
       .reverse();

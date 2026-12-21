@@ -112,8 +112,8 @@ it("requires a rescan for legacy or changed finding evidence", async () => {
     { category: "functional", severity: "low", description: "Updated", shots: [], eventSeqs: [] },
   ];
   await writeFile(path, JSON.stringify(stored));
-  await expect(assertPublishableRuns(root, [])).rejects.toThrow("Rescan");
+  await expect(assertPublishableRuns(root, [])).rejects.toThrow("Rerun this flow");
   delete stored.run.metadata.artifactScan.findingsSha256;
   await writeFile(path, JSON.stringify(stored));
-  await expect(assertPublishableRuns(root, [])).rejects.toThrow("Rescan");
+  await expect(assertPublishableRuns(root, [])).rejects.toThrow("Rerun this flow");
 });

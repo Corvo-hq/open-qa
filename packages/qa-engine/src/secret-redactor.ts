@@ -82,7 +82,7 @@ export class SecretRedactor {
   /** Additional masking for free text shared outside a run. */
   shareableText(value: string): string {
     return this.text(value)
-      .replace(/[a-z][a-z\d+.-]*:\/\/[^\s<>"']+/gi, (match) => {
+      .replace(/[a-z][a-z\d+.-]*:\/\/[^\s<>"'`]+/gi, (match) => {
         try {
           const url = new URL(match);
           return url.protocol === "http:" || url.protocol === "https:"
@@ -92,7 +92,7 @@ export class SecretRedactor {
           return "[URL omitted]";
         }
       })
-      .replace(/(^|[\s("'`[=:])((?:\.{0,2}\/)[^\s?#<>"']*)[?#][^\s<>"']*/g, "$1$2")
+      .replace(/(^|[\s("'`[=:])((?:\.{0,2}\/)[^\s?#<>"'`]*)[?#][^\s<>"'`]*/g, "$1$2")
       .replace(
         /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
         "[redacted]"

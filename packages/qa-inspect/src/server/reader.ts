@@ -53,7 +53,7 @@ function decode(bytes: Buffer): unknown {
 }
 // Hash the stored finding values before schema parsing can strip fields or substitute nulls.
 export function findingsDigest(record: unknown) {
-  const { findings } = z.object({ findings: z.unknown() }).parse(record);
+  const { findings } = z.object({ findings: z.unknown().optional() }).parse(record);
   return createHash("sha256")
     .update(JSON.stringify(findings ?? []))
     .digest("hex");

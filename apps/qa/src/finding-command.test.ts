@@ -325,8 +325,8 @@ it.each(["web.no_console_errors", "web.network"])(
     const ctx = { by: "agent", actor: "visitor", step: "read", view: "web" } as const;
     const actions: RunEvent[] = ["Submit", "Details"].map((name, i) => ({
       ...ctx,
-      seq: 3 + i,
-      t: 3 + i,
+      seq: 3 + 2 * i,
+      t: 3 + 2 * i,
       kind: "action",
       tool: "web_click",
       ok: true,
@@ -340,7 +340,19 @@ it.each(["web.no_console_errors", "web.network"])(
         : { type, view: "web" };
     run.projection.events = [
       ...run.projection.events.slice(0, 2),
-      ...actions,
+      actions[0]!,
+      {
+        ...ctx,
+        step: undefined,
+        seq: 4,
+        t: 4,
+        kind: "action",
+        tool: "web_click",
+        args: { ref: "[ref=e3]" },
+        ok: false,
+        ms: 1,
+      },
+      actions[1]!,
       {
         ...ctx,
         kind: "expect_result",
@@ -617,7 +629,13 @@ it("starts in the failing view and records successful keyboard, select and navig
       ...action,
       ok: false,
       args: { ref: "first" },
-      target: { layer: "semantic", name: "Retry", crop: "first.png", ref: "first" },
+      target: {
+        layer: "semantic",
+        name: "Retry",
+        crop: "first.png",
+        ref: "first",
+        point: { x: 32, y: 18 },
+      },
     },
     {
       ...action,
@@ -647,7 +665,13 @@ it("starts in the failing view and records successful keyboard, select and navig
   run.projection.events.splice(4, 0, {
     ...action,
     args: { ref: "retry" },
-    target: { layer: "semantic", name: "Retry", crop: "second.png", ref: "second" },
+    target: {
+      layer: "semantic",
+      name: "Retry",
+      crop: "second.png",
+      ref: "second",
+      point: { x: 32, y: 18 },
+    },
   });
   expect(parse(draft("flow")).steps[0].do).not.toContain("(failed)");
 });
@@ -915,11 +939,15 @@ it("requires a current findings digest before preview and after approval", async
   const record = JSON.parse(original);
   delete record.run.metadata.artifactScan.findingsSha256;
   await writeFile(path, JSON.stringify(record));
-  await expect(findingCommand("receipt", opts, provider, approve)).rejects.toThrow("Rescan");
+  await expect(findingCommand("receipt", opts, provider, approve)).rejects.toThrow(
+    "Rerun this flow"
+  );
   const changed = JSON.parse(original);
   changed.findings[0].description = "Changed after scan";
   await writeFile(path, JSON.stringify(changed));
-  await expect(findingCommand("receipt", opts, provider, approve)).rejects.toThrow("Rescan");
+  await expect(findingCommand("receipt", opts, provider, approve)).rejects.toThrow(
+    "Rerun this flow"
+  );
   expect(approve).not.toHaveBeenCalled();
   await writeFile(path, original);
   vi.spyOn(process.stderr, "write").mockReturnValue(true);
@@ -928,6 +956,82 @@ it("requires a current findings digest before preview and after approval", async
       await writeFile(path, JSON.stringify(changed));
       return true;
     })
-  ).rejects.toThrow("Rescan");
+  ).rejects.toThrow("Rerun this flow");
   expect(provider.openIssue).not.toHaveBeenCalled();
+});
+
+it("preserves distinct and ambiguous clicks and every successful click", async () => {
+  const { run } = await fixture();
+  const action = run.projection.events.find((e) => e.kind === "action")!;
+  const click = (name: string, ref: string | undefined, ok: boolean) => ({
+    ...action,
+    args: {},
+    ok,
+    target: { layer: "semantic" as const, name, ref },
+  });
+  run.projection.events.splice(
+    run.projection.events.indexOf(action),
+    1,
+    click("Delete", "row-a", false),
+    click("Delete", "row-b", true),
+    click("Delete", "row-b", true),
+    click("Archive", "row-b", false),
+    click("Delete", "row-b", true),
+    click("Confirm", undefined, false),
+    click("Confirm", undefined, true),
+    click("Retry", "row-a", false),
+    click("Retry", "row-a", true)
+  );
+  expect(parse(findingDraft(run, { step: "read" }, "flow").body).steps[0].do.split("\n")).toEqual([
+    "click Delete (failed)",
+    "click Delete",
+    "click Delete",
+    "click Archive (failed)",
+    "click Delete",
+    "click Confirm (failed)",
+    "click Confirm",
+    "click Retry",
+  ]);
+});
+
+it.each([
+  ["PIN", ["739"], "739"],
+  ["OTP", [..."739182"], "739182"],
+] as const)("masks short %s values when the server echoes them", async (name, values, echoed) => {
+  const { run } = await fixture();
+  const action = run.projection.events.find((e) => e.kind === "action")!;
+  for (const [i, value] of values.entries())
+    run.projection.events.unshift({
+      ...action,
+      tool: "web_fill",
+      args: { value },
+      target: { layer: "semantic", name: name + " field " + i },
+    });
+  run.projection.events.unshift(
+    { ...action, args: { client_secret: "xy" } },
+    {
+      ...action,
+      tool: "web_select",
+      args: { values: ["zz"] },
+      target: { layer: "semantic", label: "Passcode" },
+    }
+  );
+  run.findings[0]!.description = "Server said " + name + " " + echoed + " is wrong xy zz";
+  const draft = findingDraft(run, { finding: 1 }, "issue");
+  expect(draft.title).toBe(
+    "Server said " +
+      name +
+      " " +
+      "[redacted]".repeat(values.length) +
+      " is wrong [redacted] [redacted]"
+  );
+  expect(draft.body).not.toContain(echoed);
+});
+
+it("preserves the closing backtick when removing a URL query", () => {
+  for (const base of ["/callback", "https://example.invalid/callback"]) {
+    expect(new SecretRedactor().shareableText("`" + base + "?code=private`")).toBe(
+      "`" + base + "`"
+    );
+  }
 });

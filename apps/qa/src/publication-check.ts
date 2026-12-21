@@ -16,10 +16,10 @@ export async function verifyScannedFiles(
   findingsSha256: string | undefined
 ) {
   if (!findingsSha256)
-    throw new RescanRequired("Missing findings digest. Rescan the run before publishing");
+    throw new RescanRequired("Missing findings digest. Rerun this flow before publishing");
   const current = await scanRunArtifacts(root, id, redactor);
   if (current.findingsSha256 !== findingsSha256)
-    throw new RescanRequired("Findings changed. Rescan the run before publishing");
+    throw new RescanRequired("Findings changed. Rerun this flow before publishing");
   if (current.status !== "passed" || !isDeepStrictEqual(current.files, files))
     throw new Error("Artifact scan no longer matches run files");
 }
