@@ -1,13 +1,25 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
 
-/** Deterministic fake run: independent browser clocks, navigation, scroll and sparse cursors. */
-export async function multiViewFixture(root, id = "multi") {
+/**
+ * Deterministic fake run: independent browser clocks, navigation, scroll and sparse cursors.
+ * `extras.fifth` adds a fifth view (carol.web) and an after screenshot to every action, so focus
+ * mode shows the other views as screenshots instead of live previews. `extras.unrecorded` names a
+ * view that was open and acted on but never recorded.
+ */
+export async function multiViewFixture(root, id = "multi", extras = {}) {
   const directory = join(root, "runs", id),
     stage = join(directory, "stage");
   await mkdir(join(stage, "assets"), { recursive: true });
+  if (extras.fifth) {
+    await mkdir(join(stage, "shots"), { recursive: true });
+    await copyFile(
+      new URL("./demo-assets/after.png", import.meta.url),
+      join(stage, "shots/after.png")
+    );
+  }
   await writeFile(join(stage, "assets/index.json"), "{}");
   const events = [
     {
@@ -32,6 +44,18 @@ export async function multiViewFixture(root, id = "multi") {
       base: 900000,
     },
     { view: "bob.web", actor: "bob", type: "page", start: 1000, offset: 310, base: 500000 },
+    ...(extras.fifth
+      ? [
+          {
+            view: "carol.web",
+            actor: "carol",
+            type: "page",
+            start: 1200,
+            offset: 400,
+            base: 700000,
+          },
+        ]
+      : []),
     { view: "observer", actor: null, type: "page", start: 1500, offset: 500, base: 1200000 },
   ];
   const text = (id, textContent) => ({ id, type: 3, textContent });
@@ -166,13 +190,14 @@ export async function multiViewFixture(root, id = "multi") {
       }
     }
     await writeFile(join(dir, "index.json"), JSON.stringify(index));
-    views.push({
-      view: d.view,
-      index: `views/${d.view}/index.json`,
-      browser: "chromium",
-      viewport: { width: 800, height: 460 },
-      segments: [{ document: "before", firstSeq: 1, lastSeq: seq, missing: [] }],
-    });
+    if (d.view !== extras.unrecorded)
+      views.push({
+        view: d.view,
+        index: `views/${d.view}/index.json`,
+        browser: "chromium",
+        viewport: { width: 800, height: 460 },
+        segments: [{ document: "before", firstSeq: 1, lastSeq: seq, missing: [] }],
+      });
     if (!d.actor) events.push({ kind: "view_closed", by: "conductor", t: end, view: d.view });
     if (d.actor)
       for (const [t, x] of [
@@ -190,6 +215,7 @@ export async function multiViewFixture(root, id = "multi") {
           args: {},
           ok: true,
           ms: 0,
+          ...(extras.fifth && { shot: "shots/after.png" }),
           target:
             d.actor === "bob"
               ? {
@@ -206,6 +232,11 @@ export async function multiViewFixture(root, id = "multi") {
   events.push(
     { kind: "step_started", by: "conductor", actor: "alice", step: "review-order", t: 1800 },
     { kind: "step_started", by: "conductor", actor: "bob", step: "confirm-delivery", t: 1900 },
+    // Parallel narration: each actor's words belong to that actor's view and step.
+    ...[
+      ["alice", "review-order", 2500, "Alice checks the order total."],
+      ["bob", "confirm-delivery", 3000, "Bob looks for the delivery note."],
+    ].map(([actor, step, t, text]) => ({ kind: "agent_text", by: "agent", actor, step, t, text })),
     {
       kind: "expect_result",
       by: "conductor",

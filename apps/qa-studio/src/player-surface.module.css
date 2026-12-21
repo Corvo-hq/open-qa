@@ -41,10 +41,10 @@
   border-radius: 4px;
 }
 .progress,
-.gap,
+.thinking,
+.missing,
 .outside,
-.step,
-.failure {
+.step {
   position: absolute;
   inset-block: 0;
 }
@@ -52,26 +52,137 @@
   background: var(--player-fg);
   border-radius: inherit;
 }
-.gap {
+/* Idle time: a solid, labelled band. In compressed mode it is one second wide. */
+.thinking {
+  inset-block: -1px;
+  background: color-mix(in srgb, var(--player-thinking) 55%, transparent);
+  border-radius: 2px;
+}
+/* Unrecorded time: an amber band with a reason in the legend and tooltip. */
+.missing {
+  inset-block: -2px;
   background: repeating-linear-gradient(
-    120deg,
-    var(--player-inactivity) 0 2px,
-    transparent 2px 4px
+    45deg,
+    var(--player-missing) 0 3px,
+    color-mix(in srgb, var(--player-missing) 35%, transparent) 3px 6px
   );
+  border-radius: 1px;
 }
 .outside {
   background: var(--player-unavailable);
 }
-.step,
-.failure {
-  top: -1px;
-  height: 6px;
+/* Chapter marks: each step starts with a tall tick. */
+.step {
+  top: -4px;
+  height: 12px;
   width: 2px;
+  margin-left: -1px;
   background: var(--player-fg);
   box-shadow: 0 0 1px var(--player-shadow);
 }
-.failure {
-  background: var(--player-failure);
+.step[data-status="failed"] {
+  background: var(--player-error);
+}
+/* A finished step closes with a short bracket that hangs below the track. */
+.stepEnd {
+  position: absolute;
+  top: 2px;
+  height: 8px;
+  width: 5px;
+  margin-left: -4px;
+  border-right: 2px solid var(--player-fg);
+  border-bottom: 2px solid var(--player-fg);
+  opacity: 0.8;
+  filter: drop-shadow(0 0 1px var(--player-shadow));
+}
+.stepEnd[data-status="failed"] {
+  border-color: var(--player-error);
+}
+/* Problems: red dots above the track. */
+.marker {
+  position: absolute;
+  top: 0;
+  width: 9px;
+  height: 9px;
+  margin: -1px 0 0 -4.5px;
+  border-radius: 50%;
+  background: var(--player-error);
+  box-shadow: 0 0 0 1.5px var(--player-surface);
+  pointer-events: none;
+}
+.marker[data-count] {
+  width: 11px;
+  height: 11px;
+  margin: -2px 0 0 -5.5px;
+}
+.marker[data-level="warning"] {
+  background: var(--player-surface);
+  border: 2px solid var(--player-error);
+}
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin: 0;
+  padding: 0 0 2px;
+  list-style: none;
+  font-size: 12px;
+  line-height: 1.4;
+  color: color-mix(in srgb, var(--player-fg) 80%, transparent);
+}
+.legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.legend i {
+  display: inline-block;
+  width: 12px;
+  height: 6px;
+  border-radius: 2px;
+}
+.legend [data-legend="thinking"] i {
+  background: color-mix(in srgb, var(--player-thinking) 55%, transparent);
+}
+.legend [data-legend="missing"] i {
+  background: repeating-linear-gradient(
+    45deg,
+    var(--player-missing) 0 2px,
+    color-mix(in srgb, var(--player-missing) 35%, transparent) 2px 4px
+  );
+}
+.legend [data-legend="error"] i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--player-error);
+}
+.legend [data-legend="warning"] i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 2px solid var(--player-error);
+}
+.legend [data-legend="step"] i {
+  width: 2px;
+  height: 10px;
+  background: var(--player-fg);
+}
+.legend [data-legend="step-end"] i {
+  width: 5px;
+  height: 8px;
+  border-right: 2px solid var(--player-fg);
+  border-bottom: 2px solid var(--player-fg);
+  border-radius: 0;
+  background: none;
+  opacity: 0.8;
+}
+.legend [data-legend="outside"] i {
+  background: var(--player-track);
+  opacity: 0.6;
+}
+.legend .legendNote {
+  color: var(--player-missing);
 }
 .thumb {
   position: absolute;
@@ -99,8 +210,11 @@
 .tip {
   position: absolute;
   bottom: 100%;
+  display: flex;
+  flex-direction: column;
+  z-index: 3;
   width: max-content;
-  max-width: 100%;
+  max-width: min(100%, 28rem);
   overflow-wrap: anywhere;
   pointer-events: none;
   padding: 3px 6px;
@@ -109,6 +223,13 @@
   border-radius: 4px;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
+}
+.tipTime {
+  font-weight: 600;
+}
+.tipLine {
+  font-variant-numeric: normal;
+  white-space: pre-wrap;
 }
 .row {
   display: flex;

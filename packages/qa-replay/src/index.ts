@@ -1,6 +1,14 @@
 import type { ReplayEvent, ReplayIndex, ReplayManifest } from "@corvo/qa-engine/protocol";
-import type { CursorPoint, ViewTimeline } from "./multi-view";
+import type { ReplayAction } from "./actions";
+import type { Press, TrackPoint } from "./cursor";
+import type { ViewTimeline } from "./multi-view";
 export * from "./multi-view";
+export * from "./actions";
+export * from "./cursor";
+export * from "./camera";
+export * from "./timeline";
+export * from "./overlay";
+export * from "./image-diff";
 
 export interface ReplayView {
   timeline?: ViewTimeline;
@@ -8,6 +16,8 @@ export interface ReplayView {
   blocks: Record<string, ReplayEvent[]>;
   offset: number;
   viewport: { width: number; height: number };
+  /** Browser actions on this view. Without them, cursor points come from the timeline. */
+  actions?: ReplayAction[];
 }
 export interface ReplayBundle {
   manifest: ReplayManifest | null;
@@ -23,52 +33,73 @@ export function runTime(view: ReplayView, row: ReplayEvent): number {
   );
 }
 
-export function replayCursorPoints(view: ReplayView, previous?: CursorPoint): CursorPoint[] {
-  const native = Object.values(view.blocks)
-    .flat()
-    .flatMap((row): CursorPoint[] => {
-      const data = row.event.data;
-      if (row.event.type !== 3 || !data || typeof data !== "object" || Array.isArray(data))
-        return [];
-      const t = runTime(view, row);
-      // rrweb records mouse, touch and drag positions in timestamped batches.
-      if ([1, 6, 12].some((source) => source === data.source) && Array.isArray(data.positions))
-        return data.positions.flatMap((p) =>
+export interface NativePointer {
+  points: TrackPoint[];
+  presses: Press[];
+  /**
+   * Which node had keyboard focus from each time on: rrweb Focus sets it; Blur of that node and a
+   * rebuilt document (full snapshot) clear it to null.
+   */
+  focus: { t: number; id: number | null }[];
+}
+/** The focused node at run time t, or null when nothing has focus. */
+export function focusAt(focus: NativePointer["focus"], t: number) {
+  return focus.findLast((f) => f.t <= t)?.id ?? null;
+}
+
+/** Real pointer data that rrweb recorded in the loaded blocks, in run time. */
+export function nativePointer(view: ReplayView): NativePointer {
+  const points: TrackPoint[] = [],
+    presses: Press[] = [],
+    focus: NativePointer["focus"] = [];
+  const changes: { t: number; seq: number; id: number | null; blur?: number }[] = [];
+  for (const row of Object.values(view.blocks).flat()) {
+    const data = row.event.data;
+    // A full snapshot rebuilds the document: the old focused node is gone.
+    if (row.event.type === 2) changes.push({ t: runTime(view, row), seq: row.seq, id: null });
+    if (row.event.type !== 3 || !data || typeof data !== "object" || Array.isArray(data)) continue;
+    const t = runTime(view, row);
+    // rrweb records mouse, touch and drag positions in timestamped batches.
+    if ([1, 6, 12].some((source) => source === data.source) && Array.isArray(data.positions)) {
+      for (const p of data.positions)
+        if (
           p &&
           typeof p === "object" &&
           !Array.isArray(p) &&
           typeof p.x === "number" &&
           typeof p.y === "number" &&
           typeof p.timeOffset === "number"
-            ? [{ t: t + p.timeOffset, x: p.x, y: p.y, click: false }]
-            : []
-        );
-      // Focus and blur have synthetic coordinates. Scroll events contain scroll offsets.
-      if (
-        data.source === 2 &&
-        [0, 1, 2, 3, 4, 7, 9].some((type) => type === data.type) &&
-        typeof data.x === "number" &&
-        typeof data.y === "number"
-      )
-        return [
-          {
-            t,
-            x: data.x,
-            y: data.y,
-            click: data.type === 2 || data.type === 4 || data.type === 7,
-          },
-        ];
-      return [];
-    })
-    .sort((a, b) => a.t - b.t);
-  let nearby = 0;
-  const semantic = [...(view.timeline?.cursors ?? [])]
-    .sort((a, b) => a.t - b.t)
-    .filter((p) => {
-      while (nearby < native.length && native[nearby].t < p.t - 250) nearby++;
-      return !p.click || nearby === native.length || native[nearby].t > p.t;
-    });
-  return [...(previous ? [previous] : []), ...semantic, ...native].sort((a, b) => a.t - b.t);
+        )
+          points.push({ t: t + p.timeOffset, x: p.x, y: p.y, source: "native" });
+      continue;
+    }
+    if (data.source !== 2) continue;
+    // Focus has no coordinates; it locates keyboard input on the focused node.
+    if (data.type === 5 && typeof data.id === "number")
+      changes.push({ t, seq: row.seq, id: data.id });
+    if (data.type === 6 && typeof data.id === "number")
+      changes.push({ t, seq: row.seq, id: null, blur: data.id });
+    // Mouse up, down, click, context menu, double click, touch start and end carry positions.
+    if (
+      [0, 1, 2, 3, 4, 7, 9].some((type) => type === data.type) &&
+      typeof data.x === "number" &&
+      typeof data.y === "number"
+    ) {
+      points.push({ t, x: data.x, y: data.y, source: "native" });
+      if (data.type === 2 || data.type === 4 || data.type === 7)
+        presses.push({ t, x: data.x, y: data.y, kind: data.type === 4 ? "dblclick" : "click" });
+    }
+  }
+  const order = (a: { t: number }, b: { t: number }) => a.t - b.t;
+  let focused: number | null = null;
+  for (const change of changes.sort((a, b) => a.t - b.t || a.seq - b.seq)) {
+    // Blur of a node that no longer has focus (focus moved on first) changes nothing.
+    if (change.blur !== undefined && change.blur !== focused) continue;
+    if (change.id === focused) continue;
+    focused = change.id;
+    focus.push({ t: change.t, id: change.id });
+  }
+  return { points: points.sort(order), presses: presses.sort(order), focus };
 }
 
 function loadedCheckpoints(view: ReplayView) {
