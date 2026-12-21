@@ -438,6 +438,7 @@ it("cancels an in-flight layout scan and detaches its session while the renderer
     const controller = new AbortController();
     const send = session.send.bind(session);
     vi.spyOn(session, "send").mockImplementation(async (method, params) => {
+      const forward = () => send(method, params);
       if (method === "DOMSnapshot.captureSnapshot") {
         // A synchronous XHR holds the renderer without consuming a CPU core.
         void page
@@ -448,11 +449,11 @@ it("cancels an in-flight layout scan and detaches its session while the renderer
           })
           .catch(() => {});
         await rendererBlocked;
-        const scan = send(method, params);
+        const scan = forward();
         setImmediate(() => controller.abort(new Error("Synthetic cancellation")));
         return scan;
       }
-      return send(method, params);
+      return forward();
     });
     await expect(maskedScreenshot(page, { signal: controller.signal })).rejects.toThrow(
       "Synthetic cancellation"
