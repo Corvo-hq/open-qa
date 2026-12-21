@@ -30,6 +30,33 @@ const example = {
 };
 
 describe("run event protocol", () => {
+  it("records a wait for resources by name and count only", () => {
+    const event = {
+      seq: 3,
+      t: 10,
+      by: "conductor",
+      kind: "lease_requested",
+      resources: [
+        { actor: "buyer", kind: "app-user", count: 2, step: "sign_in" },
+        { actor: "$flow", kind: "named", count: 1, resource: "inbox" },
+      ],
+    };
+    expect(runEventSchema.parse(event)).toEqual(event);
+    const leaked = [{ ...event.resources[0], value: { password: "p" } }];
+    expect(runEventSchema.safeParse({ ...event, resources: leaked }).success).toBe(false);
+    const ended = { seq: 4, t: 20, by: "conductor", kind: "lease_failed", reason: "timeout" };
+    expect(runEventSchema.parse(ended)).toEqual(ended);
+    // Logs written before these events go straight from the phase to the lease.
+    const old = {
+      seq: 3,
+      t: 10,
+      by: "conductor",
+      kind: "lease_acquired",
+      leaseId: "l1",
+      resources: [],
+    };
+    expect(runEventSchema.parse(old)).toEqual(old);
+  });
   it("preserves semantic descriptions and viewport points alongside legacy refs", () => {
     const target = {
       layer: "semantic",

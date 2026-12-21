@@ -72,6 +72,14 @@ jobs:
           path: ${{ runner.temp }}/studio-workflow/*.png
           if-no-files-found: error
           retention-days: 7
+      - name: Verify the Studio Resources page in both themes and at phone width
+        run: node apps/qa-studio/scripts/verify-resources.mjs "$RUNNER_TEMP/studio-resources"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: studio-resources-screenshots
+          path: ${{ runner.temp }}/studio-resources/*.png
+          if-no-files-found: error
+          retention-days: 7
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-dry-run
