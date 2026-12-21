@@ -188,3 +188,15 @@ it.each(["sk-ant-api03-fixture", "sk-proj-fixture_123", "sk-fixture123"])(
     }
   }
 );
+
+it("emits public word endings immediately and preserves short hyphenated field names", () => {
+  const redactor = new SecretRedactor();
+  const stream = redactor.stream();
+  expect(stream.push("public-address")).toBe("public-address");
+  expect(stream.push(" task")).toBe(" task");
+  redactor.add(["sk-test-123"]);
+  expect(redactor.json({ "sk-test-123": "sk-test-123", "sk-proj-fixture_only": "value" })).toEqual({
+    "sk-test-123": "[redacted]",
+    "[redacted]": "value",
+  });
+});

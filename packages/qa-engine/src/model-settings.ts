@@ -1,8 +1,9 @@
 import { z } from "zod";
 
-// Exclude a bare format prefix, which also occurs in CLI help and schema sources.
+// Match provider prefixes with a payload, opaque legacy keys, or long key material.
+// Short hyphenated field names and bare format prefixes also appear in public metadata.
 export const providerKeyPattern =
-  /\bsk-(?!(?:ant-(?:api|oat)\d+-|proj-|svcacct-)(?![A-Za-z0-9_-]))[A-Za-z0-9_-]{8,}/;
+  /\bsk-(?:(?:ant-(?:api|oat)\d+-|proj-|svcacct-|admin-)[A-Za-z0-9_-]+|[A-Za-z0-9_-]{32,}|[A-Za-z0-9]{8,}(?![A-Za-z0-9_-]))/;
 
 export const modelPresets = {
   anthropic: ["sonnet", "opus", "haiku"],
