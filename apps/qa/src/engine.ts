@@ -496,7 +496,7 @@ export function createEngine(options: EngineOptions) {
     onViewOpened: (id, view) => views.get(id)?.push(view),
     onUsage: (id, role, usage, context) => captures.get(id)?.recordUsage(role, usage, context),
     placement: options.placement ?? "local-host",
-    clock: { now: Date.now },
+    clock: { now: Date.now, monotonic: () => performance.now() },
     ids: {
       next: (prefix) =>
         prefix === "run" && options.runId ? options.runId : `${prefix}_${randomUUID()}`,

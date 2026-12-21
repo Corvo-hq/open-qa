@@ -87,7 +87,7 @@ const runtime: AgentRuntime = {
   },
 };
 
-/** A stage that boots 2.5 s late behind a connection with 20-30 ms of delay each way. */
+/** A stage that boots 2.5 s late behind a connection that takes 30 ms there and 20 ms back. */
 function remoteExecutor(inner: Executor): Executor {
   return {
     ...inner,
@@ -97,13 +97,13 @@ function remoteExecutor(inner: Executor): Executor {
       const target = Number(new URL(handle.endpoint).port);
       const proxy = net.createServer((client) => {
         const stage = net.connect(target, "127.0.0.1");
-        for (const [from, to] of [
-          [client, stage],
-          [stage, client],
+        for (const [from, to, ms] of [
+          [client, stage, 30],
+          [stage, client, 20],
         ] as const) {
           let sent = Promise.resolve();
           from.on("data", (chunk) => {
-            const wait = delay(20 + Math.random() * 10);
+            const wait = delay(ms);
             sent = sent.then(() => wait).then(() => void to.write(chunk));
           });
           from.on("close", () => void sent.then(() => to.destroy()));
@@ -171,7 +171,7 @@ try {
       release: async () => {},
     },
     hooks: { run: async () => undefined },
-    clock: { now: () => Date.now() },
+    clock: { now: () => Date.now(), monotonic: () => performance.now() },
     ids: { next: () => randomUUID() },
     target: { url: origin },
     brief: { qaMd: "Synthetic clock measurement." },
@@ -218,6 +218,11 @@ try {
   }
   console.log(`${mode}: ${verdict}, ${projection.events.length} events`);
   console.table(rows);
+  if (verdict !== "passed" || rows.length !== steps.length)
+    throw new Error("The run did not finish");
+  // Every tick within 100 ms of its change, beyond what the change itself took.
+  const off = rows.filter((row) => Math.abs(row["gap tick to change"] - row["real gap"]) >= 100);
+  if (off.length) throw new Error(`Not aligned: ${off.map((row) => row.step).join(", ")}`);
 } finally {
   for (const response of live.values()) response.end();
   app.closeAllConnections();

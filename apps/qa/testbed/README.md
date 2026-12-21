@@ -35,7 +35,7 @@ Redirect 被攔截後，Chromium 顯示本地 `chrome-error://chromewebdata/`，
 
 ## 量測章節刻度
 
-`chapter-clock.ts` 跑一個合成 run：兩個 actor 各用自己的瀏覽器 context，每個步驟一開始就讓頁面變化，再列出 Studio 的章節刻度和錄影畫面相差幾毫秒。`remote` 會讓 stage 晚啟動，並在連線上加延遲。數字取決於真實時間，因此不列入測試。
+`chapter-clock.ts` 跑一個合成 run：兩個 actor 各用自己的瀏覽器 context，每個步驟一開始就讓頁面變化，再列出 Studio 的章節刻度和錄影畫面相差幾毫秒。`remote` 會讓 stage 晚啟動，並在連線上加固定延遲（去程 30 ms、回程 20 ms）。任何一個步驟的換算誤差達到 100 ms 就會失敗。數字取決於真實時間，因此不列入測試；固定時序的版本在 `apps/qa-studio/src/chapter-clock.test.ts`。
 
 ```bash
 cd apps/qa

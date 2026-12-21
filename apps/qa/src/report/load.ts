@@ -4,7 +4,7 @@ import {
   readExecutionSnapshot,
   readResultTrace,
   runEventSchema,
-  stageClockOffset,
+  readStageClock,
   runUsageSchema,
   type RunEvent,
 } from "@corvo/qa-engine/protocol";
@@ -168,9 +168,14 @@ export async function loadReport(root: string, runId: string, projectId?: string
   }
   const embedded = embeddedAssets(assets, files);
   resources = embedded.resources;
-  let stageEvents: RunEvent[];
+  const stageClock = readStageClock(events);
+  // Only logs from before the measurement need the stage's own, to find record_started in both.
+  let stageEvents: RunEvent[] = [];
   try {
-    stageEvents = lines(await file(stage, "events.ndjson")).map((row) => runEventSchema.parse(row));
+    if (!stageClock)
+      stageEvents = lines(await file(stage, "events.ndjson")).map((row) =>
+        runEventSchema.parse(row)
+      );
   } catch {
     throw new Error("Could not read replay events");
   }
@@ -180,15 +185,21 @@ export async function loadReport(root: string, runId: string, projectId?: string
         throw new Error("Invalid replay index path");
       const { index } = await replayReader.index(view.view);
       if (index.view !== view.view) throw new Error("Replay view does not match index");
-      const anchor = (rows: RunEvent[]) =>
-        rows.find((event) => event.kind === "record_started" && event.view === view.view);
-      const runAnchor = anchor(events),
-        stageAnchor = anchor(stageEvents);
-      // Older logs did not measure the stage's clock; both logs' record_started comes closest.
-      const measured = stageClockOffset(events);
-      const offset = measured ?? (runAnchor && stageAnchor ? runAnchor.t - stageAnchor.t : 0);
-      if (measured === null && (!runAnchor || !stageAnchor))
-        replay.warnings.push(`Clock anchor missing for ${view.view}; using stage time.`);
+      let offset = 0;
+      if (stageClock) {
+        if ("offset" in stageClock) offset = stageClock.offset;
+        else
+          replay.warnings.push(
+            `${view.view}: Recording could not be aligned with the run; its times may be off.`
+          );
+      } else {
+        const anchor = (rows: RunEvent[]) =>
+          rows.find((event) => event.kind === "record_started" && event.view === view.view);
+        const runAnchor = anchor(events),
+          stageAnchor = anchor(stageEvents);
+        if (runAnchor && stageAnchor) offset = runAnchor.t - stageAnchor.t;
+        else replay.warnings.push(`Clock anchor missing for ${view.view}; using stage time.`);
+      }
       const blocks: (typeof replay.views)[number]["blocks"] = {};
       let base: string | undefined;
       for (const block of index.blocks) {

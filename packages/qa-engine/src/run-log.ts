@@ -15,8 +15,8 @@ export class RunLog {
   private t = 0;
   private writes: Promise<void> = Promise.resolve();
   private failure: { error: unknown } | undefined;
-  /** Run time minus stage time; 0 leaves the stage's times as they are. */
-  stageOffset = 0;
+  /** Run time minus stage time. Until it is known, a stage event counts from its arrival. */
+  stageOffset: number | undefined;
   constructor(
     private readonly store: RunStore,
     private readonly runId: string,
@@ -26,34 +26,22 @@ export class RunLog {
     private readonly onEvent?: (event: RunEvent) => void
   ) {}
 
-  /** Milliseconds since the run started. */
+  /** Whole milliseconds since the run started. */
   now(): number {
-    return this.clock.now() - this.startedAt;
+    return Math.floor(this.clock.now() - this.startedAt);
   }
   conductor(event: UnsequencedRunEvent): void {
-    this.write({ ...this.inRunTime(event), t: this.now() } as Omit<RunEvent, "seq">);
+    this.write({ ...event, t: this.now() } as Omit<RunEvent, "seq">);
   }
   stage(event: RunEvent): void {
-    const { seq: _stageSeq, ...rest } = this.inRunTime(event);
-    this.write({ ...rest, t: event.t + this.stageOffset } as Omit<RunEvent, "seq">);
+    const { seq: _stageSeq, ...rest } = event;
+    const t = this.stageOffset === undefined ? this.now() : event.t + this.stageOffset;
+    this.write({ ...rest, t } as Omit<RunEvent, "seq">);
   }
   // Rejects with the first failed write; later writes are dropped after a failure.
   async flush(): Promise<void> {
     await this.writes;
     if (this.failure) throw this.failure.error;
-  }
-
-  // The stage times a barrier's actions itself, whoever reports them.
-  private inRunTime<E extends UnsequencedRunEvent | RunEvent>(event: E): E {
-    if (event.kind !== "together_fired") return event;
-    return {
-      ...event,
-      actions: event.actions.map((action) =>
-        action.startedAt === undefined
-          ? action
-          : { ...action, startedAt: Math.max(0, action.startedAt + this.stageOffset) }
-      ),
-    };
   }
 
   private write(event: Omit<RunEvent, "seq">): void {

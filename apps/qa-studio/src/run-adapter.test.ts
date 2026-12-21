@@ -518,10 +518,12 @@ it("puts chapters on the page changes they belong to, and still proves typed tex
   for (const row of rows) {
     // Every action reached the run log late, so pairing it with the stage's copy misleads.
     row.t += offset + (row.kind === "action" ? late : 0);
+    // This one was logged at its arrival, before the offset was known, which came out 30 ms high.
+    if (row.target?.name === "Name") row.t = 5150 + offset - 30;
     // The second step starts as its page changes.
     if (row.step === "inspect") row.t = change + offset;
   }
-  Object.assign(rows[0], { t: 0, stageClock: { offset, error: 1 } });
+  Object.assign(rows[0], { t: 0, stageClock: { offset, error: 30 } });
   rows.sort((a, b) => a.t - b.t).forEach((row, i) => (row.seq = i + 1));
   const text = rows.map((row) => JSON.stringify(row)).join("\n") + "\n";
   Object.assign(stored.eventIndex, { bytes: Buffer.byteLength(text), lastT: rows.at(-1).t });

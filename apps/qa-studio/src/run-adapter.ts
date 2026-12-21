@@ -24,7 +24,7 @@ import {
 import { formatZoned } from "@/ui/lib/format-time";
 import {
   runEventSchema,
-  stageClockOffset,
+  readStageClock,
   type ReplayIndex,
   type ReplayManifest,
   type RunEvent,
@@ -45,18 +45,19 @@ const projectEvent = (e: RunProjection["events"][number]) => ({
 });
 /**
  * Milliseconds to add to stage time to get run log time for a view's recording. A run measures
- * this when its stage starts and says so in its log. Older logs do not: they keep stage-reported
- * events (actions, network) at stage time, while the conductor logs its own copy of record_started
- * when the control response arrives. There, pairing stage-reported events keeps the recording with
- * its actions; the record_started anchors are only a fallback (they include control latency).
+ * this and says so in its log; null when it tried and failed. Older logs say nothing: they keep
+ * stage-reported events (actions, network) at stage time, while the conductor logs its own copy of
+ * record_started when the control response arrives. There, pairing stage-reported events keeps the
+ * recording with its actions; the record_started anchors are only a fallback (they include control
+ * latency).
  */
 export function replayClockOffset(
   runEvents: readonly RunEvent[],
   stageEvents: readonly RunEvent[],
   view: string
 ): number | null {
-  const measured = stageClockOffset(runEvents);
-  if (measured !== null) return measured;
+  const clock = readStageClock(runEvents);
+  if (clock) return "offset" in clock ? clock.offset : null;
   const deltas: number[] = [];
   for (const [e, t] of stagePairs(runEvents, stageEvents, view)) {
     deltas.push(e.t - t);
@@ -101,6 +102,12 @@ export function* stagePairs(
     // The run log clamps times to stay monotonic, so it can only be later than the stage.
     if (e.t >= t) yield [e, t];
   }
+}
+
+/** Idle time to shorten: none when nobody knows what the recordings show during it. */
+function idleGaps(events: readonly RunEvent[]) {
+  const clock = readStageClock(events);
+  return clock && "unavailable" in clock ? [] : inactivityRanges(events);
 }
 
 /** Run time ranges a view's recording does not cover, from the manifest's segments. */
@@ -191,8 +198,11 @@ export class RunAdapter {
     manifest: ReplayManifest,
     stageEvents: readonly RunEvent[]
   ) {
-    const gaps = inactivityRanges(events);
-    const measured = stageClockOffset(events) ?? 0;
+    const gaps = idleGaps(events);
+    const clock = readStageClock(events);
+    // A stage event logged before the measurement ended counts from its arrival, which can be up
+    // to the error earlier than the measured time.
+    const lead = clock && "offset" in clock ? clock.offset - clock.error : 0;
     const budget = { bytes: SCAN_BUDGET_BYTES };
     const busy: { start: number; end: number }[] = [];
     const visible = new Set<number>();
@@ -225,7 +235,7 @@ export class RunAdapter {
         for (const action of runActions)
           if (
             typedValue(action) !== null &&
-            typedTextProven({ action, runActions, stageActions, offset: measured, sessions, trace })
+            typedTextProven({ action, runActions, stageActions, lead, sessions, trace })
           )
             visible.add(action.seq);
       } catch {
@@ -274,7 +284,7 @@ export class RunAdapter {
       formatZoned(0, { timeZone });
       const flow = await runFlow(this.root, run.flow, executionSnapshot).catch(() => null);
       // Without a readable recording there is nothing to show, so nothing to verify.
-      let scanned = { inactivity: inactivityRanges(p.events), visible: new Set<number>() };
+      let scanned = { inactivity: idleGaps(p.events), visible: new Set<number>() };
       let recordings: RunDetail["recordings"] = [];
       let recording: RunDetail["recording"];
       try {
@@ -489,13 +499,21 @@ export class RunAdapter {
     if (!selected || !viewId || !validViewId(viewId)) throw new Error("Recording unavailable");
     const { view, index } = await reader.index(viewId);
     if (kind === "index") {
-      const offset = replayClockOffset(run.projection.events, await this.stageEvents(id), viewId);
+      const { events } = run.projection;
+      // Only logs from before the measurement need the stage's own to find the offset.
+      const old = readStageClock(events) === null;
+      const offset = replayClockOffset(events, old ? await this.stageEvents(id) : [], viewId);
       return {
         index,
         viewport: view.viewport,
         timeline: viewTimeline(run.projection.events, viewId),
         offset: offset ?? 0,
-        warning: offset === null ? "Clock anchor missing. Using stage time." : null,
+        warning:
+          offset !== null
+            ? null
+            : old
+              ? "Clock anchor missing. Using stage time."
+              : "This recording could not be aligned with the run. Its times may be off.",
       };
     }
     if (kind === "block") {

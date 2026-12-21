@@ -5,6 +5,7 @@ import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import { chromium } from "playwright";
 import { afterEach, expect, it } from "vitest";
+import type { StageClock } from "@corvo/qa-engine/protocol";
 import { reportFixture } from "./testing/fixture";
 import { generateReport } from "./generate";
 import { loadReport } from "./load";
@@ -287,11 +288,23 @@ it("places recordings with the offset the run measured, and older runs as before
   expect((await load()).replay.views.map((view) => view.offset)).toEqual([300]);
   const path = join(directory, "events.ndjson");
   const [first, ...rest] = (await readFile(path, "utf8")).trim().split("\n");
-  const measured = { ...JSON.parse(first!), stageClock: { offset: 240, error: 2 } };
-  await writeFile(path, [JSON.stringify(measured), ...rest].join("\n") + "\n");
-  const { replay } = await load();
-  expect(replay.views.map((view) => view.offset)).toEqual([240]);
-  expect(replay.warnings.filter((warning) => warning.includes("Clock"))).toEqual([]);
+  const loadMeasured = async (stageClock: StageClock) => {
+    const measured = { ...JSON.parse(first!), stageClock };
+    await writeFile(path, [JSON.stringify(measured), ...rest].join("\n") + "\n");
+    const { views, warnings } = (await load()).replay;
+    return { offsets: views.map((view) => view.offset), warnings };
+  };
+  const { warnings } = await loadMeasured({ offset: 240, error: 2 });
+  expect(warnings).toEqual([]);
+  // A run that measured, or tried to, does not need the stage's own log.
+  await writeFile(join(directory, "stage/events.ndjson"), "corrupt");
+  expect(await loadMeasured({ offset: 240, error: 2 })).toEqual({ offsets: [240], warnings });
+  expect(await loadMeasured({ unavailable: "imprecise" })).toEqual({
+    offsets: [0],
+    warnings: ["web: Recording could not be aligned with the run; its times may be off."],
+  });
+  await writeFile(path, [first, ...rest].join("\n") + "\n");
+  await expect(load()).rejects.toThrow("Could not read replay events");
 });
 
 it("isolates symlink artifacts and corrupt replay blocks without changing the result", async () => {

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import type { RunEvent } from "@corvo/qa-engine/protocol";
+import type { RunEvent, StageClock } from "@corvo/qa-engine/protocol";
 import { playbackTimeline } from "@corvo/qa-replay";
 import {
   chapters,
@@ -280,7 +280,7 @@ it("aligns recordings with stage-reported events, not the conductor's record_sta
 it("uses the offset the run measured for every view, whatever its events suggest", () => {
   const event = (kind: string, t: number, view: string) =>
     ({ seq: 1, t, kind, by: "agent", actor: view, view, tool: "web_click", ms: 5 }) as RunEvent;
-  const phase = (stageClock?: { offset: number; error: number }) =>
+  const phase = (stageClock?: StageClock) =>
     ({
       seq: 1,
       t: 900,
@@ -297,7 +297,10 @@ it("uses the offset the run measured for every view, whatever its events suggest
       replayClockOffset([phase(), phase({ offset: 640, error: 2 }), ...logged], stage, view)
     ).toBe(640);
   expect(replayClockOffset([phase({ offset: 0, error: 2 }), ...logged], stage, "web")).toBe(0);
-  // A run that did not measure keeps what its events suggest.
+  // A run that could not measure has no offset, however plausible its events look.
+  const failed = phase({ unavailable: "imprecise" });
+  expect(replayClockOffset([phase(), failed, ...logged], stage, "web")).toBeNull();
+  // An old log, which says nothing, keeps what its events suggest.
   expect(replayClockOffset([phase(), ...logged], stage, "web")).toBe(760);
   expect(replayClockOffset([phase(), ...logged], stage, "admin")).toBe(1290);
 });

@@ -24,14 +24,15 @@ const context = {
   by: z.enum(["agent", "program", "replay", "hook", "conductor", "system"]),
 };
 /**
- * The stage's clock on the run's: run time = stage time + `offset`, give or take `error`. The run
- * log uses run time throughout; recordings and the stage's own event log keep stage time.
+ * The stage's clock on the run's: run time = stage time + `offset`, wrong by `error` at most.
+ * Recordings and the stage's own event log are in stage time; the run log is in run time. When
+ * `unavailable`, nobody knows the offset: the stage did not answer in time, or too slowly to tell.
  */
-export const stageClockSyncSchema = z.strictObject({
-  offset: z.number().finite(),
-  error: millisecondsSchema,
-});
-export type StageClockSync = z.infer<typeof stageClockSyncSchema>;
+export const stageClockSchema = z.union([
+  z.strictObject({ offset: z.number().finite(), error: millisecondsSchema }),
+  z.strictObject({ unavailable: z.enum(["unanswered", "imprecise"]) }),
+]);
+export type StageClock = z.infer<typeof stageClockSchema>;
 const recording = { view: idSchema, format: z.literal("rrweb"), index: idSchema };
 
 /** Why a wait for resources ended without a lease. */
@@ -84,6 +85,7 @@ export const runEventSchema = z.discriminatedUnion("kind", [
         actor: idSchema,
         step: idSchema,
         tool: idSchema,
+        /** In stage time: the actions of one barrier compare only with each other. */
         startedAt: millisecondsSchema.optional(),
         ok: z.boolean(),
       })
@@ -110,8 +112,8 @@ export const runEventSchema = z.discriminatedUnion("kind", [
     modelAccess: z.enum(["login", "env"]).optional(),
     agentAt: z.enum(["host", "stage"]).optional(),
     marker: idSchema.optional(),
-    /** On the phase that starts once the stage is ready; older logs have none. */
-    stageClock: stageClockSyncSchema.optional(),
+    /** Once per recorded run, on the first phase after the measurement ended. */
+    stageClock: stageClockSchema.optional(),
   }),
   // The run starts waiting for resources: names and counts only, never a resource value.
   // The wait ends with lease_acquired or lease_failed; older logs have no request.
@@ -288,12 +290,13 @@ const eventKinds = new Set<string>(runEventSchema.options.map((schema) => schema
 const eventFields = new Set(runEventSchema.options.flatMap((schema) => Object.keys(schema.shape)));
 
 /**
- * What a run log says to add to stage time to get its own time, or null when it does not say: the
- * log then predates the measurement, and its stage events are still in stage time.
+ * What a run log says about the stage's clock. Null when it says nothing: the run recorded no
+ * page, or the log predates the measurement and mixes run time with stage time. A run that tried
+ * and failed says `unavailable` instead, and must not be read like an old log.
  */
-export function stageClockOffset(events: readonly RunEvent[]): number | null {
+export function readStageClock(events: readonly RunEvent[]): StageClock | null {
   for (const event of events)
-    if (event.kind === "run_phase" && event.stageClock) return event.stageClock.offset;
+    if (event.kind === "run_phase" && event.stageClock) return event.stageClock;
   return null;
 }
 

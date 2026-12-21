@@ -3,7 +3,7 @@ import { compile } from "./compile";
 import { runFlow, type ConductorDeps } from "./conductor";
 import { parseFlow } from "./flow";
 import type { StageClient } from "./ports";
-import { runEventSchema, stageClockOffset, type RunEvent } from "./protocol";
+import { readStageClock, runEventSchema, type RunEvent } from "./protocol";
 import { RunLog } from "./run-log";
 import { SecretRedactor } from "./secret-redactor";
 import { measureStageClock } from "./stage-clock";
@@ -35,95 +35,120 @@ function reached(behind: number, trips: [number, number][]) {
 
 it("stops at the first round trip that is quick enough", async () => {
   const stage = reached(640, [[3, 5]]);
-  expect(await stage.measure()).toEqual({ offset: 641, error: 4 });
+  expect(await stage.measure()).toEqual({ offset: 641, error: 5 });
   expect(stage.health).toHaveBeenCalledOnce();
 });
 
-it("trusts the fastest of several slow round trips", async () => {
-  // Connecting makes the first one slow and lopsided.
+it("narrows the range with every trip, and stays right about the worst error", async () => {
+  // Connecting makes the first one slow; the others are lopsided in both directions.
   const stage = reached(5000, [
     [300, 40],
-    [45, 45],
-    [40, 70],
+    [45, 5],
+    [4, 70],
     [30, 34],
-    [90, 20],
   ]);
-  expect(await stage.measure()).toEqual({ offset: 5002, error: 32 });
-  expect(stage.health).toHaveBeenCalledTimes(5);
+  // The trip that was quickest there and the one that was quickest back decide together.
+  expect(await stage.measure()).toEqual({ offset: 5001, error: 6 });
+  expect(stage.health).toHaveBeenCalledTimes(3);
 });
 
-it("does not hold up the run for a very slow stage", async () => {
-  const stage = reached(100, [[1500, 1500]]);
-  expect(await stage.measure()).toEqual({ offset: 100, error: 1500 });
-  expect(stage.health).toHaveBeenCalledOnce();
+it.each([
+  // Halfway through the trip would be 125 ms off here, however often it is repeated.
+  [260, 10, { unavailable: "imprecise" }],
+  [10, 260, { unavailable: "imprecise" }],
+  // The largest worst error that still leaves room within 100 ms, and one past it.
+  [98, 0, { offset: 591, error: 50 }],
+  [100, 0, { unavailable: "imprecise" }],
+])("uses an offset only when its worst error is small: %i ms there, %i back", async (...trip) => {
+  const [there, back, expected] = trip;
+  const stage = reached(640, [[there, back]]);
+  const clock = await stage.measure();
+  expect(clock).toEqual(expected);
+  if ("offset" in clock) expect(Math.abs(clock.offset - 640)).toBeLessThanOrEqual(clock.error);
+  expect(stage.health).toHaveBeenCalledTimes(10);
 });
 
 it("measures a stage that started before the run", async () => {
-  const measured = await measureStageClock(
-    { health: async () => ({ status: "ready", t: 90_000 }) },
-    () => 200,
-    running
-  );
-  expect(measured).toEqual({ offset: -89_800, error: 0 });
+  const health = async () => ({ status: "ready" as const, t: 90_000 });
+  expect(await measureStageClock({ health }, () => 200, running)).toEqual({
+    offset: -89_800,
+    error: 1,
+  });
 });
 
-it("keeps what it has when a later round trip fails or the run's clock is set back", async () => {
-  const times = [0, 0, 0, 60, 60, 60, 20, 20, 20];
-  const answers = [30, 90, 100];
-  const measured = await measureStageClock(
-    {
-      health: async () => {
-        const t = answers.shift();
-        if (t === undefined || answers.length === 0) throw new Error("Connection lost");
-        return { status: "ready", t };
-      },
-    },
-    () => times.shift()!,
-    running
-  );
-  expect(measured).toEqual({ offset: 0, error: 30 });
-  const failing = { health: () => Promise.reject(new Error("Unavailable")) };
-  expect(await measureStageClock(failing, () => 0, running)).toBeUndefined();
+it("starts over when another stage process answers, whose clock started later", async () => {
+  const clock = new FakeClock(10_000);
+  // The first process started at 0, the one that replaced it at 9,000.
+  const starts = [0, 9000, 9000, 9000];
+  const health = async () => {
+    clock.advance(20);
+    const t = clock.now() - (starts.shift() ?? 9000);
+    clock.advance(20);
+    return { status: "ready" as const, t };
+  };
+  const measured = await measureStageClock({ health }, () => clock.now(), running);
+  expect(measured).toEqual({ offset: 9000, error: 21 });
 });
 
-it("puts what the stage reports on the run's clock, whoever logs it", async () => {
+it("keeps what it has when a trip fails or time runs out, and says when it has nothing", async () => {
+  for (const last of [
+    () => Promise.reject(new Error("Connection lost")),
+    // Ignores the signal, so only the deadline ends the wait.
+    () => new Promise<never>(() => {}),
+  ]) {
+    const deadline = new AbortController();
+    const clock = new FakeClock(500);
+    const health = vi.fn(async () => {
+      if (health.mock.calls.length > 1) {
+        setImmediate(() => deadline.abort());
+        return last();
+      }
+      clock.advance(40);
+      return { status: "ready" as const, t: 0 };
+    });
+    const now = () => clock.now();
+    const measured = await measureStageClock({ health }, now, deadline.signal);
+    expect(measured).toEqual({ offset: 520, error: 21 });
+    expect(await measureStageClock({ health }, now, deadline.signal)).toEqual({
+      unavailable: "unanswered",
+    });
+  }
+});
+
+it("logs stage events in run time, from their arrival until the offset is known", async () => {
   const store = new MemoryRunStore();
   await store.createRun({ id: "run", flow: "fake", startedAt: 1000 });
   const clock = new FakeClock(1000);
   const log = new RunLog(store, "run", clock, 1000, new SecretRedactor());
+  const crash = { kind: "page_crash" as const, by: "system" as const, view: "web" };
+  clock.advance(700.5);
+  log.stage({ seq: 7, t: 30, ...crash });
   log.stageOffset = 640;
-  const fired = {
-    kind: "together_fired" as const,
-    by: "conductor" as const,
-    barrier: "b",
-    maxSkewMs: 0,
-    actions: [
-      { actor: "a", step: "s", tool: "send", startedAt: 100, ok: true },
-      { actor: "b", step: "t", tool: "send", ok: false },
-    ],
-  };
-  log.stage({ seq: 7, t: 110, ...fired });
-  clock.advance(800);
-  log.conductor(fired);
-  // Reported at 850 on the run's clock but delivered later, or before the run started.
-  log.stage({ seq: 8, t: 210, kind: "page_crash", by: "system", view: "web" });
-  log.stageOffset = -5000;
-  log.stage({ seq: 9, t: 100, ...fired });
+  clock.advance(500);
+  log.stage({ seq: 8, t: 210, ...crash });
+  log.conductor({ kind: "agent_text", by: "agent", text: "Now" });
+  // Delivered after a later event was logged.
+  log.stage({ seq: 9, t: 300, ...crash });
   await log.flush();
-  const events = store.getRun("run")!.events;
-  expect(events.map((event) => event.t)).toEqual([750, 800, 850, 850]);
-  expect(
-    events.flatMap((event) =>
-      event.kind === "together_fired" ? event.actions.map((action) => action.startedAt) : []
-    )
-  ).toEqual([740, undefined, 740, undefined, 0, undefined]);
+  expect(store.getRun("run")!.events.map((event) => event.t)).toEqual([700, 850, 1200, 1200]);
 });
 
 /**
  * Two actors, each with a browser of its own. The run's clock reads `epoch` at the start; the stage
- * boots `boot` later and counts from there. Every request takes `trip` each way.
+ * boots `boot` later and counts from there. `trip` is how long a request takes [there, back].
  */
-async function parallelRun({ boot = 640, trip = 0, health = true } = {}) {
+async function parallelRun(
+  options: {
+    boot?: number;
+    trip?: [number, number];
+    health?: StageClient["health"];
+    record?: ["rrweb"] | [];
+    hook?: (stage: StageClient) => Promise<void>;
+    minutes?: number;
+    now?: () => number;
+  } = {}
+) {
+  const { boot = 640, trip = [0, 0], record = ["rrweb"], hook, minutes } = options;
   const epoch = 1_800_000_000_000;
   const clock = new FakeClock(epoch);
   const actual: { step: string; t: number }[] = [];
@@ -136,19 +161,30 @@ async function parallelRun({ boot = 640, trip = 0, health = true } = {}) {
       return super.provision(...args);
     }
   }
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
   const act: ScriptedToolHandler = async (call) => {
+    await settle();
     clock.advance(500);
     const [actor, step] = [call.args.actor, call.args.step] as [string, string];
     // What the page's recording would say, had it been read on the run's clock.
     actual.push({ step, t: clock.now() - epoch });
     stage.append({ kind: "action", by: "agent", actor, step, view: `${actor}.${actor}`, ...reply });
     // The event stream delivers it before the agent hears back.
-    await new Promise((resolve) => setImmediate(resolve));
+    await settle();
     return { ok: true, data: {}, ms: 0 };
   };
   const reply = { tool: "web_click", args: {}, ok: true, ms: 0 };
   const store = new MemoryRunStore();
   const actors = ["alice", "bob"];
+  const health = vi.fn<StageClient["health"]>(
+    options.health ??
+      (async () => {
+        clock.advance(trip[0]);
+        const t = clock.now() - epoch - boot;
+        clock.advance(trip[1]);
+        return { status: "ready", t };
+      })
+  );
   const deps: ConductorDeps = {
     executor: new LateExecutor(),
     placement: "local-host",
@@ -174,13 +210,7 @@ async function parallelRun({ boot = 640, trip = 0, health = true } = {}) {
             await new Promise<void>((resolve) => (wake = resolve));
           }
         },
-        health: async (): ReturnType<StageClient["health"]> => {
-          if (!health) throw new Error("Unavailable");
-          clock.advance(trip);
-          const t = clock.now() - started;
-          clock.advance(trip);
-          return { status: "ready", t };
-        },
+        health,
       });
     },
     leases: { acquire: () => Promise.reject(new Error("No leases")), release: async () => {} },
@@ -202,9 +232,13 @@ async function parallelRun({ boot = 640, trip = 0, health = true } = {}) {
         ).start(options);
       },
     },
-    hooks: new FakeHooks(),
+    hooks: new FakeHooks(async (_, context) => {
+      await hook?.(context.stage);
+    }),
     store,
-    clock,
+    clock: options.now
+      ? { now: options.now, monotonic: () => clock.now() }
+      : { now: () => clock.now() },
     ids: { next: () => "run" },
     target: { url: "https://app.example.test/" },
     brief: { qaMd: "Synthetic" },
@@ -218,7 +252,9 @@ async function parallelRun({ boot = 640, trip = 0, health = true } = {}) {
       name: "Clock",
       story: "Two actors at once",
       tier: "T1",
-      record: ["rrweb"],
+      record,
+      ...(hook && { setup: [{ hook: "prepare" }] }),
+      ...(minutes && { budget: { minutes } }),
       actors: Object.fromEntries(actors.map((a) => [a, { views: [a] }])),
       views: Object.fromEntries(actors.map((a) => [a, { surface: "web", start: "/" }])),
       steps: actors.flatMap((actor) =>
@@ -232,54 +268,123 @@ async function parallelRun({ boot = 640, trip = 0, health = true } = {}) {
     })
   );
   const { verdict } = await runFlow(plan, deps);
-  expect(verdict).toBe("passed");
-  const events = store.getRun("run")!.events;
+  const { run, result, events } = store.getRun("run")!;
   const logged = events.flatMap((event) =>
     event.kind === "action" ? [{ step: event.step!, t: event.t }] : []
   );
   const by = (a: { step: string }, b: { step: string }) => a.step.localeCompare(b.step);
-  return { events, logged: logged.sort(by), actual: actual.sort(by), reported };
+  return {
+    verdict,
+    events,
+    logged: logged.sort(by),
+    actual: actual.sort(by),
+    reported,
+    health,
+    took: result!.finishedAt - run.startedAt,
+  };
 }
-const actionTime = (event: RunEvent) => (event.kind === "action" ? [event.t] : []);
 const measuredPhases = (events: readonly RunEvent[]) =>
-  events.filter((event) => event.kind === "run_phase" && event.stageClock);
+  events.flatMap((event) =>
+    event.kind === "run_phase" && event.stageClock ? [event.stageClock] : []
+  );
 
 it.each([
-  ["a local stage", { boot: 640, trip: 0 }, 640],
-  ["a remote stage", { boot: 4200, trip: 40 }, 4200],
-])("logs both actors' steps and actions on one clock with %s", async (_, options, offset) => {
-  const { events, logged, actual, reported } = await parallelRun(options);
-  // The recording keeps stage time; the log says how to get from there to its own.
-  expect(stageClockOffset(events)).toBe(offset);
-  expect(measuredPhases(events)).toMatchObject([
-    { phase: "leasing", stageClock: { offset, error: options.trip } },
-  ]);
-  expect(logged).toHaveLength(4);
-  expect(logged).toEqual(actual);
-  expect(reported.map((event) => event.t + offset)).toEqual(events.flatMap(actionTime));
-  // Each step's chapter starts before its own action, by no more than the time that passed.
-  for (const event of events)
-    if (event.kind === "step_started") {
-      const action = actual.find((a) => a.step === event.step)!;
-      expect(action.t - event.t).toBeGreaterThanOrEqual(500);
-      expect(action.t - event.t).toBeLessThanOrEqual(1000);
-    }
+  ["a local stage", { boot: 640 }, { offset: 640, error: 1 }],
+  // Lopsided, so the measurement is 10 ms off and says it can be up to 21.
+  ["a remote stage", { boot: 4200, trip: [30, 10] }, { offset: 4190, error: 21 }],
+] as const)("logs both actors' steps and actions on one clock with %s", async (_, given, clock) => {
+  const run = await parallelRun(given as Parameters<typeof parallelRun>[0]);
+  expect(run.verdict).toBe("passed");
+  expect(measuredPhases(run.events)).toEqual([clock]);
+  expect(readStageClock(run.events)).toEqual(clock);
+  const wrong = clock.offset - given.boot;
+  expect(Math.abs(wrong)).toBeLessThanOrEqual(clock.error);
+  expect(run.logged).toHaveLength(4);
+  expect(run.logged).toEqual(run.actual.map(({ step, t }) => ({ step, t: t + wrong })));
+  // The recording keeps stage time, so adding the offset puts it on the logged actions.
+  expect(run.reported.map((event) => event.t + clock.offset)).toEqual(
+    run.events.flatMap((event) => (event.kind === "action" ? [event.t] : []))
+  );
 });
 
-it("runs on without a measurement when the stage does not answer, and does not claim one", async () => {
-  const unanswered = await parallelRun({ health: false });
-  expect(stageClockOffset(unanswered.events)).toBeNull();
-  expect(measuredPhases(unanswered.events)).toEqual([]);
-  vi.spyOn(AbortSignal, "timeout").mockReturnValue(AbortSignal.abort(new Error("Timed out")));
-  expect(stageClockOffset((await parallelRun()).events)).toBeNull();
+it("does not wait for the measurement, and says so when it did not finish", async () => {
+  // Setup, steps and all take 2,640 ms; the budget is 2,700 ms.
+  const budget = { minutes: 2.7 / 60 };
+  const plain = await parallelRun({ ...budget, record: [] });
+  expect(plain).toMatchObject({ verdict: "passed", took: 2640 });
+  let answer!: (response: Awaited<ReturnType<StageClient["health"]>>) => void;
+  const pending = new Promise<Parameters<typeof answer>[0]>((resolve) => (answer = resolve));
+  const slow = await parallelRun({ ...budget, health: () => pending });
+  expect(slow).toMatchObject({ verdict: "passed", took: plain.took });
+  expect(slow.events.at(-1)!.t).toBe(plain.events.at(-1)!.t);
+  const unanswered = { unavailable: "unanswered" };
+  expect(measuredPhases(slow.events)).toEqual([unanswered]);
+  expect(slow.events.find((e) => e.kind === "run_phase" && e.stageClock)).toMatchObject({
+    phase: "cleanup",
+  });
+  // Without an offset, an action counts from its arrival: on the run's clock all the same.
+  expect(slow.logged).toEqual(slow.actual);
+  // An answer after the run changes nothing.
+  answer({ status: "ready", t: 0 });
+  await pending;
+  expect(measuredPhases(slow.events)).toEqual([unanswered]);
+  const failing = await parallelRun({ health: () => Promise.reject(new Error("Unavailable")) });
+  expect(failing).toMatchObject({ verdict: "passed", took: plain.took });
+  expect(measuredPhases(failing.events)).toEqual([unanswered]);
+  const lopsided = await parallelRun({ trip: [260, 10] });
+  expect(lopsided.verdict).toBe("passed");
+  expect(measuredPhases(lopsided.events)).toEqual([{ unavailable: "imprecise" }]);
 });
 
-it("reads run logs written before the measurement", () => {
+it("keeps the budget's own edge where it was", async () => {
+  const never = () => new Promise<never>(() => {});
+  for (const [ms, verdict] of [
+    [2641, "passed"],
+    [2640, "error"],
+  ] as const)
+    for (const options of [{ record: [] as [] }, {}, { health: never }])
+      expect((await parallelRun({ minutes: ms / 60_000, ...options })).verdict).toBe(verdict);
+});
+
+it("measures only runs that record, including those a hook records", async () => {
+  const none = await parallelRun({ record: [] });
+  expect(none.health).not.toHaveBeenCalled();
+  expect(measuredPhases(none.events)).toEqual([]);
+  expect(none.logged).toEqual(none.actual);
+  const hooked = await parallelRun({
+    record: [],
+    hook: async (stage) => {
+      const view = { actor: "alice", view: "extra", type: "page" as const };
+      await stage.openView({ ...view, url: "https://app.example.test/" });
+      await stage.recordStart({ views: ["extra"] });
+      await stage.recordStop({ views: ["extra"] });
+    },
+  });
+  expect(hooked.verdict).toBe("passed");
+  expect(measuredPhases(hooked.events)).toEqual([{ offset: 640, error: 1 }]);
+});
+
+it("times a run by a clock nobody can set back", async () => {
+  // The system time is set back by 399 ms again and again; only Unix times may show it.
+  let read = 0;
+  const run = await parallelRun({
+    trip: [20, 20],
+    now: () => 1_800_000_000_000 - 399 * read++,
+  });
+  expect(measuredPhases(run.events)).toEqual([{ offset: 640, error: 21 }]);
+  expect(run.logged).toEqual(run.actual);
+});
+
+it("tells runs that could not measure from logs written before runs measured", () => {
   const old = { seq: 1, t: 0, by: "conductor", kind: "run_phase", phase: "leasing" };
   const event = runEventSchema.parse(old);
   expect(event).toEqual(old);
-  expect(stageClockOffset([event])).toBeNull();
-  expect(
-    stageClockOffset([event, { ...event, stageClock: { offset: 0, error: 1 } } as RunEvent])
-  ).toBe(0);
+  expect(readStageClock([event])).toBeNull();
+  for (const stageClock of [{ offset: 0, error: 1 }, { unavailable: "imprecise" }])
+    expect(readStageClock([event, runEventSchema.parse({ ...old, stageClock })])).toEqual(
+      stageClock
+    );
+  // Nothing between knowing and not knowing.
+  for (const stageClock of [{}, { offset: 1 }, { offset: 1, error: 1, unavailable: "imprecise" }])
+    expect(runEventSchema.safeParse({ ...old, stageClock }).success).toBe(false);
 });
