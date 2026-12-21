@@ -168,7 +168,8 @@ try {
   await ready();
   check(
     "default paused at recorded failure",
-    (await page.getByLabel("Playback position", { exact: true }).inputValue()) === "31125"
+    (await page.getByLabel("Playback position", { exact: true }).getAttribute("data-run-time")) ===
+      "31125"
   );
   check(
     "failure navigation before recording",
@@ -346,7 +347,7 @@ try {
   await page.getByRole("button", { name: "Share", exact: true }).click();
   await page.getByRole("checkbox", { name: /Start at current time/ }).check();
   await page.waitForTimeout(650);
-  const clickTime = Number(await slider.inputValue());
+  const clickTime = Number(await slider.getAttribute("data-run-time"));
   await page.getByRole("dialog").getByRole("button", { name: "Copy link" }).click();
   const copied = await page.evaluate(() => window.copied);
   check(
