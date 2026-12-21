@@ -217,6 +217,7 @@ describe("CTRF 0.3.0", () => {
     const build = (input: ReportAttempt[]) =>
       buildCtrfReport(selectReportAttempts(input, "batch-42", true), { id: "batch-42" });
     const report = build(runs);
+    expect(report.extra.openQa.schemaVersion).toBe(3);
     const validation = new Validator(schema as Schema, "7").validate(
       JSON.parse(JSON.stringify(report))
     );

@@ -365,12 +365,19 @@ it("matches short registered literals without folding separators or affecting un
   try {
     const page = await browser.newPage();
     expect(await validMaskSelector(page, String.raw`.md\:before\:block`)).toBe(true);
-    setScreenshotPolicy(page, new Set(["123"]), []);
+    setScreenshotPolicy(page, new Set(["123\n"]), []);
     await page.setContent('<p style="margin:0;font:20px monospace">CVC <span>1</span>23</p>');
     const match = await maskedScreenshot(page);
     expect(match.masked).toBe(true);
     expect(await sample(match.buffer, 70, 18)).toEqual([0, 0, 0]);
     await page.setContent('<p style="margin:0;font:20px monospace;background:lime">1 2 3</p>');
+    const spaced = await maskedScreenshot(page);
+    expect(spaced.masked).toBe(false);
+    expect(await sample(spaced.buffer, 25, 15)).toEqual([0, 0, 0]);
+    await page.setContent('<p style="margin:0;font:20px monospace">12<br>3</p>');
+    expect((await maskedScreenshot(page)).masked).toBe(false);
+    setScreenshotPolicy(page, new Set(["1", "12", "123"]), []);
+    await page.setContent('<p style="margin:0;font:20px monospace;background:lime">12 and 1</p>');
     const absent = await maskedScreenshot(page, { verifyPoint: { x: 18, y: 10 } });
     expect(absent).toMatchObject({ masked: true, pointVerified: true });
     expect(await sample(absent.buffer, 25, 15)).toEqual([0, 255, 0]);

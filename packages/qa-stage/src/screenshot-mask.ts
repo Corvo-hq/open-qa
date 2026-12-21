@@ -36,16 +36,18 @@ export async function validMaskSelector(page: Page, selector: string) {
       // CSS recovers some unclosed constructs at EOF. They must not consume
       // the next selector when the stage or recorder joins the list.
       const sheet = new CSSStyleSheet();
-      sheet.insertRule(value + " , #open-qa-probe {}");
+      sheet.insertRule(value + ",#open-qa-probe {}");
       const rule = sheet.cssRules[0];
       if (!(rule instanceof CSSStyleRule) || !rule.selectorText.endsWith(", #open-qa-probe"))
         return false;
-      // Inspect canonical selector syntax, excluding literals and escapes.
-      const syntax = rule.selectorText.replace(
-        /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\/\*[\s\S]*?\*\/|\\./g,
-        ""
-      );
-      return !/::|:(?:before|after|first-letter|first-line)\b/i.test(syntax);
+      // Forgiving selectors can drop pseudo-elements during serialization.
+      return [value, rule.selectorText].every((selector) => {
+        const syntax = selector.replace(
+          /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\/\*[\s\S]*?\*\/|\\./g,
+          ""
+        );
+        return !/::|:(?:before|after|first-letter|first-line)\b/i.test(syntax);
+      });
     } catch {
       return false;
     }
@@ -107,43 +109,48 @@ function matchRuns(runs: string[], values: ReadonlySet<string>, matches: Set<num
   if (!values.size) return true;
   if (runs.reduce((n, run) => n + run.length, 0) > 4_000_000) return false;
   const compact = (text: string) => text.replace(/[\s\p{Cf}]/gu, "");
-  function index(parts: string[]) {
-    const text = parts.join("");
-    return { parts, text, coverage: new Int32Array(text.length + 1) };
-  }
-  let normalized: ReturnType<typeof index> | undefined;
-  let literal: ReturnType<typeof index> | undefined;
+  const parts = runs.map(compact);
+  const text = parts.join("");
+  const coverage = new Int32Array(text.length + 1);
+  let literal: string | undefined;
   let remaining = 64_000_000;
   let complete = true;
   for (const source of values) {
-    if (!source) continue;
-    const compressed = compact(source);
-    const short = compressed.length < 4;
-    const value = short ? source : compressed;
-    const { text, coverage } = short
-      ? (literal ??= index(runs))
-      : (normalized ??= index(runs.map(compact)));
+    const trimmed = source.trim();
+    const value = compact(trimmed);
+    if (!/^.{3}/su.test(value)) continue;
     if ((remaining -= text.length) < 0) {
       complete = false;
       break;
     }
+    let hits = 0;
     for (let at = text.indexOf(value); at >= 0; at = text.indexOf(value, at + 1)) {
+      hits++;
       coverage[at]!++;
       coverage[at + value.length]!--;
     }
-  }
-  for (const indexed of [literal, normalized]) {
-    if (!indexed) continue;
-    let depth = 0,
-      offset = 0;
-    for (const [i, run] of indexed.parts.entries()) {
-      let mask = false;
-      for (let j = 0; j < run.length; j++) {
-        depth += indexed.coverage[offset++]!;
-        if (depth) mask = true;
+    if (hits && /^.{3}$/su.test(value)) {
+      // Every exact match is also a compact match. Extra compact matches
+      // could be short codes split across lines or unrelated adjacent digits.
+      literal ??= runs.join("");
+      if ((remaining -= literal.length) < 0) {
+        complete = false;
+        break;
       }
-      if (mask) matches.add(i);
+      for (let at = literal.indexOf(trimmed); at >= 0; at = literal.indexOf(trimmed, at + 1))
+        hits--;
+      if (hits > 0) complete = false;
     }
+  }
+  let depth = 0,
+    offset = 0;
+  for (const [i, part] of parts.entries()) {
+    let mask = false;
+    for (let j = 0; j < part.length; j++) {
+      depth += coverage[offset++]!;
+      if (depth) mask = true;
+    }
+    if (mask) matches.add(i);
   }
   return complete;
 }

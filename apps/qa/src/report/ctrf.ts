@@ -366,7 +366,7 @@ export function buildCtrfReport(
     runId: options.id,
     extra: {
       openQa: {
-        schemaVersion: 2,
+        schemaVersion: 3,
         trials: options.trials ?? [],
         quarantine: tests.flatMap(({ extra: { openQa: qa }, attemptId }) =>
           qa.quarantined && qa.outcome !== "passed"

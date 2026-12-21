@@ -228,6 +228,8 @@ it("classifies a browser closed during a locator wait without raw error content"
 it.each([
   "[",
   ".x::before",
+  ":is(.acct::before)",
+  ".a\\",
   "a:first-letter",
   '[data-testid="balance',
   "[data-testid=balance] /* balance",

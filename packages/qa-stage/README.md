@@ -469,8 +469,9 @@ registered literals; rrweb checks individual serialized strings. An inline
 element can split a secret across strings in a recording even though screenshot
 masking matches the joined text. Mark the enclosing element for both formats.
 Screenshot matching removes whitespace, zero-width separators and soft hyphens
-from each layout run and registered value. Values shorter than four UTF-16 units
-after normalization use exact matching against the original, uncompressed runs. Configured
+from each layout run and registered value. Values shorter than three characters after normalization are skipped.
+Three-character values are trimmed before literal comparison. A match found only
+after removing separators is masked and leaves coverage unverified. Configured
 secrets enter the registry before cookies and local storage. The scan prioritizes registry
 order and reports incomplete coverage when its text or comparison budget runs
 out. Multi-column text matches cover the container and remain unverified.
