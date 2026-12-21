@@ -341,18 +341,21 @@ export class RunAdapter {
           ).catch(() => scanned);
         const views = (manifest?.views ?? []).filter((v) => validViewId(v.view));
         clock = playerClock(alignment, views.length > 0);
-        if (alignment.state !== "legacy") {
-          const read = await Promise.all(views.map((v) => replay.index(v.view).catch(() => null)));
-          duration = playerEnd(
-            clock,
-            p.duration,
-            read.flatMap((view) => view?.index ?? [])
-          );
-        }
+        // An old log's times stay as they are, so its recordings are not read for them.
+        const indexes = new Map<string, ReplayIndex>();
+        if (alignment.state !== "legacy")
+          for (const read of await Promise.all(
+            views.map((v) => replay.index(v.view).catch(() => null))
+          ))
+            if (read) indexes.set(read.view.view, read.index);
+        duration = playerEnd(clock, p.duration, [...indexes.values()]);
         recordings = [];
-        for (const v of manifest?.views ?? []) {
-          if (!validViewId(v.view)) continue;
-          const timeline = playerTimeline(viewTimeline(p.events, v.view), clock);
+        for (const v of views) {
+          const timeline = playerTimeline(
+            viewTimeline(p.events, v.view),
+            clock,
+            indexes.get(v.view) ?? null
+          );
           let missing: NonNullable<RunDetail["recordings"][number]["missing"]> = [];
           if (v.segments.some((s) => s.missing.length))
             try {
@@ -574,7 +577,7 @@ export class RunAdapter {
       return {
         index,
         viewport: view.viewport,
-        timeline: playerTimeline(viewTimeline(events, viewId), playerClock(alignment, true)),
+        timeline: playerTimeline(viewTimeline(events, viewId), playerClock(alignment, true), index),
         offset: offset ?? 0,
         warning:
           offset !== null ? null : old ? "Clock anchor missing. Using stage time." : OWN_CLOCK_NOTE,

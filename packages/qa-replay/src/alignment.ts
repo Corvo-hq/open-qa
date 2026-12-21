@@ -11,8 +11,9 @@ import type { ViewTimeline } from "./multi-view";
  * | unavailable | last `stage_clock`: no offset  | recording time       | its own time             | the last frame                            |
  * | legacy      | no `stage_clock`               | run time             | where its events suggest | the run's end                             |
  *
- * "Its own time" is always `recordingTime`, for the end as for every frame. While there is nothing
- * to play, the player shows the log, so it counts run time in every state.
+ * "Its own time" is always `recordingTime`, for the end as for every frame, and a measured view is
+ * open for all of its frames (`playerTimeline`). While there is nothing to play, the player shows
+ * the log, so it counts run time in every state.
  *
  * A live run goes from no recording to one, and from measuring to measured or unavailable.
  * `carryTime` says where the player goes then.
@@ -91,6 +92,24 @@ export function recordingTime(
 }
 
 type Recorded = Pick<ReplayIndex, "calibrations" | "blocks">;
+/**
+ * When a view's first and last frames play, in whole milliseconds that include both. A new document
+ * always starts a new block, so the ends of the blocks are the ends of every document in them.
+ */
+function frameSpan({ calibrations, blocks }: Recorded, offset: number) {
+  if (!blocks.length) return null;
+  const at = (edge: "first" | "last") =>
+    blocks.map(
+      ({ seq, timestamp, t }) =>
+        offset +
+        recordingTime({ calibrations }, { seq: seq[edge], timestamp: timestamp[edge], t: t[edge] })
+    );
+  return {
+    first: Math.max(0, Math.floor(Math.min(...at("first")))),
+    last: Math.ceil(Math.max(...at("last"))),
+  };
+}
+
 /** The player's end: never before the last frame it can place, or null when nothing says. */
 export function playerEnd(
   clock: PlayerClock,
@@ -99,20 +118,29 @@ export function playerEnd(
 ): number | null {
   const offset = clockOffset(clock);
   if (offset === null) return runDuration;
-  const frames = indexes.flatMap((index) =>
-    index.blocks.map(({ seq, timestamp, t }) =>
-      Math.ceil(
-        offset + recordingTime(index, { seq: seq.last, timestamp: timestamp.last, t: t.last })
-      )
-    )
-  );
-  if (clock.basis === "recording") return Math.max(0, ...frames);
-  return frames.length || runDuration !== null ? Math.max(runDuration ?? 0, ...frames) : null;
+  const ends = indexes.flatMap((index) => frameSpan(index, offset)?.last ?? []);
+  if (clock.basis === "recording") return Math.max(0, ...ends);
+  return ends.length || runDuration !== null ? Math.max(runDuration ?? 0, ...ends) : null;
 }
 
-/** A view's timeline for the player: on the recording's own clock, nothing that is in run time. */
-export function playerTimeline(timeline: ViewTimeline, clock: PlayerClock): ViewTimeline {
-  return clock.basis === "recording"
-    ? { ...timeline, openedAt: 0, closedAt: null, cursors: [] }
-    : timeline;
+/**
+ * A view's timeline for the player. The run logs when it opened and closed a view, on its own side
+ * of the connection, so a measured recording can have frames before the one and after the other.
+ * They are frames of an open view: the view is open for all of them. On the recording's own clock
+ * nothing in run time counts, and an old log keeps what it says.
+ */
+export function playerTimeline(
+  timeline: ViewTimeline,
+  clock: PlayerClock,
+  index: Recorded | null
+): ViewTimeline {
+  if (clock.basis === "recording") return { ...timeline, openedAt: 0, closedAt: null, cursors: [] };
+  const frames = index && clock.offset !== null ? frameSpan(index, clock.offset) : null;
+  if (!frames) return timeline;
+  const { openedAt, closedAt } = timeline;
+  return {
+    ...timeline,
+    openedAt: Math.min(openedAt, frames.first),
+    closedAt: closedAt === null ? null : Math.max(closedAt, frames.last),
+  };
 }

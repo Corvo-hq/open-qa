@@ -52,6 +52,7 @@ function recording(blocks: ReplayEvent[][], checkpoint: (number | null)[] = bloc
     options: {
       key: "test-" + Math.random(),
       index: {
+        calibrations: [] as { document: string; seq: number; browserTime: number; t: number }[],
         blocks: rows.map((block, i) => ({
           path: path(i),
           bytes: 1,
@@ -109,22 +110,25 @@ async function shown(
 }
 
 it("summarizes visible page changes, navigations and field input without keeping text", () => {
-  const summary = summarizeRows([
-    row(0, 4, { href: "https://a.test/?token=abc", width: 800, height: 600 }),
-    snapshot(10, field(3, { name: "nickname" }), field(4, { type: "password", name: "abc" })),
-    mutation(1000),
-    mutation(1300),
-    // Empty batches, fonts and console logs change nothing on screen.
-    mutation(2500, []),
-    row(2600, 3, { source: 10, family: "x" }),
-    row(2700, 3, { source: 11, payload: [] }),
-    row(4000, 3, { source: 1, positions: [] }),
-    focus(4100, 3),
-    input(4100, 3, " Ada "),
-    input(4200, 4, "****"),
-    blur(4300, 3),
-    row(9000, 4, { href: "https://a.test/next", width: 800, height: 600 }),
-  ]);
+  const summary = summarizeRows(
+    [
+      row(0, 4, { href: "https://a.test/?token=abc", width: 800, height: 600 }),
+      snapshot(10, field(3, { name: "nickname" }), field(4, { type: "password", name: "abc" })),
+      mutation(1000),
+      mutation(1300),
+      // Empty batches, fonts and console logs change nothing on screen.
+      mutation(2500, []),
+      row(2600, 3, { source: 10, family: "x" }),
+      row(2700, 3, { source: 11, payload: [] }),
+      row(4000, 3, { source: 1, positions: [] }),
+      focus(4100, 3),
+      input(4100, 3, " Ada "),
+      input(4200, 4, "****"),
+      blur(4300, 3),
+      row(9000, 4, { href: "https://a.test/next", width: 800, height: 600 }),
+    ],
+    { calibrations: [] }
+  );
   expect(summary).toEqual({
     busy: [
       { start: 1000, end: 1300 },
@@ -351,6 +355,27 @@ it("reads only blocks near the windows, within budget, and treats unread blocks 
   // Summaries are cached: a second scan reads nothing new, even with no budget left.
   await scanView({ ...options, budget: { bytes: 0 } });
   expect(reads).toEqual(["1.ndjson.gz"]);
+});
+
+it("finds page changes when the player shows them, and typing when the stage received it", async () => {
+  const { options, reads } = recording([
+    [snapshot(0, ...plain), focus(1000, 1), input(1050, 1, "Ada"), mutation(4000)],
+    [row(5000, 4, { href: "https://a.test/", width: 800, height: 600 }), mutation(9000)],
+  ]);
+  // Everything counts from the first event, which arrived 350 ms late.
+  options.index.calibrations = [{ document: "a", seq: 1, browserTime: 0, t: 350 }];
+  options.offset = 100;
+  options.typed = [{ start: 900, end: 1100 }];
+  // Only where the player shows them do the second block's changes reach this gap.
+  options.gaps = [{ start: 9400, end: 9500 }];
+  const { busy, trace } = await scanView(options);
+  expect(reads).toHaveLength(2);
+  expect(busy).toEqual([
+    { start: 1450, end: 1500 },
+    { start: 4450, end: 4450 },
+    { start: 9450, end: 9450 },
+  ]);
+  expect(trace.inputs).toMatchObject([{ t: 1050 }]);
 });
 
 it("reads and counts a block once when two requests miss it together", async () => {

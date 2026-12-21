@@ -48,7 +48,7 @@ import {
   playbackTimeline,
   type ReplayAction,
 } from "@corvo/qa-replay";
-import { Playhead, timeOn, type Position } from "./playhead";
+import { Playhead, timeOn } from "./playhead";
 import { PlayerSurface, type PlaybackPrefs } from "./player-surface";
 import { ActionEvidence, ShotThumbnail } from "./action-evidence";
 import { readableStepText, RunStepsPanel } from "./run-steps-panel";
@@ -274,11 +274,7 @@ export function RunDetailView({
   );
   // The actions the player follows, labels and seeks to.
   const actions = useMemo(() => (aligned ? listedActions : []), [aligned, listedActions]);
-  const [position, setPosition] = useState<Position>({ t: initial, on: data.clock }),
-    [playing, setPlaying] = useState(false),
-    [speed, setSpeed] = useState(1),
-    [rate, setRate] = useState(1),
-    [evidence, setEvidence] = useState<ReplayAction | null>(null),
+  const [evidence, setEvidence] = useState<ReplayAction | null>(null),
     [version, setVersion] = useState(0),
     [linked] = useState(() => linkedSelection(data.recordings, data.steps, query)),
     [chosenStep, setStep] = useState(linked.step),
@@ -306,9 +302,12 @@ export function RunDetailView({
     setNextEvent(data.nextEvent);
     setEventError("");
   }
-  // Everything below is in player time, which a live run can move to another clock.
-  const head = useRef(new Playhead(timeline, data.clock, initial));
-  const t = timeOn(data.clock, position, data.initialTime, duration);
+  // The playhead alone knows where the player is. Everything below is in player time, which a live
+  // run can move to another clock: until the playhead has moved too, this is where it will be.
+  const [head] = useState(() => new Playhead(timeline, data.clock, initial));
+  const shown = useSyncExternalStore(head.subscribe, head.shown, head.shown);
+  const { playing, speed, rate } = shown;
+  const t = timeOn(data.clock, shown, data.initialTime, duration);
   // A step chosen while the recordings had their own clock was only opened in the list.
   const [stepBasis, setStepBasis] = useState(data.clock.basis);
   if (stepBasis !== data.clock.basis) {
@@ -386,15 +385,14 @@ export function RunDetailView({
     warning: activeView ? "This view is not available." : null,
   };
   const keepPlaying = useCallback(() => {}, []);
-  const nowDisplay = useCallback(() => head.current.display(), []);
-  const now = useCallback(() => head.current.time(), []);
+  const now = head.time;
   // Other idle ranges, or a live run that has just been aligned: the player stays on its moment,
   // and on the view it shows until the agent acts again. Before any timer reads the playhead.
   useLayoutEffect(() => {
-    if (!head.current.place(timeline, data.clock, data.initialTime)) return;
-    const value = head.current.time();
+    if (!head.place(timeline, data.clock, data.initialTime)) return;
+    const value = head.time();
     followed.current = actions.findLast((a) => actionMoment(a) - 500 <= value)?.seq ?? null;
-  }, [timeline, data.clock, data.initialTime, actions]);
+  }, [head, timeline, data.clock, data.initialTime, actions]);
   const linkQuery = (time: number, stepId = chosenStep ?? stepFor(time)): LinkQuery => ({
     ...(aligned && { t: time }),
     ...(stepId && validId(stepId) ? { step: stepId } : {}),
@@ -408,9 +406,7 @@ export function RunDetailView({
     setActiveView(viewId, viewId === null ? (target?.actor ?? unrecorded) : null);
     const value = Math.min(duration, Math.max(0, Math.floor(time)));
     const stepId = chosen ?? (aligned ? stepFor(value, viewId) : chosenStep);
-    head.current.seek(value);
-    setPlaying(false);
-    setPosition({ t: value, on: data.clock });
+    head.seek(value);
     setStep(stepId);
     setVersion((v) => v + 1);
     onQuery({
@@ -419,15 +415,15 @@ export function RunDetailView({
       ...(viewId ? { view: viewId } : {}),
     });
   };
-  const skip = (direction: -1 | 1) => seek(head.current.after(direction * 5000));
+  const skip = (direction: -1 | 1) => seek(head.after(direction * 5000));
   const toggle = () => {
-    const next = !head.current.playing;
-    if (next && aligned) setStep(undefined);
-    if (next) head.current.play();
-    else head.current.pause();
-    setPosition(head.current.position());
-    setPlaying(next);
-    if (!next) onQuery(linkQuery(now()));
+    if (head.shown().playing) {
+      head.pause();
+      onQuery(linkQuery(now()));
+      return;
+    }
+    if (aligned) setStep(undefined);
+    head.play();
   };
   // While playing, the view with the latest action comes to the front.
   const follow = useRef({ enabled: false, actions: [] as ReplayAction[], views: [] as string[] });
@@ -442,19 +438,13 @@ export function RunDetailView({
   useEffect(() => {
     if (!playing) return;
     const tick = () => {
-      const at = head.current.position();
-      const value = at.t;
-      setPosition(at);
-      setRate(Math.round(head.current.rate() * 100) / 100);
+      head.tick();
+      const value = head.shown().t;
       const { enabled, actions, views } = follow.current;
       const latest = enabled ? actions.findLast((a) => actionMoment(a) - 500 <= value) : undefined;
       if (latest && latest.seq !== followed.current) {
         followed.current = latest.seq;
         if (views.includes(latest.view)) setActiveView(latest.view);
-      }
-      if (head.current.ended) {
-        head.current.pause();
-        setPlaying(false);
       }
     };
     const first = requestAnimationFrame(tick);
@@ -463,7 +453,7 @@ export function RunDetailView({
       cancelAnimationFrame(first);
       clearInterval(timer);
     };
-  }, [playing, setActiveView]);
+  }, [head, playing, setActiveView]);
   const playbackRate = playing ? rate : 1;
   const [shareTime, setShareTime] = useState(false);
   const copy = async () => {
@@ -673,7 +663,7 @@ export function RunDetailView({
   function chooseView(view: string) {
     const value = now();
     followed.current = actions.findLast((a) => actionMoment(a) - 500 <= value)?.seq ?? null;
-    setPosition(head.current.position());
+    head.tick();
     setActiveView(view);
     setStep(undefined);
     const nextStep = stepFor(value, view);
@@ -869,7 +859,7 @@ export function RunDetailView({
               className="contents"
             >
               <PlayerSurface
-                nowDisplay={nowDisplay}
+                nowDisplay={head.display}
                 timeline={timeline}
                 prefs={prefs}
                 onPrefs={updatePrefs}
@@ -891,11 +881,7 @@ export function RunDetailView({
                   }
                 }}
                 speed={speed}
-                onSpeed={(next) => {
-                  head.current.setSpeed(next);
-                  setPosition(head.current.position());
-                  setSpeed(next);
-                }}
+                onSpeed={(next) => head.setSpeed(next)}
                 toggle={toggle}
                 seek={seek}
                 time={t}

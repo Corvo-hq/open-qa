@@ -151,16 +151,72 @@ describe("where the player goes when its clock changes", () => {
   });
 });
 
-it("keeps run times out of a timeline on the recording's own clock", () => {
+describe("when a view is open for the player", () => {
   const cursors = [{ t: 900, x: 1, y: 1, click: true }];
-  const timeline = { actor: "a", type: "page" as const, openedAt: 700, closedAt: 800, cursors };
-  for (const state of ["measured", "legacy"] as const)
-    expect(playerTimeline(timeline, clocks[state])).toEqual(timeline);
-  for (const state of ["measuring", "unavailable"] as const)
-    expect(playerTimeline(timeline, clocks[state])).toEqual({
-      ...timeline,
+  const view = { actor: "a", type: "page" as const, cursors };
+  // The first document counts from an event that arrived 350 ms late, the second from one on time.
+  // So the first one's end is the last frame of all, though it is not in the last block.
+  const index = {
+    calibrations: [
+      { seq: 1, browserTime: 1000, t: 350 },
+      { seq: 5, browserTime: 5000, t: 4000 },
+    ],
+    blocks: [
+      {
+        seq: { first: 1, last: 4 },
+        timestamp: { first: 1000, last: 4900 },
+        t: { first: 0, last: 3900 },
+      },
+      {
+        seq: { first: 5, last: 8 },
+        timestamp: { first: 5000, last: 5100 },
+        t: { first: 4000, last: 4100 },
+      },
+    ],
+  } as unknown as Parameters<typeof playerTimeline>[2];
+  const [first, last] = [350, 4250];
+  const open = (
+    state: keyof typeof clocks,
+    openedAt: number,
+    closedAt: number | null,
+    read = index
+  ) => {
+    const timeline = playerTimeline({ ...view, openedAt, closedAt }, clocks[state], read);
+    return [timeline.openedAt, timeline.closedAt];
+  };
+
+  it("covers every frame of a measured view, and more when the log says so", () => {
+    expect(open("measured", 1200, 4800)).toEqual([offset + first, offset + last]);
+    expect(open("measured", 1200, null)).toEqual([offset + first, null]);
+    expect(open("measured", 700, 9000)).toEqual([700, 9000]);
+    expect(playerEnd(clocks.measured, 0, [index!])).toBe(offset + last);
+    // A stage that started long before the run: still a time in the run.
+    const early = { basis: "run", offset: -3000 } as const;
+    expect(playerTimeline({ ...view, openedAt: 5, closedAt: 10 }, early, index)).toMatchObject({
       openedAt: 0,
-      closedAt: null,
-      cursors: [],
+      closedAt: last - 3000,
     });
+  });
+
+  it("keeps what the log says for an old run, and without a readable recording", () => {
+    expect(open("legacy", 1200, 2000)).toEqual([1200, 2000]);
+    expect(open("legacy", 1200, null)).toEqual([1200, null]);
+    expect(open("measured", 1200, 2000, null)).toEqual([1200, 2000]);
+    expect(open("measured", 1200, 2000, { calibrations: [], blocks: [] })).toEqual([1200, 2000]);
+  });
+
+  it("is always on the recording's own clock, where nothing in run time counts", () => {
+    for (const state of ["measuring", "unavailable"] as const)
+      for (const closedAt of [null, 800])
+        expect(playerTimeline({ ...view, openedAt: 700, closedAt }, clocks[state], index)).toEqual({
+          ...view,
+          openedAt: 0,
+          closedAt: null,
+          cursors: [],
+        });
+    for (const state of ["measured", "legacy"] as const)
+      expect(
+        playerTimeline({ ...view, openedAt: 0, closedAt: null }, clocks[state], index).cursors
+      ).toBe(cursors);
+  });
 });

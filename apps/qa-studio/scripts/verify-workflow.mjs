@@ -8,7 +8,8 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
-import { measureLiveRun, multiViewFixture } from "./multi-view-fixture.mjs";
+import { CLOCK_CASES, clockCaseFixture, OFFSET, settleClock } from "./clock-cases.mjs";
+import { commitEvent, multiViewFixture, showRecordings } from "./multi-view-fixture.mjs";
 import { runFixture } from "./run-fixture.mjs";
 
 const output = resolve(process.argv[2]),
@@ -54,15 +55,31 @@ metadata.findings = [
 await writeFile(metadataFile, JSON.stringify(metadata));
 await runFixture(root, "typed", "web", { typing: true });
 await multiViewFixture(root);
-await multiViewFixture(root, "unaligned", { unaligned: true });
+await multiViewFixture(root, "unaligned", {
+  clock: { unavailable: "imprecise" },
+  late: 350,
+  missing: ["canvas"],
+});
+for (const given of CLOCK_CASES) await clockCaseFixture(root, given);
 // One is measured while its player is paused, the other while it plays.
 const liveRuns = {
   paused: "run_00000000-0000-4000-8000-000000000001",
   playing: "run_00000000-0000-4000-8000-000000000002",
 };
 const liveDirectories = {};
-for (const [name, id] of Object.entries(liveRuns))
-  liveDirectories[name] = (await multiViewFixture(root, id, { live: true })).directory;
+for (const [name, id] of Object.entries(liveRuns)) {
+  const measuring = { live: true, clock: { unavailable: "measuring" } };
+  liveDirectories[name] = (await multiViewFixture(root, id, measuring)).directory;
+}
+// These have only a log at first, so their player changes clocks twice.
+const loggedRuns = {
+  paused: "run_00000000-0000-4000-8000-000000000003",
+  playing: "run_00000000-0000-4000-8000-000000000004",
+};
+for (const id of Object.values(loggedRuns)) {
+  const given = { id, state: "log", closed: false };
+  liveDirectories[id] = (await clockCaseFixture(root, given, { live: true })).directory;
+}
 const child = spawn(
   process.execPath,
   [
@@ -273,7 +290,7 @@ try {
   }
   // Someone watches a live run while it is still measuring. When the result comes, in the middle of
   // a phase, the same player goes on from the same moment.
-  const offset = 640;
+  const offset = OFFSET;
   await page.route("**/api/projects/workshop/execution", (route) =>
     route.fulfill({ json: { state: "running" } })
   );
@@ -301,7 +318,7 @@ try {
     if (name === "paused") {
       const clock = bob.frameLocator("iframe").locator("#clock");
       await clock.filter({ hasText: /^5300$/ }).waitFor({ timeout: 10000 });
-      await measureLiveRun(liveDirectories[name], offset);
+      await settleClock(liveDirectories[name], "measured");
       await aligned();
       assert.equal(await runTime(), 5000 + offset, "the same moment, in run time");
       await button("Play").waitFor();
@@ -331,7 +348,7 @@ try {
         }, 20);
       });
       await page.waitForTimeout(1000);
-      await measureLiveRun(liveDirectories[name], offset);
+      await settleClock(liveDirectories[name], "measured");
       await aligned();
       await page.waitForTimeout(1500);
       await button("Pause").waitFor();
@@ -358,7 +375,101 @@ try {
       "the speed was reset"
     );
   }
+  // The same with no recording at first. The player counts run time, then the recording's own from
+  // its start, then run time again: each change starts from where the last one left the player.
+  for (const [name, id] of Object.entries(loggedRuns)) {
+    await page.goto(`${base}/runs/${id}`);
+    const player = page.getByLabel("Run player", { exact: true });
+    const slider = page.getByRole("slider", { name: "Playback position" });
+    const button = (label) => player.getByRole("button", { name: label, exact: true });
+    const runTime = async () => Number(await slider.getAttribute("data-run-time"));
+    const alice = player.getByRole("region", { name: "Recording: alice.web" });
+    const steps = player.locator("[data-step]");
+    await steps.first().waitFor({ state: "attached" });
+    assert.equal(await alice.count(), 0);
+    await slider.press("ArrowRight");
+    assert.ok((await runTime()) >= 5000);
+    await player.getByLabel("Playback speed", { exact: true }).selectOption("2");
+    await page.evaluate(() => {
+      window.samples = [];
+      window.sampler = setInterval(() => {
+        const player = document.querySelector('[aria-label="Run player"]');
+        window.samples.push({
+          wall: performance.now(),
+          t: Number(document.querySelector("#playback-position").dataset.runTime),
+          state: !player.querySelector("iframe")
+            ? "log"
+            : player.querySelector("[data-step]")
+              ? "measured"
+              : "measuring",
+        });
+      }, 20);
+    });
+    if (name === "playing") await button("Play").click();
+    await page.waitForTimeout(500);
+    await showRecordings(liveDirectories[id]);
+    // Studio reads a live run again when something new is logged.
+    await commitEvent(liveDirectories[id], { kind: "agent_text", by: "agent", text: "Done" });
+    await alice.getByText("Recording ready", { exact: true }).waitFor({ state: "attached" });
+    await page.waitForTimeout(1000);
+    await settleClock(liveDirectories[id], "measured");
+    await steps.first().waitFor({ state: "attached", timeout: 20000 });
+    await page.waitForTimeout(1500);
+    const samples = await page.evaluate(() => {
+      clearInterval(window.sampler);
+      return window.samples;
+    });
+    const [logged, measuring, measured] = ["log", "measuring", "measured"].map((state) =>
+      samples.filter((s) => s.state === state)
+    );
+    assert.ok(logged.length && measuring.length && measured.length);
+    if (name === "paused") {
+      const times = [measuring, measured].map((rows) => [...new Set(rows.map((s) => s.t))]);
+      assert.deepEqual(times, [[0], [offset]], "paused on the same moment");
+      await button("Play").click();
+      await page.waitForFunction(
+        (from) => Number(document.querySelector("#playback-position").dataset.runTime) > from,
+        offset
+      );
+      assert.ok((await runTime()) < offset + 2000, "Play goes on from the moment on screen");
+    } else {
+      assert.ok(measuring[0].t < 1000, `the recording starts at its start, not ${measuring[0].t}`);
+      // At 2×, time minus twice the wall clock is constant. The screen can only lag behind it.
+      const start = (rows) => Math.max(...rows.map(({ wall, t }) => t - 2 * wall));
+      const late = measured.filter((s) => s.wall > measured.at(-1).wall - 750);
+      for (const rows of [measured, late]) {
+        const moved = start(rows) - start(measuring);
+        assert.ok(Math.abs(moved - offset) < 200, `playing moved by ${moved} ms, not ${offset}`);
+      }
+    }
+    await button("Pause").click();
+  }
   await page.unroute("**/api/projects/workshop/execution");
+  // Every state the clocks can be in, with the views open or closed: the player reaches the last
+  // frame, and a step moves it only where the player counts run time.
+  for (const { id, basis, duration, screen } of CLOCK_CASES) {
+    await page.goto(`${base}/runs/${id}?view=alice.web`);
+    const player = page.getByLabel("Run player", { exact: true });
+    const slider = page.getByRole("slider", { name: "Playback position" });
+    const alice = player.getByRole("region", { name: "Recording: alice.web" });
+    const runTime = async () => Number(await slider.getAttribute("data-run-time"));
+    if (screen !== null)
+      await alice.getByText("Recording ready", { exact: true }).waitFor({ state: "attached" });
+    await slider.press("End");
+    assert.equal(await runTime(), duration, `${id}: end`);
+    // An old log's view is hidden from when the log says it closed.
+    const legacyClosed = id === "legacy-closed";
+    if (screen === null) assert.equal(await alice.count(), 0, id);
+    else
+      await alice
+        .frameLocator("iframe")
+        .locator("#clock")
+        .filter({ hasText: new RegExp(`^${screen}$`) })
+        .waitFor({ state: legacyClosed ? "attached" : "visible", timeout: 10000 });
+    const steps = page.getByLabel("Run steps", { exact: true });
+    await steps.getByRole("button", { name: /review-order/ }).click();
+    assert.equal(await runTime(), basis === "run" ? 1800 : duration, `${id}: step`);
+  }
   for (const width of [1440, 390])
     for (const theme of ["light", "dark"]) {
       await context.addCookies([{ url: origin, name: "cv-theme", value: theme }]);

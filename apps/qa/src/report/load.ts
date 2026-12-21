@@ -230,7 +230,11 @@ export async function loadReport(root: string, runId: string, projectId?: string
         blocks,
         offset,
         viewport: view.viewport,
-        timeline: playerTimeline(viewTimeline(events, view.view), playerClock(alignment, true)),
+        timeline: playerTimeline(
+          viewTimeline(events, view.view),
+          playerClock(alignment, true),
+          index
+        ),
       });
       for (const segment of view.segments)
         if (segment.missing.length)

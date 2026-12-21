@@ -34,8 +34,7 @@ describe.each([
   it("stays paused on the same moment", () => {
     const { head, wait } = player(from, 3000);
     expect(head.place(playbackTimeline(70_000), to, 5)).toBe(changed);
-    expect(head).toMatchObject({ playing: false });
-    expect(head.position()).toEqual({ t: 3000 + moved, on: to });
+    expect(head.shown()).toMatchObject({ t: 3000 + moved, on: to, playing: false });
     wait(5000);
     expect(head.time()).toBe(3000 + moved);
   });
@@ -46,16 +45,15 @@ describe.each([
     head.play();
     wait(500);
     head.place(playbackTimeline(70_000), to, 5);
-    expect(head.playing).toBe(true);
-    expect(head.time()).toBe(4000 + moved);
+    expect(head.shown()).toMatchObject({ t: 4000 + moved, on: to, playing: true, speed: 2 });
     wait(250);
     expect(head.time()).toBe(4500 + moved);
   });
 
   it("shows a position from before the change on the new clock", () => {
     const { head } = player(from, 3000);
-    expect(timeOn(to, head.position(), 5, 70_000)).toBe(3000 + moved);
-    expect(timeOn(to, head.position(), 5, 2000)).toBe(2000);
+    expect(timeOn(to, head.shown(), 5, 70_000)).toBe(3000 + moved);
+    expect(timeOn(to, head.shown(), 5, 2000)).toBe(2000);
   });
 });
 
@@ -66,10 +64,9 @@ it.each([clocks.measuring, clocks.unavailable])(
       const { head, wait } = player(clocks.log, 3000);
       head.setSpeed(4);
       if (playing) head.play();
-      expect(timeOn(own, head.position(), 0, 60_000)).toBe(0);
+      expect(timeOn(own, head.shown(), 0, 60_000)).toBe(0);
       expect(head.place(playbackTimeline(9000), own, 0)).toBe(true);
-      expect(head.time()).toBe(0);
-      expect(head.playing).toBe(playing);
+      expect(head.shown()).toMatchObject({ t: 0, on: own, playing, speed: 4 });
       wait(100);
       expect(head.time()).toBe(playing ? 400 : 0);
     }
@@ -99,26 +96,61 @@ it("does not move when a poll brings the same clock and timeline again", () => {
   const { head: ended, wait: later } = player(clocks.measured, 59_000);
   ended.play();
   later(2000);
-  expect(ended).toMatchObject({ ended: true });
   expect(ended.time()).toBe(60_000);
   ended.place(playbackTimeline(80_000), clocks.measured, 0);
-  expect(ended.time()).toBe(60_000);
-  expect(ended.ended).toBe(false);
+  ended.tick();
+  expect(ended.shown()).toMatchObject({ t: 60_000, playing: true });
 });
 
 it("plays to the end, stops there and starts again from the start", () => {
   const { head, wait } = player(clocks.unavailable, 0, playbackTimeline(10_350));
   head.play();
   wait(10_349);
-  expect(head).toMatchObject({ ended: false });
+  head.tick();
+  expect(head.shown()).toMatchObject({ t: 10_349, playing: true });
   wait(500);
-  expect(head).toMatchObject({ ended: true });
-  expect(head.time()).toBe(10_350);
-  head.pause();
+  head.tick();
+  expect(head.shown()).toMatchObject({ t: 10_350, playing: false });
   head.play();
   expect(head.time()).toBe(0);
   head.seek(5000);
   wait(100);
-  expect(head.position()).toEqual({ t: 5000, on: clocks.unavailable });
-  expect(head.playing).toBe(false);
+  expect(head.shown()).toMatchObject({ t: 5000, on: clocks.unavailable, playing: false });
+});
+
+it("tells the page about every change, and shows the same object until the next", () => {
+  const { head, wait } = player(clocks.log, 5000);
+  const seen: number[] = [];
+  const stop = head.subscribe(() => seen.push(head.shown().t));
+  const same = head.shown();
+  wait(100);
+  expect(head.shown()).toBe(same);
+  // Twice onto another clock while paused, with nothing in between to look at the time again.
+  head.place(playbackTimeline(9000), clocks.measuring, 0);
+  head.place(playbackTimeline(9640), clocks.measured, 0);
+  expect(seen).toEqual([0, offset]);
+  head.play();
+  wait(100);
+  expect(head.shown().t).toBe(offset);
+  head.tick();
+  head.setSpeed(2);
+  wait(100);
+  head.pause();
+  head.seek(3000);
+  expect(seen.slice(2)).toEqual([offset, offset + 100, offset + 100, offset + 300, 3000]);
+  stop();
+  head.seek(0);
+  expect(seen).toHaveLength(7);
+});
+
+it("lands on exactly the time it was sent to, idle ranges or not", () => {
+  const idle = [
+    { start: 1337, end: 9001 },
+    { start: 11_003, end: 47_777 },
+  ];
+  const { head } = player(clocks.measured, 0, playbackTimeline(60_000, idle));
+  for (let t = 0; t <= 60_000; t += 7) {
+    head.seek(t);
+    if (head.shown().t !== t) expect(head.shown().t).toBe(t);
+  }
 });

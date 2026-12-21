@@ -6,7 +6,8 @@ import { actionCaption, runTime, type ReplayView } from "@corvo/qa-replay";
 import { RunAdapter } from "./run-adapter";
 import { MAX_KEY_EVENTS } from "./recording-scan";
 import { runFixture } from "../scripts/run-fixture.mjs";
-import { measureLiveRun, multiViewFixture } from "../scripts/multi-view-fixture.mjs";
+import { settleClock } from "../scripts/clock-cases.mjs";
+import { multiViewFixture } from "../scripts/multi-view-fixture.mjs";
 const roots: string[] = [];
 afterEach(async () => {
   vi.unstubAllEnvs();
@@ -805,7 +806,10 @@ it("tells someone watching a live run that it has been aligned as soon as it is 
   roots.push(root);
   await writeFile(join(root, "config.yaml"), "projectId: fixture\n");
   const id = "run_00000000-0000-4000-8000-000000000001";
-  const { directory } = await multiViewFixture(root, id, { live: true });
+  const { directory } = await multiViewFixture(root, id, {
+    live: true,
+    clock: { unavailable: "measuring" },
+  });
   const adapter = new RunAdapter(root, "fixture"),
     context = { principal: "local-owner", projectId: "fixture" } as const;
   const read = async () => {
@@ -821,7 +825,7 @@ it("tells someone watching a live run that it has been aligned as soon as it is 
   const seen = Number((await page(0)).match(/^id: (\d+)\n(?!.*^id: )/ms)![1]);
   expect(await page(seen)).not.toContain("event: committed");
   // No new phase, no other event.
-  await measureLiveRun(directory, 640);
+  await settleClock(directory, "measured");
   expect(await page(seen)).toContain('"kind":"stage_clock"');
   const measured = await read();
   expect(measured).toMatchObject({
