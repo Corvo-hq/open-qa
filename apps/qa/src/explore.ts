@@ -358,7 +358,7 @@ export async function explore(path: string | undefined, options: ExploreOptions 
           for await (const line of createInterface({ input: stream, crlfDelay: Infinity }))
             await persist(runEventSchema.parse(JSON.parse(line)));
         } catch (cause) {
-          if (!hasCode(cause, "ENOENT")) throw cause;
+          if (!hasCode(cause, "ENOENT")) error ??= cause;
         } finally {
           stream.destroy();
         }
