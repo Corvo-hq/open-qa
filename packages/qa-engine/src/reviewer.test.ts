@@ -173,6 +173,9 @@ it("retains grounded findings but rejects fabricated screenshots and step identi
   for (const invalid of [
     { ...finding, shots: ["shots/invented.png"] },
     { ...finding, step: "other" },
+    { ...finding, category: "functional" },
+    { ...finding, title: "Exploration title" },
+    { ...finding, actor: undefined },
     { ...finding, eventSeqs: [], shots: [] },
   ])
     expect((await fixture({ findings: [invalid] }).reviewer.evaluate(evidence)).status).toBe(

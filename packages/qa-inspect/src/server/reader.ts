@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { lstat, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
@@ -16,7 +17,7 @@ import { hasCode, ArtifactReader, MAX_ARTIFACT_BYTES } from "./files";
 
 const number = z.number().safe().nonnegative();
 const metadataSchema = z.object({
-  findings: z.array(findingSchema).catch([]),
+  findings: z.array(findingSchema.nullable().catch(null)).catch([]),
   classification: z.unknown().optional(),
   classificationLabels: z.unknown().optional(),
   run: z.object({
@@ -88,6 +89,7 @@ export class FileRunReader {
       const scan = artifactScanSchema.safeParse(metadata?.artifactScan);
       return {
         findings: stored.findings,
+        scannedFiles: scan.success ? scan.data.files : undefined,
         shareable: scan.success && scan.data.status === "passed" && !scan.data.findings.length,
         secretScanFailed: z
           .object({ status: z.literal("secret-leak") })
@@ -122,7 +124,8 @@ export class FileRunReader {
     id: string,
     index: z.infer<typeof metadataSchema>["eventIndex"],
     after: number,
-    limit: number
+    limit: number,
+    hashEvents = false
   ) {
     let handle;
     try {
@@ -130,6 +133,7 @@ export class FileRunReader {
       handle = await this.files.open(`${this.directory(id)}/events.ndjson`);
       const { bytes, count, lastSeq, lastT } = index;
       if ((await handle.stat()).size < bytes) throw new RunReadError();
+      const digest = hashEvents ? createHash("sha256") : undefined;
       const events: RunEvent[] = [];
       let position = 0,
         pending = Buffer.alloc(0),
@@ -142,6 +146,7 @@ export class FileRunReader {
         const { bytesRead } = await handle.read(chunk, 0, chunk.length, position);
         if (!bytesRead) throw new RunReadError();
         position += bytesRead;
+        digest?.update(chunk.subarray(0, bytesRead));
         pending = Buffer.concat([pending, chunk.subarray(0, bytesRead)]);
         let newline: number;
         while ((newline = pending.indexOf(10)) >= 0) {
@@ -161,22 +166,29 @@ export class FileRunReader {
       }
       if (pending.length || seen !== count || seq !== lastSeq || time !== lastT)
         throw new RunReadError();
-      return { events, nextCursor: more ? events.at(-1)!.seq : null };
+      return {
+        events,
+        ...(digest && { sha256: digest.digest("hex") }),
+        nextCursor: more ? events.at(-1)!.seq : null,
+      };
     } catch {
       throw new RunReadError();
     } finally {
       await handle?.close();
     }
   }
-  async readRun(id: string) {
+  async readRun(id: string, verifyReceipt = false) {
     const metadata = await this.readMetadata(id);
     // One metadata snapshot defines the committed prefix, even during a live append.
-    const { events } = await this.readCommitted(
+    const { events, sha256 } = await this.readCommitted(
       id,
       metadata.eventIndex,
       0,
-      Number.MAX_SAFE_INTEGER
+      Number.MAX_SAFE_INTEGER,
+      verifyReceipt && metadata.shareable
     );
+    if (verifyReceipt && metadata.shareable && sha256 !== metadata.scannedFiles?.["events.ndjson"])
+      throw new Error("Artifact scan no longer matches run files");
     return {
       ...metadata,
       projection: projectRun(events, {

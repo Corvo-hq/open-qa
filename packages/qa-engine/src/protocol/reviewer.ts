@@ -17,7 +17,7 @@ export const reviewCheckSchema = z.strictObject({
   failureCause: z.enum(["agent", "product-result"]).optional(),
   ...references,
 });
-export const findingSchema = z.strictObject({
+export const reviewerFindingSchema = z.strictObject({
   actor: idSchema,
   step: idSchema,
   category: z.enum(["scope", "other"]),
@@ -26,6 +26,29 @@ export const findingSchema = z.strictObject({
   reproductionSteps: z.array(z.string().trim().min(1).max(2000)).min(1).max(64).optional(),
   expected: z.string().trim().min(1).max(2000).optional(),
   ...references,
+});
+export const findingSchema = reviewerFindingSchema.extend({
+  actor: idSchema.optional(),
+  step: idSchema.optional(),
+  category: z.enum([
+    "scope",
+    "functional",
+    "usability",
+    "accessibility",
+    "performance",
+    "content",
+    "other",
+  ]),
+  title: z.string().trim().min(1).max(400).optional(),
+  replay: z
+    .strictObject({
+      view: idSchema.optional(),
+      from: z.number().int().nonnegative(),
+      to: z.number().int().nonnegative(),
+    })
+    .refine(({ from, to }) => from <= to)
+    .optional(),
+  fingerprint: z.string().min(1).optional(),
 });
 export const reviewEvidenceSchema = z.strictObject({
   target: z.string().min(1).max(2048),
@@ -38,7 +61,7 @@ export const reviewerResultSchema = z.strictObject({
   status: z.enum(["completed", "incomplete", "skipped"]),
   reason: z.string().min(1).max(8000),
   checks: z.array(reviewCheckSchema).max(160),
-  findings: z.array(findingSchema).max(32),
+  findings: z.array(reviewerFindingSchema).max(32),
   evidence: jsonObjectSchema.optional(),
 });
 export type ReviewEvidence = z.infer<typeof reviewEvidenceSchema>;

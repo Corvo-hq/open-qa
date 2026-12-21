@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import {
   REVIEW_ITEMS,
   reviewCheckSchema,
-  findingSchema,
+  reviewerFindingSchema,
   type JsonObject,
   type ReviewEvidence,
   type ReviewerResult,
@@ -32,9 +32,9 @@ const outputSchema = z.strictObject({
     .max(160),
   findings: z
     .array(
-      findingSchema.extend({
-        expected: findingSchema.shape.expected.nullish(),
-        reproductionSteps: findingSchema.shape.reproductionSteps.nullish(),
+      reviewerFindingSchema.extend({
+        expected: reviewerFindingSchema.shape.expected.nullish(),
+        reproductionSteps: reviewerFindingSchema.shape.reproductionSteps.nullish(),
       })
     )
     .max(32),

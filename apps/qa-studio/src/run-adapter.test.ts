@@ -463,12 +463,21 @@ it("exports a selected failed step through the authorized Studio adapter", async
   const draft = await adapter.draft(context, "checkout", query);
   expect(draft.filename).toBe("issue.md");
   expect(draft.content).toContain("click Reserve");
+  expect(draft.content).toContain("no passing artifact scan");
   expect(draft.content).not.toContain("ACTION_SENTINEL");
   query.set("format", "flow");
   expect((await adapter.draft(context, "checkout", query)).content).toContain("web.visible");
   await expect(
     adapter.draft({ ...context, projectId: "other" }, "checkout", query)
   ).rejects.toThrow("accessible");
+  const path = join(root, "runs/checkout/run.json");
+  const stored = JSON.parse(await readFile(path, "utf8"));
+  stored.run.metadata.artifactScan = { status: "secret-leak", files: {}, findings: [] };
+  await writeFile(path, JSON.stringify(stored));
+  await expect(adapter.draft(context, "checkout", query)).rejects.toMatchObject({
+    constructor: (await import("@corvo/qa-inspect/server")).DraftUnavailable,
+    message: expect.stringContaining("secret scan"),
+  });
   query.set("finding", "1");
   await expect(adapter.draft(context, "checkout", query)).rejects.toThrow("selection");
 });

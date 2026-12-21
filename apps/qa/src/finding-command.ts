@@ -1,5 +1,8 @@
+import { isDeepStrictEqual } from "node:util";
 import { spawnSync } from "node:child_process";
 import { createInterface } from "node:readline/promises";
+import { SecretRedactor } from "@corvo/qa-engine";
+import { verifyScannedFiles } from "./publication-check";
 import { FileRunReader, findingDraft, type DraftFormat } from "@corvo/qa-inspect/server";
 
 export interface IssueProvider {
@@ -61,8 +64,9 @@ export async function findingCommand(
     throw new Error("Select --finding <positive index> or --step <id> [--actor <name>]");
   if (options.github && (options.format !== "issue" || !/^[\w.-]+\/[\w.-]+$/.test(options.github)))
     throw new Error("--github requires an issue draft and an owner/repository");
-  const run = await new FileRunReader(options.root).readRun(runId);
-  if (options.github && !run.shareable)
+  const reader = new FileRunReader(options.root);
+  const run = await reader.readRun(runId, !!options.github);
+  if (options.github && (!run.shareable || !run.scannedFiles))
     throw new Error("GitHub publication requires a passing artifact scan");
   const draft = findingDraft(
     run,
@@ -78,6 +82,15 @@ export async function findingCommand(
   );
   if (options.github)
     process.stderr.write("Review hostnames and paths for private links before sharing.\n");
-  if (options.github && (await approve(options.github)))
+  if (options.github && (await approve(options.github))) {
+    const latest = await reader.readMetadata(runId);
+    if (
+      !latest.shareable ||
+      !latest.scannedFiles ||
+      !isDeepStrictEqual(latest.scannedFiles, run.scannedFiles)
+    )
+      throw new Error("Artifact scan changed after preview. Review the draft again");
+    await verifyScannedFiles(options.root, runId, latest.scannedFiles, new SecretRedactor());
     console.log(await provider.openIssue(options.github, { title: draft.title, body: draft.body }));
+  }
 }

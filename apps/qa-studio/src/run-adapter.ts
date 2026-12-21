@@ -146,10 +146,16 @@ export class RunAdapter {
         data: {
           id,
           title: text(run.flow),
-          findings: stored.findings.map((f, i) => ({
-            index: i + 1,
-            description: text(f.description),
-          })),
+          findings: stored.findings.flatMap((f, i) =>
+            f
+              ? [
+                  {
+                    index: i + 1,
+                    description: text(f.title ?? f.description),
+                  },
+                ]
+              : []
+          ),
           ...(acceptance.length > 0 && { acceptance }),
           testCase: flow
             ? {

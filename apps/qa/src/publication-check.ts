@@ -1,9 +1,21 @@
 import { readdir } from "node:fs/promises";
+import { isDeepStrictEqual } from "node:util";
 import { join } from "node:path";
 import { SecretRedactor } from "@corvo/qa-engine";
 import { assertDirectory } from "./adapters/local-files";
 import { FileRunStore } from "./adapters/file-run-store";
 import { artifactScanSchema, scanRunArtifacts } from "./artifact-scan";
+
+export async function verifyScannedFiles(
+  root: string,
+  id: string,
+  files: Record<string, string>,
+  redactor: SecretRedactor
+) {
+  const current = await scanRunArtifacts(root, id, redactor);
+  if (current.status !== "passed" || !isDeepStrictEqual(current.files, files))
+    throw new Error("Artifact scan no longer matches run files");
+}
 
 // Called immediately before CI uploads the directory, independently of the run exit code.
 export async function assertPublishableRuns(
@@ -23,12 +35,7 @@ export async function assertPublishableRuns(
       const receipt = artifactScanSchema.safeParse(run?.run.metadata?.artifactScan);
       if (!receipt.success || receipt.data.status !== "passed")
         throw new Error("Missing passing secret scan");
-      const current = await scanRunArtifacts(root, entry.name, redactor);
-      if (
-        current.status !== "passed" ||
-        JSON.stringify(current.files) !== JSON.stringify(receipt.data.files)
-      )
-        throw new Error("Artifact scan no longer matches run files");
+      await verifyScannedFiles(root, entry.name, receipt.data.files, redactor);
     }
   } catch {
     throw new Error("Artifact publication check failed; upload blocked");

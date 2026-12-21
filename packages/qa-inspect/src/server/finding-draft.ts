@@ -46,8 +46,31 @@ function summarize(labels: string[]) {
   );
 }
 
+type Action = Extract<RunEvent, { kind: "action" }>;
+function sensitiveTarget(event: Action) {
+  const target = event.target;
+  if (target?.layer !== "semantic") return true;
+  const name = [target.name, target.label].join(" ").trim();
+  return !name || SecretRedactor.sensitiveField(name);
+}
+const controlKeys = new Set([
+  "Enter",
+  "Tab",
+  "Escape",
+  "ArrowUp",
+  "ArrowDown",
+  "ArrowLeft",
+  "ArrowRight",
+  "Backspace",
+  "Delete",
+  "Home",
+  "End",
+  "PageUp",
+  "PageDown",
+]);
+
 function actionText(event: RunEvent, baseUrl: string, format: DraftFormat) {
-  if (event.kind !== "action" || !event.ok) return;
+  if (event.kind !== "action") return;
   const target = event.target?.layer === "semantic" && (event.target.name || event.target.label);
   if (event.tool === "web_goto" && typeof event.args.url === "string") {
     try {
@@ -80,15 +103,19 @@ function actionText(event: RunEvent, baseUrl: string, format: DraftFormat) {
   )
     return;
   const detail =
-    event.tool === "web_press" && typeof event.args.key === "string"
+    event.tool === "web_press" &&
+    !sensitiveTarget(event) &&
+    typeof event.args.key === "string" &&
+    controlKeys.has(event.args.key)
       ? event.args.key
-      : event.tool === "web_select" && Array.isArray(event.args.values)
+      : event.tool === "web_select" && !sensitiveTarget(event) && Array.isArray(event.args.values)
         ? event.args.values.filter((v) => typeof v === "string").join(", ")
         : "";
   return (
     event.tool.split("_").slice(1).join(" ") +
     (target ? " " + target : "") +
-    (detail ? " " + detail : "")
+    (detail ? " " + detail : "") +
+    (event.tool === "web_fill" || event.tool === "screen_type" ? " [supply a test value]" : "")
   );
 }
 
@@ -99,14 +126,16 @@ function evidenceRedactor(events: readonly RunEvent[], known?: SecretRedactor) {
   // Register input once so encoded copies receive the same masking as the run log.
   for (const event of events) {
     if (event.kind !== "action") continue;
+    if (event.tool === "web_select" && sensitiveTarget(event) && Array.isArray(event.args.values))
+      for (const value of event.args.values)
+        if (typeof value === "string") sensitiveValues.add(value);
     for (const [key, value] of Object.entries(event.args)) {
       if (
         typeof value === "string" &&
         (SecretRedactor.sensitiveField(key) ||
           (["web_fill", "screen_type"].includes(event.tool) &&
             ["value", "text"].includes(key) &&
-            event.target?.layer === "semantic" &&
-            SecretRedactor.sensitiveField([event.target.name, event.target.label].join(" "))))
+            sensitiveTarget(event)))
       )
         sensitiveValues.add(value);
     }
@@ -128,7 +157,8 @@ function recordedAssertions(
   const selected = new Set<string>();
   for (const event of events) {
     if (event.kind === "expect_result") {
-      const key = JSON.stringify([event.actor, event.step, event.view, event.condition]);
+      const { view, ...condition } = event.condition;
+      const key = JSON.stringify([event.actor, event.step, event.view ?? view, condition]);
       latest.set(key, event);
       if (!refs || refs.has(event.seq)) selected.add(key);
     }
@@ -173,7 +203,10 @@ function recordedAssertions(
     JSON.stringify(parsed.data, (_key, value: unknown) => {
       if (
         typeof value === "string" &&
-        (clean(value) !== value || /\[redacted\]|\*\*\*|\[URL omitted\]/i.test(value))
+        (clean(value) !== value ||
+          /\[redacted\]|\*\*\*|\[(?:URL|credentials) omitted\]|https:\/\/redacted\.invalid\//i.test(
+            value
+          ))
       )
         portable = false;
       return value;
@@ -197,18 +230,31 @@ export function findingDraft(
     redactor?: SecretRedactor;
   } = {}
 ) {
-  if (run.secretScanFailed) throw new Error("Draft export blocked by the run secret scan");
+  if (run.secretScanFailed)
+    throw new DraftUnavailable("Draft export blocked by the run secret scan");
   const redactor = evidenceRedactor(run.projection.events, options.redactor);
   const clean = (s: string) => redactor.shareableText(s);
   const finding = "finding" in selector ? run.findings[selector.finding - 1] : undefined;
+  if (finding === null) throw new DraftUnavailable("Selected finding has invalid metadata");
   if ("finding" in selector && !finding) throw new Error("Finding does not exist");
   const id = finding?.step ?? ("step" in selector ? selector.step : "");
-  const actor = finding?.actor ?? ("actor" in selector ? selector.actor : undefined);
+  const refs = new Set(finding?.eventSeqs);
+  const referenced = run.projection.events.filter((e) => refs.has(e.seq));
+  const referencedViews = new Set(referenced.map((e) => e.view).filter(Boolean));
+  const referencedActors = new Set(referenced.flatMap((e) => (e.actor ? [e.actor] : [])));
+  if (!referencedActors.size) {
+    for (const event of run.projection.events)
+      if (event.kind === "view_opened" && referencedViews.has(event.view) && event.actor)
+        referencedActors.add(event.actor);
+  }
+  const actor =
+    finding?.actor ??
+    ("actor" in selector ? selector.actor : undefined) ??
+    (referencedActors.size === 1 ? [...referencedActors][0] : undefined);
   const matches = run.projection.steps.filter((s) => s.id === id && (!actor || s.actor === actor));
   if (matches.length > 1) throw new Error("Select a unique step and actor");
   const step = matches[0];
 
-  const refs = new Set(finding?.eventSeqs);
   const events = run.projection.events.filter(
     (e) => refs.has(e.seq) || (e.step === id && (!e.actor || e.actor === (actor ?? step?.actor)))
   );
@@ -224,7 +270,11 @@ export function findingDraft(
     judges,
     unsupported,
     views: assertionViews,
-  } = recordedAssertions(events, finding ? refs : undefined, clean);
+  } = recordedAssertions(
+    finding ? run.projection.events : events,
+    finding ? refs : undefined,
+    clean
+  );
   if (!finding && (!step || (step.status !== "failed" && !judges.length)))
     throw new Error("Select a failed step");
   const expected = options.expected || finding?.expected;
@@ -239,36 +289,84 @@ export function findingDraft(
   const end = step?.end ?? events.at(-1)?.t ?? 0;
   const lane = actor ?? step?.actor;
   const history = run.projection.events.filter(
-    (e) => e.t <= end && (e.actor === lane || (!e.actor && eventIds.has(e.seq)))
+    (e) =>
+      e.t <= end &&
+      (lane
+        ? e.actor === lane || (!e.actor && eventIds.has(e.seq))
+        : referencedActors.has(e.actor ?? "") || eventIds.has(e.seq))
   );
   const targetView =
     assertionViews.values().next().value ??
+    referenced.findLast((e) => e.view)?.view ??
     step?.failureView ??
-    events.findLast((e) => e.kind === "action")?.view;
+    events.findLast((e) => e.kind === "action" && e.view)?.view;
   const opened = history.find(
     (e) => e.kind === "view_opened" && e.type === "page" && (!targetView || e.view === targetView)
   );
   const start = opened?.kind === "view_opened" ? clean(new URL(opened.url).pathname) : "/";
   const instructions = options.reproduce ?? finding?.reproductionSteps;
   const groups: { step?: string; actions: string[] }[] = [];
-  if (instructions) groups.push({ step: id, actions: instructions.map(clean) });
-  else
-    for (const event of history) {
-      if (targetView && event.view && event.view !== targetView) continue;
+  const recorded: string[] = [];
+  if (instructions) {
+    const reviewed = instructions.map(clean);
+    if (format === "flow" && reviewed.some((value, i) => value !== instructions[i]))
+      throw new DraftUnavailable(
+        "Reproduction instructions contain private or altered text. Supply reviewed --reproduce instructions"
+      );
+    groups.push({ step: id, actions: reviewed });
+  }
+  if (!options.reproduce || format !== "flow") {
+    // A failed attempt is redundant only when the same operation subsequently succeeded.
+    const successes = new Set<string>();
+    if (format === "flow" && !lane && referencedActors.size > 1)
+      throw new DraftUnavailable(
+        "Reproduction involves multiple actors. Supply reviewed --reproduce instructions"
+      );
+    const retained = history
+      .filter((e): e is Action => e.kind === "action")
+      .reverse()
+      .filter((event) => {
+        const key = JSON.stringify([
+          event.actor,
+          event.step,
+          event.view,
+          event.tool,
+          event.target,
+          event.args,
+        ]);
+        if (!event.ok) return !successes.has(key);
+        successes.add(key);
+        return true;
+      })
+      .reverse();
+    for (const event of retained) {
       const action = actionText(
         event,
         opened?.kind === "view_opened" ? opened.url : "https://example.invalid",
-        format
+        instructions ? "issue" : format
       );
       if (!action) continue;
+      if (format === "flow" && event.view && targetView && event.view !== targetView)
+        throw new DraftUnavailable(
+          "Reproduction involves multiple views. Author a multi-view flow or supply reviewed --reproduce instructions"
+        );
+      const label =
+        (format !== "flow" && event.view ? "[" + clean(event.view) + "] " : "") +
+        clean(action) +
+        (event.ok ? "" : " (failed)");
+      if (instructions) {
+        if (format !== "flow") recorded.push(label);
+        continue;
+      }
       let group = groups.at(-1);
       if (!group || group.step !== event.step) {
         group = { step: event.step, actions: [] };
         groups.push(group);
       }
-      group.actions.push(clean(action));
+      group.actions.push(label);
     }
-  if (groups.at(-1)?.step !== id && (opened || groups.length))
+  }
+  if ((groups.length === 0 && opened) || (groups.length > 0 && id && groups.at(-1)?.step !== id))
     groups.push({ step: id, actions: ["Observe the page"] });
   const steps = groups.flatMap((g) => g.actions);
   const failedJudge = events.find(
@@ -287,13 +385,14 @@ export function findingDraft(
       ? `finding:${run.run.id}:${selector.finding}`
       : `${run.run.id}/${lane}/${id}`;
   const issue = options.issueUrl ? sharedUrl(options.issueUrl, clean) : undefined;
-  const title = (actual || "QA finding").slice(0, 160);
+  const title = (clean(finding?.title ?? "") || actual || "QA finding").slice(0, 160);
+  const scanNote = run.shareable ? "" : "This run has no passing artifact scan.";
   if (format === "flow") {
-    if (unsupported && !options.expected)
+    if (unsupported && !expected)
       throw new DraftUnavailable(
         "A failed check cannot be exported. Supply the expected result with --expected"
       );
-    if (assertionViews.size > 1)
+    if (assertionViews.size > 1 && !(options.expected && options.reproduce))
       throw new DraftUnavailable("Regression involves multiple views. Author a multi-view flow");
     if (!steps.length)
       throw new DraftUnavailable(
@@ -322,7 +421,11 @@ export function findingDraft(
     if (JSON.stringify(flow).includes("{{"))
       throw new DraftUnavailable("Review template references before drafting this flow");
     compile(flowSchema.parse(flow));
-    return { title, markdownTitle: literal(title), body: stringify(flow) };
+    return {
+      title,
+      markdownTitle: literal(title),
+      body: (scanNote ? "# " + scanNote + "\n" : "") + stringify(flow),
+    };
   }
   const prefix = options.artifactBase
     ? sharedUrl(options.artifactBase, clean).replace(/\/?$/, "/")
@@ -350,8 +453,18 @@ export function findingDraft(
       ? steps.map((s, i) => `${i + 1}. ${literal(s)}`)
       : ["No reproduction actions were recorded."]),
     "",
+    ...(recorded.length
+      ? ["Recorded actions:", ...recorded.map((s) => "- " + literal(s)), ""]
+      : []),
     "## Expected",
-    ...[...judges, ...checks.map((c) => JSON.stringify(c))].map(literal),
+    ...judges.map(literal),
+    ...checks.map((check) => {
+      const json = JSON.stringify(check);
+      const fence = String.fromCharCode(96).repeat(
+        1 + Math.max(0, ...[...json.matchAll(/`+/g)].map((m) => m[0].length))
+      );
+      return fence + " " + json + " " + fence;
+    }),
     ...(!checks.length && !judges.length ? ["Expected result was not recorded."] : []),
     "",
     "## Actual",
@@ -384,6 +497,7 @@ export function findingDraft(
         )
       ),
     "",
+    ...(scanNote ? [scanNote] : []),
     screenshotWarning,
   ];
   if (options.screenshots && linkable)

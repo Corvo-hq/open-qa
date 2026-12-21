@@ -1,5 +1,6 @@
 import { actionTargetSchema, runPhaseSchema, verdictSchema } from "./protocol/common";
 import { browserCloseReasonSchema, browserIsolationSchema } from "./protocol/web";
+import { findingSchema } from "./protocol/reviewer";
 import { runEventSchema } from "./protocol/events";
 
 const REDACTED = "[redacted]";
@@ -17,7 +18,7 @@ const PROTOCOL_FIELDS = new Map<string, ReadonlySet<string>>([
     new Set(["passed", "failed", "completed", "incomplete", "skipped", "pass", "fail", "unknown"]),
   ],
   ["item", new Set(["do", "evidence", "wait", "scope", "other"])],
-  ["category", new Set(["scope", "other"])],
+  ["category", new Set(findingSchema.shape.category.options)],
   ["severity", new Set(["low", "medium", "high"])],
   ["failureType", new Set(["agent"])],
   ["originalVerdict", new Set(verdictSchema.options)],
@@ -91,6 +92,7 @@ export class SecretRedactor {
           return "[URL omitted]";
         }
       })
+      .replace(/(^|[\s("'=])((?:\.{0,2}\/)[^\s?#<>"']*)[?#][^\s<>"']*/g, "$1$2")
       .replace(
         /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
         "[redacted]"
@@ -101,14 +103,14 @@ export class SecretRedactor {
       )
       .replace(/\b(?:bearer|basic)\s+[\w.+=/-]+/gi, "[redacted]")
       .replace(
-        /\b[\w-]*(?:authorization|cookie|password|passwd|api[_-]?key|token|secret|session[_-]?id)["']?\s*[:=].*$/gim,
+        /\b[\w-]*(?:authorization|cookie|password|passwd|api[_-]?key|token|secret(?:[_-]?(?:access[_-]?)?key)?|private[_-]?key|session[_-]?id)\\*["']?\s*[:=].*$/gim,
         "[redacted]"
       )
       .replace(/[\p{Cc}\p{Cf}]+/gu, " ")
       .trim();
   }
   static sensitiveField(name: string) {
-    return /password|passwd|secret|token|api[_ -]?key|cookie|authorization|session[_ -]?id/i.test(
+    return /password|passwd|passcode|(?:^|[^a-z])(?:pin|otp)(?:$|[^a-z])|verification[_ -]?code|one[_ -]?time[_ -]?(?:password|code)|密[碼码]|[驗验][證证][碼码]|口令|動態碼|动态码|secret|token|api[_ -]?key|cookie|authorization|session[_ -]?id/i.test(
       name
     );
   }
