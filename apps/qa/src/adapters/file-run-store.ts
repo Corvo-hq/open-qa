@@ -5,6 +5,7 @@ import { z } from "zod";
 import { artifactScanSchema, type ArtifactScan } from "../artifact-scan";
 import {
   withExecutionObservation,
+  withModelBudget,
   withExecutionBrowserViews,
   type CreateRun,
   ClassificationRegistryError,
@@ -185,6 +186,7 @@ export class FileRunStore implements RunStore {
     await withRunLock(this.qaRoot, runId, async () => {
       const stored = await this.requireRun(runId);
       stored.run.metadata = { ...stored.run.metadata, modelBudget: { ...summary } };
+      if (stored.result?.usage) stored.result.usage = withModelBudget(stored.result.usage, summary);
       await this.save(runId, stored);
     });
   }

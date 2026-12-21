@@ -224,49 +224,66 @@ export async function startBudgetProxy(
     if (route === "chat/completions" && body.stream) body.stream_options = { include_usage: true };
     lifetime.signal.throwIfAborted();
     if (performance.now() >= expiresAt) throw new RequestError("Attempt budget credential expired");
+    if (res.destroyed) return;
     const reservation = ledger.reserve(price, requested);
     body[field] = reservation.allowed;
-    const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(300_000)]);
-    const response = await fetch(
-      source.base + (route === "messages" ? "/v1/messages" : "/" + route),
-      {
-        method: "POST",
-        headers: source.headers,
-        redirect: "error",
-        body: JSON.stringify(body),
-        signal,
-      }
-    );
-    // A non-streaming gateway can provide the final billed amount, including on an error.
-    // Stream headers precede generation and cannot attest to the final charge.
-    const header = response.headers.get("x-litellm-response-cost");
-    if (
-      header !== null &&
-      !body.stream &&
-      !response.headers.get("content-type")?.includes("text/event-stream")
-    ) {
-      const cost = Number(header);
-      const nano = Math.ceil(cost * 1e9);
-      if (header.trim() && Number.isSafeInteger(nano) && cost >= 0)
-        reservation.settle(BigInt(nano));
-    }
-    if (!response.ok) {
-      const error = response.body ? await bounded(response.body) : "";
-      // Only disclose a known capability error to allow image fallback. Never echo provider diagnostics.
+    // Briefly drain final usage already in flight, then stop a disconnected client's generation.
+    const disconnected = new AbortController();
+    let cancelTimer: NodeJS.Timeout | undefined;
+    const onClose = () => {
+      if (!res.writableEnded) cancelTimer = setTimeout(() => disconnected.abort(), 1000);
+    };
+    res.once("close", onClose);
+    try {
+      const signal = AbortSignal.any([
+        disconnected.signal,
+        lifetime.signal,
+        AbortSignal.timeout(300_000),
+      ]);
+      const response = await fetch(
+        source.base + (route === "messages" ? "/v1/messages" : "/" + route),
+        {
+          method: "POST",
+          headers: source.headers,
+          redirect: "error",
+          body: JSON.stringify(body),
+          signal,
+        }
+      );
+      // A non-streaming gateway can provide the final billed amount, including on an error.
+      // Stream headers precede generation and cannot attest to the final charge.
+      const header = response.headers.get("x-litellm-response-cost");
       if (
-        [400, 415, 422].includes(response.status) &&
-        /(?:unsupported.{0,24}image|image.{0,24}(?:unsupported|not supported))/i.test(error)
-      )
-        throw new RequestError("Unsupported images");
-      throw new Error("Upstream rejected model request");
+        header !== null &&
+        !body.stream &&
+        !response.headers.get("content-type")?.includes("text/event-stream")
+      ) {
+        const cost = Number(header);
+        const nano = Math.ceil(cost * 1e9);
+        if (header.trim() && Number.isSafeInteger(nano) && cost >= 0)
+          reservation.settle(BigInt(nano));
+      }
+      if (!response.ok) {
+        const error = response.body ? await bounded(response.body) : "";
+        // Only disclose a known capability error to allow image fallback. Never echo provider diagnostics.
+        if (
+          [400, 415, 422].includes(response.status) &&
+          /(?:unsupported.{0,24}image|image.{0,24}(?:unsupported|not supported))/i.test(error)
+        )
+          throw new RequestError("Unsupported images");
+        throw new Error("Upstream rejected model request");
+      }
+      await relay(
+        response,
+        res,
+        route,
+        (usage) => reservation.settle(usageCost(route, usage, price)),
+        signal
+      );
+    } finally {
+      clearTimeout(cancelTimer);
+      res.off("close", onClose);
     }
-    await relay(
-      response,
-      res,
-      route,
-      (usage) => reservation.settle(usageCost(route, usage, price)),
-      signal
-    );
   }
   const server = createServer((req, res) => {
     const work = handle(req, res)

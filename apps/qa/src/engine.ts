@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import {
   runFlow,
+  withModelBudget,
   selectAgentPlacement,
   type AgentPlacement,
   type ModelAccess,
@@ -596,6 +597,11 @@ export function createEngine(options: EngineOptions) {
           options.onBudget?.(id, summary);
           if (created) await physicalStore.recordBudget?.(id, summary);
         }
+      }
+      for (const run of result.runs) {
+        const entry = attempts.get(run.runId);
+        if (entry && run.usage)
+          run.usage = withModelBudget(run.usage, entry.proxy.ledger.snapshot());
       }
       const records = await Promise.all(
         result.runs.map((run) => classifications?.getClassification(run.runId))

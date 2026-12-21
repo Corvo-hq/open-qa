@@ -1799,6 +1799,8 @@ for await (const line of createInterface({input:process.stdin})) {
       reservedUsd: 0,
       blockedRequests: 0,
     });
+    expect(run.result?.usage?.costUsd).toBe(0.003);
+    expect(lines.find((line) => line.startsWith("Batch usage:"))).toContain('"costUsd":0.003');
     expect(lines.join("\n")).toContain("blocked requests 0");
     expect(JSON.stringify([lines, run, await store.readEvents(run.run.id)])).not.toContain(key);
   } finally {

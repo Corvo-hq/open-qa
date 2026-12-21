@@ -376,3 +376,20 @@ it("rejects a foreign token and never follows an upstream redirect", async () =>
   expect(forwarded).not.toHaveBeenCalled();
   expect(proxy.ledger.snapshot().reservedUsd).toBe(0.01);
 });
+
+it("stops abandoned upstream generation and keeps the full unresolved charge", async () => {
+  let ready!: (res: ServerResponse) => void;
+  const connected = new Promise<ServerResponse>((resolve) => {
+    ready = resolve;
+  });
+  const { post, proxy } = await setup((_, res) => ready(res));
+  const client = new AbortController();
+  const request = post({}, "responses", client.signal).catch(() => null);
+  const response = await connected;
+  const closed = once(response, "close");
+  client.abort();
+  await request;
+  await closed;
+  expect(proxy.ledger.snapshot()).toMatchObject({ spentUsd: 0, reservedUsd: 0.01 });
+  expect((await post()).status).toBe(402);
+});
