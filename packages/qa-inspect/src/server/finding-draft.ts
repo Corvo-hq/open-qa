@@ -121,7 +121,12 @@ function actionText(event: RunEvent, baseUrl: string, format: DraftFormat) {
   );
 }
 
-function evidenceRedactor(events: readonly RunEvent[], runId: string, known?: SecretRedactor) {
+function evidenceRedactor(
+  events: readonly RunEvent[],
+  runId: string,
+  ref: string,
+  known?: SecretRedactor
+) {
   const redactor = new SecretRedactor();
   const sensitiveValues = new Set(known?.values());
   const otpDigits = new Set<string>();
@@ -171,8 +176,9 @@ function evidenceRedactor(events: readonly RunEvent[], runId: string, known?: Se
   // The run ID is structured metadata. Protect the complete code there; mask
   // individual OTP field values as well in free-form evidence.
   const sharedId = redactor.shareableText(runId);
+  const sharedRef = redactor.shareableText(ref);
   redactor.add(otpDigits);
-  return { redactor, sharedId };
+  return { redactor, sharedId, sharedRef };
 }
 
 function recordedAssertions(
@@ -263,12 +269,6 @@ export function findingDraft(
 ) {
   if (run.secretScanFailed)
     throw new DraftUnavailable("Draft export blocked by the run secret scan");
-  const { redactor, sharedId } = evidenceRedactor(
-    run.projection.events,
-    run.run.id,
-    options.redactor
-  );
-  const clean = (s: string) => redactor.shareableText(s);
   const finding = "finding" in selector ? run.findings[selector.finding - 1] : undefined;
   if (finding === null) throw new DraftUnavailable("Selected finding has invalid metadata");
   if ("finding" in selector && !finding) throw new Error("Finding does not exist");
@@ -289,6 +289,18 @@ export function findingDraft(
   const matches = run.projection.steps.filter((s) => s.id === id && (!actor || s.actor === actor));
   if (matches.length > 1) throw new Error("Select a unique step and actor");
   const step = matches[0];
+  const lane = actor ?? step?.actor;
+  const ref =
+    "finding" in selector
+      ? `finding:${run.run.id}:${selector.finding}`
+      : `${run.run.id}/${lane}/${id}`;
+  const { redactor, sharedId, sharedRef } = evidenceRedactor(
+    run.projection.events,
+    run.run.id,
+    ref,
+    options.redactor
+  );
+  const clean = (s: string) => redactor.shareableText(s);
 
   const events = run.projection.events.filter(
     (e) => refs.has(e.seq) || (e.step === id && (!e.actor || e.actor === (actor ?? step?.actor)))
@@ -322,7 +334,6 @@ export function findingDraft(
       "Verify that the following reported defect is absent: " + clean(finding.description)
     );
   const end = step?.end ?? events.at(-1)?.t ?? 0;
-  const lane = actor ?? step?.actor;
   const history = run.projection.events.filter(
     (e) =>
       e.t <= end &&
@@ -429,14 +440,6 @@ export function findingDraft(
       step?.reason ??
       (failedJudge?.kind === "judge_result" ? failedJudge.result.reason : "Step failed")
   );
-  const ref =
-    "finding" in selector
-      ? `finding:${run.run.id}:${selector.finding}`
-      : `${run.run.id}/${lane}/${id}`;
-  const sharedRef =
-    "finding" in selector
-      ? `finding:${sharedId}:${selector.finding}`
-      : `${sharedId}/${clean(String(lane))}/${clean(id)}`;
   const issue = options.issueUrl ? sharedUrl(options.issueUrl, clean) : undefined;
   const title = (clean(finding?.title ?? "") || actual || "QA finding").slice(0, 160);
   const scanNote = run.shareable ? "" : "This run has no passing artifact scan.";

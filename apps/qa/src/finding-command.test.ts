@@ -1025,6 +1025,11 @@ it.each([
   expect(draft.body).not.toContain(echoed);
   expect(draft.body).toContain("runs/run_9128/report.html");
   expect(draft.body).toContain("finding:run\\_9128:1");
+  const known = new SecretRedactor();
+  known.add(["finding:run_9128:1"]);
+  expect(findingDraft(run, { finding: 1 }, "issue", { redactor: known }).body).not.toContain(
+    "finding:run\\_9128:1"
+  );
   run.run.id = "run_" + echoed;
   expect(findingDraft(run, { finding: 1 }, "issue").body).toContain("Run link redacted.");
 });
