@@ -125,7 +125,8 @@ export class ViewPlayer {
       return;
     }
     // The boundary is validated on ingestion; rrweb's union is narrower than its JSON wire type.
-    this.player = createReplayer(this.surface, events as ConstructorParameters<typeof Replayer>[0], {
+    const recordingEvents = events as ConstructorParameters<typeof Replayer>[0];
+    this.player = createReplayer(this.surface, recordingEvents, {
       root: this.root,
       useVirtualDom: false,
       showWarning: false,
