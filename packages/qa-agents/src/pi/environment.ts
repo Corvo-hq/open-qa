@@ -1,3 +1,4 @@
+import { validateModel } from "@corvo/qa-engine/model-settings";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
@@ -18,6 +19,7 @@ export async function preparePiEnvironment(start: AgentStartOptions, host: NodeJ
   const key = access.env.OPENAI_API_KEY ? "OPENAI_API_KEY" : "ANTHROPIC_API_KEY";
   if (!access.env[key]) throw new Error("Pi requires OPENAI_API_KEY or ANTHROPIC_API_KEY");
   if (!start.model?.trim()) throw new Error("Pi requires an explicit model (heal.model)");
+  validateModel(key === "OPENAI_API_KEY" ? "openai" : "anthropic", start.model);
   const baseUrl = access.env.OPENAI_BASE_URL;
   if (baseUrl) {
     const url = new URL(baseUrl);

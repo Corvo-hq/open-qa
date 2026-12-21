@@ -245,6 +245,7 @@ export class IndependentModelCaller implements IndependentModel {
         const session = await this.options.runtime.start(
           {
             actor: purpose,
+            model: this.options.model,
             toolMode: "none",
             mcp: { url: "", token: "" },
             system: `${request.system}\nReturn JSON matching this response schema exactly:\n${JSON.stringify(request.responseSchema)}`,

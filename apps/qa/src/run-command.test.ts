@@ -1572,3 +1572,42 @@ it("excludes drafts from directory runs but permits an explicit draft trial", as
   expect(executor.handles).toHaveLength(0);
   expect(await runCommand(file, { root, retries: 0 }, dependencies)).toBe(0);
 });
+
+it("runs with a flow-selected model and only its aliased API key, and redacts persisted output", async () => {
+  const root = await fixture();
+  const key = "sk-proj-fake-private-for-qa";
+  const flow = join(root, "test.flow.yaml");
+  await writeFile(
+    flow,
+    (await readFile(flow, "utf8")) +
+      "modelSettings: {provider: openai, model: custom-qa, auth: api-key, keyEnv: TEST_ONLY_QA_KEY}\n"
+  );
+  await writeFile(
+    join(root, ".env"),
+    "TEST_ONLY_QA_KEY=" + key + "\nANTHROPIC_API_KEY=sk-ant-api03-unrelated-fake\n",
+    { mode: 0o600 }
+  );
+  const runtime = new ScriptedRuntime([
+    [
+      { kind: "text", text: key },
+      { kind: "turn_end", reason: "done" },
+    ],
+  ]);
+  const lines: string[] = [];
+  const result = await runCommand(
+    flow,
+    { root, retries: 0 },
+    {
+      runtime,
+      executor: new FakeExecutor(),
+      connectStage: () => new FakeStage(undefined, [{ passed: true, evidence: {} }]),
+      output: (line) => lines.push(line),
+    }
+  );
+  expect(result).toBe(0);
+  expect(runtime.starts[0].model).toBe("custom-qa");
+  expect(runtime.starts[0].access).toEqual({ mode: "env", env: { OPENAI_API_KEY: key } });
+  const store = new FileRunStore(root);
+  const [run] = await store.listRuns();
+  expect(JSON.stringify([lines, run, await store.readEvents(run.run.id)])).not.toContain(key);
+});

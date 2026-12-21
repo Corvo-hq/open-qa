@@ -1,3 +1,4 @@
+import { modelIdSchema, modelSettingsSchema } from "./model-settings";
 import { ProviderRegistry, providerIdSchema } from "./providers";
 import { judgeConfigSchema } from "./judge";
 import { z } from "zod";
@@ -187,6 +188,7 @@ const budgetSchema = z.strictObject({
   usd: z.number().positive().optional(),
 });
 const defaultsShape = {
+  modelSettings: modelSettingsSchema.optional(),
   lease: text.optional(),
   heal: z.enum(["auto", "review", "off"]).optional(),
   tier: z.enum(["T1", "T2", "T3", "T4"]).optional(),
@@ -263,7 +265,7 @@ export const qaConfigSchema = z.strictObject({
   heal: z
     .strictObject({
       runtime: z.enum(["claude-code", "codex", "pi"]).optional(),
-      model: text.optional(),
+      model: modelIdSchema.optional(),
     })
     .refine((heal) => heal.runtime !== "pi" || !!heal.model, {
       message: "Pi requires heal.model",

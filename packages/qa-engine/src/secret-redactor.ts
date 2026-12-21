@@ -1,6 +1,8 @@
+import { providerKeyPattern } from "./model-settings";
 import { actionTargetSchema, runPhaseSchema, verdictSchema } from "./protocol/common";
 import { runEventSchema } from "./protocol/events";
 
+const providerKeys = new RegExp(providerKeyPattern.source, "g");
 const REDACTED = "[redacted]";
 const PROTOCOL_FIELDS = new Map<string, ReadonlySet<string>>([
   ["kind", new Set(runEventSchema.options.map((event) => event.shape.kind.value))],
@@ -41,7 +43,7 @@ const PROTOCOL_FIELDS = new Map<string, ReadonlySet<string>>([
 export class SecretRedactor {
   private secrets: string[] = [];
   private forms: string[] = [];
-  private pattern?: RegExp;
+  private pattern = providerKeys;
   constructor(private readonly replacement = REDACTED) {}
 
   add(values: Iterable<string>): void {
@@ -61,31 +63,39 @@ export class SecretRedactor {
     this.forms = [...new Set(this.secrets.flatMap(secretForms))].sort(
       (a, b) => b.length - a.length
     );
-    this.pattern = this.forms.length
-      ? new RegExp(
-          this.forms.map((form) => form.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"),
-          "g"
-        )
-      : undefined;
+    const literals = this.forms.map((form) => form.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    this.pattern = new RegExp([providerKeyPattern.source, ...literals].join("|"), "g");
   }
   values(): readonly string[] {
     return this.secrets;
   }
   contains(value: string): boolean {
-    return this.forms.some((form) => value.includes(form));
+    return providerKeyPattern.test(value) || this.forms.some((form) => value.includes(form));
   }
   text(value: string): string {
-    return this.pattern ? value.replace(this.pattern, () => this.replacement) : value;
+    return value.replace(this.pattern, () => this.replacement);
   }
   stream() {
     let pending = "";
+    let suppressKeyTail = false;
     return {
       push: (chunk: string): string => {
+        if (suppressKeyTail) {
+          chunk = chunk.replace(/^[A-Za-z0-9_-]+/, "");
+          if (!chunk) return "";
+          suppressKeyTail = false;
+        }
         const result = this.replace(pending + chunk);
+        if (result.pending.startsWith("sk-") && providerKeyPattern.test(result.pending)) {
+          suppressKeyTail = true;
+          pending = "";
+          return result.text + this.replacement;
+        }
         pending = result.pending;
         return result.text;
       },
       finish: (): string => {
+        suppressKeyTail = false;
         const result =
           pending.length < 4 && !this.contains(pending) ? pending : pending ? this.replacement : "";
         pending = "";
@@ -97,7 +107,8 @@ export class SecretRedactor {
     // Only a proper prefix at the tail can continue in the next chunk. The body
     // uses the same bulk regex as text(), rather than checking every form per byte.
     const tailStart = (start: number): number => {
-      let end = value.length;
+      const keyTail = /(?:\bsk-[A-Za-z0-9_-]*|sk|s)$/.exec(value);
+      let end = keyTail && keyTail.index >= start ? keyTail.index : value.length;
       for (const form of this.forms) {
         let index = value.indexOf(form[0]!, Math.max(start, value.length - form.length + 1));
         while (index >= 0 && index < end) {
@@ -137,13 +148,19 @@ export class SecretRedactor {
       // Preserve keys and only known enum/literal values, so short secrets cannot
       // invalidate events. Same-named tool/DOM fields with arbitrary values are masked.
       // The final scan still checks secrets colliding with this structural metadata.
-      Object.defineProperty(result, key, {
-        value:
-          typeof item === "string" && PROTOCOL_FIELDS.get(key)?.has(item) ? item : this.json(item),
-        enumerable: true,
-        configurable: true,
-        writable: true,
-      });
+      Object.defineProperty(
+        result,
+        key.replace(providerKeys, () => this.replacement),
+        {
+          value:
+            typeof item === "string" && PROTOCOL_FIELDS.get(key)?.has(item)
+              ? item
+              : this.json(item),
+          enumerable: true,
+          configurable: true,
+          writable: true,
+        }
+      );
     }
     return result as T;
   }
