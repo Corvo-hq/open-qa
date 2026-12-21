@@ -61,9 +61,10 @@ export function ModelForm({ projectId }: { projectId: string }) {
           }}
         >
           <fieldset disabled={!data.writable || busy} className="grid max-w-lg gap-3">
-            <label>
-              Provider{" "}
+            <div>
+              <label htmlFor="qa-model-provider">Provider</label>
               <select
+                id="qa-model-provider"
                 value={data.provider}
                 onChange={(e) =>
                   set({ ...data, provider: e.target.value as ModelProvider, model: "" })
@@ -72,14 +73,18 @@ export function ModelForm({ projectId }: { projectId: string }) {
                 <option value="anthropic">Anthropic</option>
                 <option value="openai">OpenAI</option>
               </select>
-            </label>
-            <label>
-              Authentication{" "}
-              <select value={data.auth} onChange={(e) => set({ ...data, auth: e.target.value })}>
+            </div>
+            <div>
+              <label htmlFor="qa-model-auth">Authentication</label>
+              <select
+                id="qa-model-auth"
+                value={data.auth}
+                onChange={(e) => set({ ...data, auth: e.target.value })}
+              >
                 <option value="subscription">Subscription login</option>
                 <option value="api-key">API key</option>
               </select>
-            </label>
+            </div>
             <label>
               Model{" "}
               <Input
