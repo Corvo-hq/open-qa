@@ -1,7 +1,8 @@
+import { createHash } from "node:crypto";
 import { expect, it } from "vitest";
-import type { RunEvent } from "./events";
-import { exploreFindings } from "./explore";
-import { findingSchema } from "./reviewer";
+import type { RunEvent } from "./protocol/events";
+import { exploreFindings } from "./explore-findings";
+import { findingSchema } from "./protocol/reviewer";
 const click: RunEvent = {
   kind: "action",
   seq: 1,
@@ -92,4 +93,18 @@ it("keeps different observations about the same control", () => {
       })),
     ]).map((f) => f.title)
   ).toEqual(titles);
+});
+
+it("stores a fixed-size digest even for long paths and titles", () => {
+  const path = "/settings".repeat(120),
+    title = "Broken ".repeat(55).trim();
+  const [finding] = exploreFindings([
+    { ...click, data: { pagePath: path } },
+    { ...report, args: { ...report.args, title } },
+  ]);
+  const expected = createHash("sha256")
+    .update(JSON.stringify([path, "button save", title.toLowerCase()]))
+    .digest("hex");
+  expect(finding?.fingerprint).toMatch(/^[a-f0-9]{64}$/);
+  expect(finding?.fingerprint).toBe(expected);
 });

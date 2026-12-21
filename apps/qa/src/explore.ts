@@ -12,6 +12,7 @@ import {
   loadProviderRegistry,
   SecretRedactor,
   measureUsage,
+  exploreFindings,
   hostMatches,
   isProtectedTarget,
   targetAllowsUrl,
@@ -19,7 +20,6 @@ import {
   type AgentSession,
 } from "@corvo/qa-engine";
 import {
-  exploreFindings,
   runEventSchema,
   type Exploration,
   type RunEvent,
