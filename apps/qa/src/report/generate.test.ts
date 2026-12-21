@@ -370,13 +370,13 @@ it("plays a recording it could not align on its own clock, and uses no run time 
     for (const id of ["#warnings", "#caption"])
       expect(await page.locator(id).innerText()).toContain(reason);
     expect(await page.locator("#warnings").innerText()).toContain("web: canvas");
-    // The recording plays and seeks on its own clock, to its own end.
+    // The recording plays and seeks on its own clock, from its first page at 460 to its own end.
     expect(await page.locator("#scrubber").getAttribute("max")).toBe("1400");
-    await page.locator("#scrubber").fill("400");
+    await page.locator("#scrubber").fill("600");
     await expect.poll(status).toBe("Ready to place order");
     await page.locator("#scrubber").fill("1350");
     await expect.poll(status).toBe("Checkout unavailable — please try again");
-    await page.locator("#scrubber").fill("400");
+    await page.locator("#scrubber").fill("600");
     await expect.poll(status).toBe("Ready to place order");
     // Everything that jumps to a run time is off, even for a click that gets through.
     const jumps = page.locator(
@@ -390,7 +390,7 @@ it("plays a recording it could not align on its own clock, and uses no run time 
         button.click();
       })
     );
-    expect(await time()).toBe("400");
+    expect(await time()).toBe("600");
     expect(await status()).toBe("Ready to place order");
     // Steps and events are listed in full, none of them as the current one.
     expect(await page.locator("[data-step]").count()).toBeGreaterThan(0);
