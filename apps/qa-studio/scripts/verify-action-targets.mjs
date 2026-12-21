@@ -91,15 +91,76 @@ function replay(viewport, events) {
   };
 }
 
+const node = (id, tagName, attributes, childNodes = []) => ({
+  type: 2,
+  id,
+  tagName,
+  attributes,
+  childNodes,
+});
+
+async function labelCases(page, send) {
+  const viewport = { width: 1280, height: 800 };
+  const results = [];
+  for (const type of ["checkbox", "radio"]) {
+    const input = node(6, "input", {
+      type,
+      id: "control",
+      style:
+        type === "checkbox"
+          ? "display:none"
+          : "position:absolute;top:0;left:0;width:1px;height:1px;opacity:0",
+    });
+    const label = node(
+      5,
+      "label",
+      {
+        for: "control",
+        style: "position:absolute;left:340px;top:405px;width:160px;height:30px",
+      },
+      [{ type: 3, id: 7, textContent: "Enable alerts" }]
+    );
+    const body = node(4, "body", {}, [label]);
+    if (type === "checkbox") label.childNodes.push(input);
+    else body.childNodes.push(input);
+    const events = snapshot(
+      { type: 0, id: 1, childNodes: [node(2, "html", {}, [node(3, "head", {}), body])] },
+      viewport
+    );
+    // A label click activates its input at the same recorded time and point.
+    for (const id of [label.id, input.id])
+      events.push({
+        type: 3,
+        timestamp: 1000,
+        data: { source: 2, type: 2, id, x: 420, y: 420 },
+      });
+    const view = replay(viewport, events);
+    Object.assign(view.actions[0], {
+      role: type,
+      name: "Enable alerts",
+      label: "Click Enable alerts",
+    });
+    await send({ kind: "load", view, resources: { b: {} }, t: 1100, playing: false, speed: 1 });
+    results.push(
+      await page.evaluate((type) => {
+        const box = window.lastHighlight;
+        const camera = window.lastCamera;
+        return [
+          type,
+          box && [box.x, box.y, box.width, box.height],
+          [camera.x, camera.y, camera.scale],
+        ];
+      }, type)
+    );
+  }
+  assert.deepEqual(results, [
+    ["checkbox", [340, 405, 160, 30], [420, 420, 2]],
+    ["radio", [340, 405, 160, 30], [420, 420, 2]],
+  ]);
+}
+
 async function layoutCases(page, send) {
   const viewport = { width: 1280, height: 800 };
-  const node = (id, tagName, attributes, childNodes = []) => ({
-    type: 2,
-    id,
-    tagName,
-    attributes,
-    childNodes,
-  });
   const results = [];
   for (const kind of [
     "role",
@@ -198,6 +259,7 @@ async function layoutCases(page, send) {
 }
 
 export async function verifyActionTargets(page, send, nonce) {
+  await labelCases(page, send);
   await layoutCases(page, send);
   const observed = [];
   const expected = [];

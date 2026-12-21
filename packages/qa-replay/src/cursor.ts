@@ -65,7 +65,7 @@ function matchPresses(actions: readonly ReplayAction[], presses: readonly Press[
         if (
           !best ||
           (near && !bestNear) ||
-          (near === bestNear && Math.abs(press.t - at) < Math.abs(best.t - at))
+          (near === bestNear && Math.abs(press.t - at) <= Math.abs(best.t - at))
         )
           best = press;
       }
