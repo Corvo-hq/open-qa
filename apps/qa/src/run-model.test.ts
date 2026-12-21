@@ -130,3 +130,11 @@ it("uses each flow's compatible heal override or actor model for a mixed suite",
   }
   expect([...catalog.keys()]).toEqual(["gpt-5.6-sol"]);
 });
+
+it.each(["openai","anthropic"] as const)("keeps an aliased %s key on its direct provider in ordinary runs", provider => {
+  const key = provider === "openai" ? "sk-proj-test-alias" : "sk-ant-api-test-alias";
+  const result = resolveRunModel({provider,auth:"api-key",keyEnv:"QA_ALIAS_KEY"}, {
+    QA_ALIAS_KEY:key, OPENAI_BASE_URL:"https://heal.invalid/v1",ANTHROPIC_BASE_URL:"https://heal.invalid",
+  });
+  expect(result.modelCredentials?.env).toEqual({[provider === "openai" ? "OPENAI_API_KEY" : "ANTHROPIC_API_KEY"]:key});
+});
