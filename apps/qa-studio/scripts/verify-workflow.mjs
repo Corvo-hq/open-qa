@@ -211,7 +211,10 @@ try {
       const instruction = checkout.getByText(/Reserve a workshop seat at/);
       assert.match(await instruction.textContent(), /工作坊/);
       assert.ok(await instruction.evaluate((el) => el.scrollWidth > el.clientWidth));
-      const details = checkout.locator("..").locator("details");
+      const details = checkout
+        .locator("..")
+        .locator("details")
+        .filter({ has: page.getByText("Step details", { exact: true }) });
       await details.locator("summary").click();
       await details.getByRole("button", { name: "Copy step details" }).click();
       await details.getByText("Copied", { exact: true }).waitFor();
