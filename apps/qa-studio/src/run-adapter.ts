@@ -124,6 +124,8 @@ export function missingRanges(
 // Recording bytes one detail request may decode to find idle time and typed input. Summaries are
 // cached per block, so later requests for the same run read nothing new.
 const SCAN_BUDGET_BYTES = 64 * 1024 * 1024;
+// Input can reach the page this long before an action's logged start (screenshots, snapshots).
+const TYPED_LOOKBACK_MS = 2000;
 
 export class RunAdapter {
   constructor(
@@ -171,7 +173,8 @@ export class RunAdapter {
       const value = e.kind === "action" && e.view ? typedValue(e) : null;
       if (e.kind !== "action" || !e.view || value === null) continue;
       const list = typed.get(e.view) ?? [];
-      list.push({ seq: e.seq, value, start: e.t - e.ms - 300, end: e.t + 1500 });
+      // The logged time includes evidence capture after the input, so look well before it.
+      list.push({ seq: e.seq, value, start: e.t - e.ms - TYPED_LOOKBACK_MS, end: e.t + 1500 });
       typed.set(e.view, list);
     }
     const budget = { bytes: SCAN_BUDGET_BYTES };

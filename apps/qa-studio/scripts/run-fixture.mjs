@@ -125,7 +125,8 @@ export async function runFixture(root, id = "checkout", failureView = "web", ext
   if (extras.selfUpdate) records.push(mutation(118000, "Still checking stock"));
   if (extras.typing)
     records.push(
-      { type: 3, timestamp: 106050, data: { source: 5, id: 16, text: "Ada", isChecked: false } },
+      // Input can land well before the logged start: evidence capture adds to the logged time.
+      { type: 3, timestamp: 105100, data: { source: 5, id: 16, text: "Ada", isChecked: false } },
       { type: 3, timestamp: 107050, data: { source: 5, id: 16, text: "******", isChecked: false } }
     );
   records.sort((a, b) => a.timestamp - b.timestamp);
