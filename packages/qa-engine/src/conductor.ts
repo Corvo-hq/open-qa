@@ -144,6 +144,8 @@ export interface ConductorDeps {
   leases: LeasePool;
   runtime: AgentRuntime;
   healRuntime?: AgentRuntime;
+  /** Model for the main agent runtime; heal sessions use healModel. */
+  model?: string;
   healModel?: string;
   healModelAccess?: "login" | "env";
   principalId?: string;
@@ -1460,7 +1462,9 @@ class Attempt {
       this.track(
         (healing ? (this.deps.healRuntime ?? this.deps.runtime) : this.deps.runtime).start(
           {
-            ...(healing && this.deps.healModel && { model: this.deps.healModel }),
+            ...(healing
+              ? this.deps.healModel && { model: this.deps.healModel }
+              : this.deps.model && { model: this.deps.model }),
             ...(maxBudgetUsd !== undefined && { maxBudgetUsd }),
             actor,
             mcp: { url: `${handle.endpoint.replace(/\/+$/, "")}/mcp`, token },

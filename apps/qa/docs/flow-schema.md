@@ -513,3 +513,9 @@ notifications use the operator-controlled process environment
 `heal.discordChannelId` is rejected. See the
 [self-heal manual](manual.md#自我修正與-t1-審核). They are distinct from the
 flow's `heal` policy and cannot be placed under `defaults`.
+
+Local `run --runtime pi --model <id>` uses Pi as the main agent. It reads
+`OPENAI_API_KEY` and optional `OPENAI_BASE_URL` (or `ANTHROPIC_API_KEY`) from the
+process environment, implies `--model-access env`, and rejects `login`. When
+`heal.runtime` is unset, self-heal sessions reuse that runtime and model.
+`--model` is accepted only with `--runtime pi` and not with `--remote`.
