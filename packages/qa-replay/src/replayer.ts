@@ -54,20 +54,33 @@ function rootStylesPlugin(): NonNullable<playerConfig["plugins"]>[number] {
   const seen = new WeakSet<CSSStyleSheet>();
   const dirty = new Set<CSSStyleSheet>();
   let shadow: ShadowRoot | undefined;
-  function update(sheet: CSSStyleSheet | null, force = false) {
-    if (!sheet || (!force && seen.has(sheet))) return;
-    // A seek can cast many DOM and insertRule events in a single task. Walk
-    // each changed sheet once before paint, after rrweb has applied the batch.
-    if (!dirty.size)
-      queueMicrotask(() => {
-        for (const changed of dirty) patchRootRules(changed);
-        dirty.clear();
-      });
-    dirty.add(sheet);
-    seen.add(sheet);
+  let scanSheets = false;
+  let scheduled = false;
+  function flush() {
+    if (scanSheets && shadow) {
+      for (const sheet of Array.from(shadow.styleSheets)) {
+        if (!seen.has(sheet)) dirty.add(sheet);
+      }
+    }
+    scanSheets = false;
+    for (const sheet of dirty) {
+      patchRootRules(sheet);
+      seen.add(sheet);
+    }
+    dirty.clear();
   }
-  function updateSheets() {
-    if (shadow) for (const sheet of Array.from(shadow.styleSheets)) update(sheet);
+  function schedule() {
+    if (scheduled) return;
+    scheduled = true;
+    queueMicrotask(() => {
+      scheduled = false;
+      flush();
+    });
+  }
+  function update(sheet: CSSStyleSheet | null) {
+    if (!sheet) return;
+    dirty.add(sheet);
+    schedule();
   }
   return {
     onBuild(node, { replayer }) {
@@ -77,31 +90,39 @@ function rootStylesPlugin(): NonNullable<playerConfig["plugins"]>[number] {
       replayer.getMirror().replace(surfaceId, surface);
       if (shadow !== surface.shadowRoot) {
         shadow = surface.shadowRoot;
+        // rrweb emits flush after casting a seek's synchronous events, before
+        // control returns to ViewPlayer to measure the reconstructed DOM.
+        replayer.on("flush", flush);
         shadow.addEventListener(
           "load",
           (event) => {
             if (event.target instanceof HTMLLinkElement || event.target instanceof HTMLStyleElement)
-              update(event.target.sheet, true);
+              update(event.target.sheet);
           },
           true
         );
       }
-      updateSheets();
+      // rrweb scrolls immediately after onBuild, forcing the initial style.
+      scanSheets = true;
+      flush();
     },
     handler(event, _, { replayer }) {
       if (event.type !== 3 || !shadow) return;
       const data = event.data;
-      if (data.source === 0) updateSheets();
+      if (data.source === 0) {
+        scanSheets = true;
+        schedule();
+      }
       if (data.source === 8 && data.id) {
         const node = replayer.getMirror().getNode(data.id);
         if (
           (node instanceof HTMLStyleElement || node instanceof HTMLLinkElement) &&
           node.getRootNode() === shadow
         )
-          update(node.sheet, true);
+          update(node.sheet);
       }
       if (data.source === 15 || (data.source === 8 && data.styleId))
-        for (const sheet of shadow.adoptedStyleSheets) update(sheet, true);
+        for (const sheet of shadow.adoptedStyleSheets) update(sheet);
     },
   };
 }

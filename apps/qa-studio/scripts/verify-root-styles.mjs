@@ -29,11 +29,23 @@ const css = text(
 const style = elem("style", {}, [css]);
 const head = elem("head", {}, [
   style,
+  elem("style", {}, [
+    text(
+      ":root{--paper:rgb(20,20,20)}body{position:relative;background-color:var(--paper,white);transition:background-color 3s linear}"
+    ),
+  ]),
   elem("link", { rel: "stylesheet", href: "open-qa-asset:0" }),
   elem("link", { rel: "stylesheet", _cssText: ":root.dark-mode{--inline:yes}" }),
 ]);
 const body = elem("body", {}, [
   elem("header", {}, [text("Workshop handbook")]),
+  elem("button", { style: "position:absolute;left:0;top:40px;width:120px;height:30px" }, [
+    text("Tags"),
+  ]),
+  elem("button", { style: "position:absolute;left:0;top:140px;width:80px;height:30px" }, [
+    text("Save"),
+  ]),
+  elem("div", { style: "height:500px" }),
   elem("p", { class: "escaped:root" }, [text("Session notes")]),
 ]);
 const html = elem("html", { class: "dark-mode", "data-theme": ":root" }, [head, body]);
@@ -64,6 +76,7 @@ const events = [
     id: style.id,
     adds: [{ rule: ":root{--inserted:yes}", index: 0 }],
   }),
+  incremental(275, { source: 3, id: doc.id, x: 0, y: 100 }),
   incremental(300, {
     source: 15,
     id: doc.id,
@@ -80,6 +93,8 @@ const events = [
   incremental(500, { source: 8, styleId: 1, replace: ":root{--async:yes}" }),
   incremental(600, { source: 15, id: doc.id, styleIds: [] }),
 ];
+const nextMetaSeq = events.length + 1;
+events.push({ ...events[0], timestamp: 1000 }, { ...events[1], timestamp: 1001 });
 const rows = events.map((event, i) => ({ seq: i + 1, t: event.timestamp, event, view: "web" }));
 const view = {
   viewport: { width: 700, height: 250 },
@@ -88,9 +103,29 @@ const view = {
     view: "web",
     calibrations: [],
     blocks: [{ path: "block" }],
-    checkpoints: [{ meta: { seq: 1, block: "block" }, snapshot: { seq: 2, block: "block" } }],
+    checkpoints: [
+      { meta: { seq: 1, block: "block" }, snapshot: { seq: 2, block: "block" } },
+      {
+        meta: { seq: nextMetaSeq, block: "block" },
+        snapshot: { seq: nextMetaSeq + 1, block: "block" },
+      },
+    ],
   },
   blocks: { block: rows },
+  actions: [
+    {
+      seq: 1,
+      view: "web",
+      kind: "click",
+      tool: "web_click",
+      label: "Click Save",
+      role: "button",
+      name: "Save",
+      point: { x: 20, y: 50 },
+      start: 150,
+      end: 900,
+    },
+  ],
 };
 const resources = {
   block: {
@@ -109,6 +144,19 @@ const resources = {
 const browser = await chromium.launch();
 try {
   const page = await browser.newPage();
+  // Capture the first presented style in the sandbox, independently of how
+  // quickly Playwright gets scheduled after the loaded message.
+  await page.addInitScript(() => {
+    new MutationObserver((records) => {
+      for (const { target } of records) {
+        if (target.hasAttribute("data-staging")) continue;
+        const body = target
+          .querySelector("[data-rrweb-surface]")
+          ?.shadowRoot?.querySelector("body");
+        if (body) target.dataset.presentedColor = getComputedStyle(body).backgroundColor;
+      }
+    }).observe(document, { subtree: true, attributes: true, attributeFilter: ["data-staging"] });
+  });
   await page.evaluate(
     ({ srcdoc, nonce }) => {
       const iframe = document.createElement("iframe");
@@ -117,9 +165,12 @@ try {
       iframe.height = "250";
       iframe.srcdoc = srcdoc;
       window.messages = [];
+      window.highlightWidths = [];
       addEventListener("message", (e) => {
-        if (e.source === iframe.contentWindow && e.data.nonce === nonce)
-          window.messages.push(e.data.kind);
+        if (e.source !== iframe.contentWindow || e.data.nonce !== nonce) return;
+        window.messages.push(e.data.kind);
+        if (e.data.kind === "overlay" && e.data.frame.highlight)
+          window.highlightWidths.push(e.data.frame.highlight.width);
       });
       document.body.append(iframe);
     },
@@ -130,6 +181,7 @@ try {
     await page.evaluate(
       ({ nonce, data }) => {
         window.messages = [];
+        window.highlightWidths = [];
         document.querySelector("iframe").contentWindow.postMessage({ nonce, ...data }, "*");
       },
       { nonce, data }
@@ -143,10 +195,13 @@ try {
   }
   await send({ kind: "load", view, resources, t: 10, playing: false, speed: 1 });
   const surface = page.frameLocator("iframe").locator("[data-rrweb-surface]");
+  const presentedColor = () =>
+    surface.evaluate((el) => el.closest("[data-presented-color]")?.dataset.presentedColor);
   const property = (selector, prop) =>
     surface
       .locator(selector)
       .evaluate((el, prop) => getComputedStyle(el).getPropertyValue(prop), prop);
+  assert.equal(await presentedColor(), "rgb(20, 20, 20)", "theme at load");
   assert.equal(await property("header", "background-color"), "rgb(32, 110, 167)");
   assert.equal(await property("header", "font-family"), "monospace");
   assert.equal(await property("html", "--imported"), "yes");
@@ -159,7 +214,10 @@ try {
   assert.equal(await property("body", "--inline"), "yes");
   assert.equal(await property("html", "font-size"), "20px");
   assert.equal(await property("body", "margin-left"), "0px");
+  // rem is relative to the sandbox document, even with a 20px recorded html element.
+  assert.equal(await property("p", "padding-left"), "16px");
   await send({ kind: "seek", t: 350, playing: false });
+  assert.equal(await presentedColor(), "rgb(20, 20, 20)", "theme at seek");
   for (const prop of ["--updated", "--added", "--inserted", "--adopted"])
     assert.equal(await property("html", prop), "yes", prop);
   await send({ kind: "seek", t: 380, playing: false });
@@ -187,6 +245,16 @@ try {
         poll();
       })
   );
+  // The camera can measure the future target before rrweb scrolls it into view.
+  await page.waitForFunction(() => window.highlightWidths.includes(80), undefined, {
+    timeout: 2500,
+  });
+  assert.ok(
+    await page.evaluate(() => window.highlightWidths.includes(120)),
+    "measured pre-scroll target"
+  );
+  await send({ kind: "advance", t: 1010 });
+  assert.equal(await presentedColor(), "rgb(20, 20, 20)", "theme at checkpoint");
   await send({ kind: "seek", t: 10, playing: false });
   assert.equal(await property("html", "--inserted"), "");
   assert.equal(await property("header", "background-color"), "rgb(32, 110, 167)");

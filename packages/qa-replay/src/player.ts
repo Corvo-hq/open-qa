@@ -70,6 +70,7 @@ export class ViewPlayer {
   private readonly track: CursorTrack;
   private readonly focus: { t: number; id: number | null }[];
   private readonly shots: CameraShot[];
+  private scrollListeners?: AbortController;
   private readonly boxes = new Map<number, Box | null>();
   private options: OverlayOptions;
   private refreshTimer?: ReturnType<typeof setTimeout>;
@@ -99,6 +100,8 @@ export class ViewPlayer {
     }
   }
   seek(t: number, playing = false) {
+    this.scrollListeners?.abort();
+    this.boxes.clear();
     cancelAnimationFrame(this.animation);
     clearTimeout(this.refreshTimer);
     this.frameSize.disconnect();
@@ -159,8 +162,16 @@ export class ViewPlayer {
     if (playing) this.player.play(offset);
     else this.player.pause(offset);
     const surface = this.root.querySelector("iframe, [data-rrweb-surface]");
-    if (surface)
+    if (surface) {
       this.frameSize.observe(surface, { attributes: true, attributeFilter: ["width", "height"] });
+      // A camera shot can cache a viewport hit before rrweb scrolls to the click.
+      // Element scrolls don't bubble or cross the replay shadow boundary.
+      this.scrollListeners = new AbortController();
+      const listener = { capture: true, signal: this.scrollListeners.signal };
+      const invalidate = () => this.refresh();
+      if (surface.shadowRoot) surface.addEventListener("scroll", invalidate, listener);
+      this.scope()?.addEventListener("scroll", invalidate, listener);
+    }
     this.fit();
     if (!playing && surface) {
       // Snapshots carry DOM state but no CSS animation clocks. Reveal finite entrances on a seek.
@@ -430,6 +441,7 @@ export class ViewPlayer {
     this.root.style.height = `${height * scale}px`;
   }
   destroy() {
+    this.scrollListeners?.abort();
     cancelAnimationFrame(this.animation);
     clearTimeout(this.refreshTimer);
     try {
