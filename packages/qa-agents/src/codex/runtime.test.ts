@@ -262,9 +262,8 @@ it("fails closed on a crashed/malformed stream and rejects unsupported model acc
   const f = await fake({ turns: [{ lines: [began], exitCode: 3 }] });
   expect((await collect(await f.open())).at(-1)).toMatchObject({ reason: "error" });
   await expect(
-    f.open({ ...start, access: { mode: "env", env: { OPENAI_API_KEY: "key" } } })
+    f.open({ ...start, access: { mode: "env", env: { ANTHROPIC_API_KEY: "key" } } })
   ).rejects.toThrow("subscription login");
-  await expect(f.open({ ...start, model: "unknown" })).rejects.toThrow("pinned Codex catalog");
 });
 it("close interrupts active work and kills stubborn descendants after readiness", async () => {
   const f = await fake({
@@ -425,3 +424,22 @@ it.each(["abort", "close", "early-exit"])(
   },
   10_000
 );
+
+it("isolates API credentials and keeps keys out of argv and config for a custom model", async () => {
+  const key = "sk-proj-fake-only-for-test";
+  const f = await fake({ turns: [{ lines: [began, message(key), complete()] }] });
+  await rm(f.login, { recursive: true });
+  const events = await collect(
+    await f.open({
+      ...start,
+      model: "custom-qa",
+      access: { mode: "env", env: { OPENAI_API_KEY: key, ANTHROPIC_API_KEY: "unrelated" } },
+    })
+  );
+  const call = (await f.record()).calls[0]!;
+  expect(call.env.OPENAI_API_KEY).toBe(key);
+  expect(call.env.ANTHROPIC_API_KEY).toBeUndefined();
+  expect(call.auth).toBeNull();
+  expect(JSON.stringify([call.args, call.config, events])).not.toContain(key);
+  expect(events.at(-1)).toMatchObject({ reason: "done" });
+});

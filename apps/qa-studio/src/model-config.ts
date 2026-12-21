@@ -1,0 +1,94 @@
+import { randomUUID } from "node:crypto";
+import { open, rename, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { isDeepStrictEqual, parseEnv } from "node:util";
+import { z } from "zod";
+import { modelSettingsSchema, validateModel } from "@corvo/qa-engine/model-settings";
+import { assertDirectory, readSafeFile } from "./files.mjs";
+
+const settings = modelSettingsSchema
+  .omit({ keyEnv: true })
+  .required({ provider: true, auth: true });
+const update = settings.extend({ key: z.string().min(12).max(512).optional() });
+async function read(root: string): Promise<string> {
+  try {
+    return await readSafeFile(root, ".env");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return "";
+    throw error;
+  }
+}
+export async function modelSummary(root: string) {
+  const env = parseEnv(await read(root));
+  const value = settings.parse({
+    provider: env.QA_MODEL_PROVIDER || "anthropic",
+    auth: env.QA_MODEL_AUTH || "subscription",
+    model: env.QA_MODEL_ID || undefined,
+  });
+  const mask = (key?: string) =>
+    !key ? null : key.length < 12 ? "Configured" : "…" + key.slice(-4);
+  return {
+    ...value,
+    masks: { anthropic: mask(env.ANTHROPIC_API_KEY), openai: mask(env.OPENAI_API_KEY) },
+  };
+}
+
+// Consume complete assignments, including multiline quoted values. Refuse unknown
+// syntax before replacing the file. Only replace the value span of owned names.
+function edit(source: string, fields: Record<string, string>) {
+  const seen = new Set<string>();
+  const records =
+    /([ \t]*(?:export[ \t]+)?([A-Za-z_][\w]*)[ \t]*=[ \t]*)("[^"]*"|'[^']*'|[^#\r\n]*?)([ \t]*(?:#[^\r\n]*)?(?:\r?\n|$))|[ \t]*(?:#[^\r\n]*)?(?:\r?\n|$)/gy;
+  let result = "";
+  while (records.lastIndex < source.length) {
+    const m = records.exec(source);
+    if (!m || !m[0]) throw new Error("Unsupported dotenv syntax");
+    if (m[2] && Object.hasOwn(fields, m[2])) {
+      result += m[1] + fields[m[2]] + m[4];
+      seen.add(m[2]);
+    } else result += m[0];
+  }
+  const nl = source.includes("\r\n") ? "\r\n" : "\n";
+  for (const [name, value] of Object.entries(fields))
+    if (!seen.has(name)) {
+      if (result && !result.endsWith("\n")) result += nl;
+      result += name + "=" + value + nl;
+    }
+  return result;
+}
+export async function saveModelConfig(root: string, input: unknown) {
+  const { provider, auth, model, key } = update.parse(input);
+  validateModel(provider, model);
+  if (key && !(provider === "anthropic" ? /^sk-ant-api[\w-]+$/ : /^sk-(?!ant-)[\w-]+$/).test(key))
+    throw new Error("Key format does not match provider");
+  await assertDirectory(root);
+  const path = join(root, ".env");
+  const lock = await open(path + ".lock", "wx", 0o600);
+  const temp = path + "." + randomUUID();
+  try {
+    const source = await read(root);
+    const fields = {
+      QA_MODEL_PROVIDER: provider,
+      QA_MODEL_AUTH: auth,
+      QA_MODEL_ID: model ?? "",
+      ...(key && { [provider === "anthropic" ? "ANTHROPIC_API_KEY" : "OPENAI_API_KEY"]: key }),
+    };
+    const content = edit(source, fields);
+    if (Buffer.byteLength(content) > 65536) throw new Error("Environment file too large");
+    if (!isDeepStrictEqual({ ...parseEnv(content) }, { ...parseEnv(source), ...fields }))
+      throw new Error("Unsupported dotenv syntax");
+    const handle = await open(temp, "wx", 0o600);
+    try {
+      await handle.writeFile(content);
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    await rename(temp, path);
+    return await modelSummary(root);
+  } finally {
+    await rm(temp, { force: true });
+    await lock.close();
+    await rm(path + ".lock", { force: true });
+  }
+}

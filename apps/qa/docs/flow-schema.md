@@ -110,7 +110,7 @@ before loading flows. Each configuration layer is validated before merging. Late
 recursively and arrays replace completely (including `[]`). A flow with
 `budget: { minutes: 6 }` gets `{ actions: 40, minutes: 6, usd: 1 }` in this example.
 
-`config.yaml` also accepts top-level `judge: { confidenceThreshold, timeoutMs, model }`: threshold 0–1 (default 0.7), timeout 1–300000 ms (default 60000), and an optional team LiteLLM deployment alias (required for team calls). Local tool-free runtime sessions use their runtime default model. See [independent judge](manual.md#獨立-judge).
+`config.yaml` also accepts top-level `judge: { confidenceThreshold, timeoutMs, model }`: threshold 0–1 (default 0.7), timeout 1–300000 ms (default 60000), and an optional team LiteLLM deployment alias (required for team calls). Local tool-free sessions use the role override or the effective flow model. See [independent judge](manual.md#獨立-judge).
 
 `config.yaml` also accepts top-level `budgets` keyed by `T1`–`T4`, and `confirmAbove`. Resolve the effective tier from defaults → suite → flow first, then merge each budget field in ascending precedence: `budgets[resolvedTier]` → `defaults.budget` → suite `budget` → flow `budget`. An omitted limit is unrestricted. Every actions limit is a positive integer; minutes and usd are positive finite numbers. Subscription runs have no dollar amount and do not apply usd limits. USD limits stop work once reported spend reaches the limit. Overshoot depends on runtime reporting frequency; there is no 110% guarantee (H96=A). Pre-call hard limits are tracked separately in [#1266](../../../ARCHITECTURE.md).
 
@@ -516,3 +516,31 @@ notifications use the operator-controlled process environment
 `heal.discordChannelId` is rejected. See the
 [self-heal manual](manual.md#自我修正與-t1-審核). They are distinct from the
 flow's `heal` policy and cannot be placed under `defaults`.
+
+## Local model and authentication settings
+
+With no model settings, a local run uses Claude Code with subscription login. Open **Settings → Configuration → Local model defaults** in `open-qa studio --allow-run --root .qa` to select Anthropic (Claude Code) or OpenAI (Codex), choose subscription or API key, and pick a suggested model or enter a model ID. Leave the password field blank to keep the saved key. Studio stores its selections and keys in `.qa/.env` with mode 0600. The settings page shows the last four characters of a saved key. The normal read-only Studio can display these defaults.
+
+In `config.yaml`, put project-wide settings under `defaults.modelSettings`:
+
+```yaml
+defaults:
+  modelSettings:
+    provider: openai
+    auth: api-key
+    model: gpt-5.4
+    keyEnv: QA_OPENAI_KEY
+```
+
+Set the value of `QA_OPENAI_KEY` in the QA root's `.env` or in the CLI environment. Without `keyEnv`, the runner looks for `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`. Inline credentials in flow and config files are rejected. Subscription mode uses the selected CLI's existing subscription login. Codex runs on the host.
+
+Each field resolves in ascending priority: built-in defaults, Studio defaults (`QA_MODEL_PROVIDER`, `QA_MODEL_AUTH`, `QA_MODEL_ID`), project `defaults.modelSettings`, nearest `_suite.yaml`'s `modelSettings`, flow `modelSettings`, then explicit CLI `--runtime` and `--model-access` flags. For example, a flow can specify `modelSettings: {provider: anthropic, auth: subscription, model: sonnet}`. Process variables override matching `.env` names. When changing providers, select a compatible model and key variable. Known model families are checked locally. Availability of a custom model depends on the provider account.
+
+| Local caller                        | Model selection                                                                                                                                                               |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| QA actor                            | Effective flow model, otherwise the selected CLI adapter's default.                                                                                                           |
+| Heal                                | Project `heal.model`, otherwise the actor model when using the same runtime. Explicit Pi healing requires a model and API credentials.                                        |
+| Judge, reviewer, failure classifier | Project `judge.model`, `reviewer.model`, or `classifier.model`, respectively, otherwise the effective flow model. Each starts a separate tool-free session.                   |
+| Issue draft generation and repair   | Project or Studio model defaults, with `draft --model` taking priority. Without configured defaults, draft uses its existing Pi team-key path and requires an explicit model. |
+
+Local defaults apply to CLI and Studio runs. Queued server runs use the operator's credential resolver and team gateway configuration.

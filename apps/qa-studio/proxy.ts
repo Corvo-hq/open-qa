@@ -109,7 +109,10 @@ async function gate(request: NextRequest, config: ReturnType<typeof localConfig>
     request.method !== "HEAD" &&
     !(
       config.controlSocket &&
-      pathname === `/api/projects/${config.projectId}/execution` &&
+      [
+        `/api/projects/${config.projectId}/execution`,
+        `/api/projects/${config.projectId}/model-settings`,
+      ].includes(pathname) &&
       allowsExecution(request, config.port)
     )
   )

@@ -190,3 +190,16 @@ it.each([
   expect(redactor.event({ ...event, data: [event] }).data[0]![key]).toBe("***");
   expect(redactor.json(event)[key]).toBe("***");
 });
+it.each(["sk-ant-api03-fixture", "sk-proj-fixture_123", "sk-fixture123"])(
+  "redacts unregistered provider credentials across chunks",
+  (key) => {
+    const redactor = new SecretRedactor();
+    expect(redactor.json({ message: key })).toEqual({ message: "[redacted]" });
+    for (let i = 1; i < key.length; i++) {
+      const stream = redactor.stream();
+      expect(stream.push(key.slice(0, i)) + stream.push(key.slice(i)) + stream.finish()).toBe(
+        "[redacted]"
+      );
+    }
+  }
+);

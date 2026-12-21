@@ -113,6 +113,7 @@ export interface EngineOptions extends EngineAdapters {
   // Trusted assembly only: enable host code and public env metadata from this root.
   allowConsumerHooks?: boolean;
   consumerPublicEnv?: readonly string[];
+  model?: string;
   modelAccess?: "login" | "env";
   modelCredentials?: ModelAccess;
   healCredentials?: ModelAccess;
@@ -185,13 +186,13 @@ export function createEngine(options: EngineOptions) {
     modelAccess,
   });
   if (
-    modelAccess === "env" &&
+    (agentAt === "stage" || options.origin === "server") &&
     [
       options.runtime?.id ?? options.runtimeId,
       options.healRuntime?.id ?? options.heal?.runtime,
     ].includes("codex")
   )
-    throw new Error("Codex supports host subscription login only");
+    throw new Error("Codex requires a local host agent");
   let activeHandle: StageHandle | undefined;
   if (options.runId && options.retries !== 0)
     throw new Error("A supplied run ID requires queue-managed retries");
@@ -210,6 +211,7 @@ export function createEngine(options: EngineOptions) {
     ...Object.values(options.stage?.page?.accessHeaders?.headers ?? {}),
   ].filter(Boolean);
   redactor.add([
+    ...Object.values(options.modelCredentials?.mode === "env" ? options.modelCredentials.env : {}),
     ...privateEnvSecrets(options.env ?? {}, publicEnv),
     options.subscriptionToken ?? "",
     ...stageSecrets,
@@ -262,7 +264,18 @@ export function createEngine(options: EngineOptions) {
               e2b?.agentRuntime(activeHandle, runtime.id))
           : runtime;
       if (!selectedRuntime) throw new Error("Stage agent transport unavailable");
-      const session = await selectedRuntime.start({ ...start, access }, signal);
+      const session = await selectedRuntime.start(
+        {
+          ...start,
+          model:
+            start.model ??
+            (runtime.id === (options.runtime?.id ?? options.runtimeId ?? "claude-code")
+              ? options.model
+              : undefined),
+          access,
+        },
+        signal
+      );
       if (observe) {
         observation.runtime =
           runtime.id === "claude-code" || runtime.id === "codex" || runtime.id === "scripted"
@@ -363,7 +376,7 @@ export function createEngine(options: EngineOptions) {
               runtime,
               redactor,
               purpose: "classifier",
-              model: options.classifierConfig?.model,
+              model: options.classifierConfig?.model ?? options.model,
               subscriptionToken: options.subscriptionToken,
               localAccess: modelAccess === "env" ? options.modelCredentials : undefined,
               requireTeam: options.origin === "server",
@@ -451,7 +464,7 @@ export function createEngine(options: EngineOptions) {
           credentials,
           runtime,
           redactor,
-          model: options.judgeConfig?.model,
+          model: options.judgeConfig?.model ?? options.model,
           subscriptionToken: options.subscriptionToken,
           localAccess: modelAccess === "env" ? options.modelCredentials : undefined,
           requireTeam: options.origin === "server",
@@ -468,7 +481,7 @@ export function createEngine(options: EngineOptions) {
           runtime,
           redactor,
           purpose: "reviewer",
-          model: options.reviewerConfig?.model,
+          model: options.reviewerConfig?.model ?? options.model,
           subscriptionToken: options.subscriptionToken,
           localAccess: modelAccess === "env" ? options.modelCredentials : undefined,
           requireTeam: options.origin === "server",

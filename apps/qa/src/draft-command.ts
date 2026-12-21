@@ -1,4 +1,7 @@
-import { PiRuntime } from "@corvo/qa-agents";
+import { readModelEnv, resolveRunModel } from "./run-model";
+import { loadConfig } from "./flow-loader";
+import { modelIdSchema, modelPresets } from "@corvo/qa-engine/model-settings";
+import { ClaudeCodeRuntime, CodexRuntime, PiRuntime } from "@corvo/qa-agents";
 import { draftTimeout } from "@corvo/qa-engine";
 import type { Usage } from "@corvo/qa-engine/protocol";
 import { LocalCredentialResolver } from "./adapters/local-credential-resolver";
@@ -9,7 +12,7 @@ export interface DraftCommandOptions {
   root?: string;
   suite?: string;
   repo?: string;
-  model: string;
+  model?: string;
   screenshots?: boolean;
   timeout?: string;
 }
@@ -18,8 +21,27 @@ export async function draftCommand(options: DraftCommandOptions): Promise<number
     options.timeout === undefined ? undefined : Number(options.timeout)
   );
   const resolver = new LocalCredentialResolver();
-  const key = process.env.OPENAI_API_KEY;
-  if (!key)
+  const root = options.root ?? ".qa";
+  const settings = (await loadConfig(root)).defaults?.modelSettings;
+  const env = { ...(await readModelEnv(root)), ...process.env };
+  const configured = settings || env.QA_MODEL_PROVIDER || env.QA_MODEL_ID || env.QA_MODEL_AUTH;
+  const selection = configured
+    ? resolveRunModel({ ...settings, model: options.model ?? settings?.model }, env)
+    : undefined;
+  const model =
+    selection?.model ?? options.model ?? (selection && modelPresets[selection.provider][0]);
+  if (!model) throw new Error("Draft requires --model or a project model default");
+  modelIdSchema.parse(model);
+  const access = selection
+    ? (selection.modelCredentials ?? { mode: "inherit-login" as const })
+    : {
+        mode: "env" as const,
+        env: {
+          OPENAI_API_KEY: env.OPENAI_API_KEY ?? "",
+          ...(env.OPENAI_BASE_URL && { OPENAI_BASE_URL: env.OPENAI_BASE_URL }),
+        },
+      };
+  if (!selection && !env.OPENAI_API_KEY)
     throw new Error(
       "draft requires a team OPENAI_API_KEY supplied by the caller; CLI login is not used"
     );
@@ -33,13 +55,19 @@ export async function draftCommand(options: DraftCommandOptions): Promise<number
     const result = await draftIssue(
       {
         ...options,
+        model,
         timeoutMs,
         signal: controller.signal,
         issue: Number(options.issue),
         root: options.root ?? ".qa",
       },
       {
-        runtime: new PiRuntime(),
+        localModel: !!selection,
+        runtime: selection
+          ? selection.provider === "openai"
+            ? new CodexRuntime()
+            : new ClaudeCodeRuntime()
+          : new PiRuntime(),
         onUsage: (value) => {
           usage = value;
         },
@@ -47,15 +75,7 @@ export async function draftCommand(options: DraftCommandOptions): Promise<number
           resolve: (request) =>
             resolver.resolve({
               ...request,
-              access: {
-                mode: "env",
-                env: {
-                  OPENAI_API_KEY: key,
-                  ...(process.env.OPENAI_BASE_URL
-                    ? { OPENAI_BASE_URL: process.env.OPENAI_BASE_URL }
-                    : {}),
-                },
-              },
+              access,
             }),
         },
         ...(options.screenshots !== false

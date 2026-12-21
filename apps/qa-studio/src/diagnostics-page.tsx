@@ -87,12 +87,6 @@ export function DiagnosticsPage({
                 <>
                   <EffectiveSettings
                     settings={[
-                      {
-                        label: "Runtime",
-                        value: "Claude Code",
-                        source: "CLI default; a run can override this with --runtime",
-                      },
-                      { label: "Model access", value: "Subscription login", source: "CLI default" },
                       { label: "Stage provider", value: "Local host", source: "CLI default" },
                       {
                         label: "Recording",
