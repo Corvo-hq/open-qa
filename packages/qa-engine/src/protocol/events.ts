@@ -152,6 +152,10 @@ export const runEventSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     ...context,
     kind: z.literal("view_opened"),
+    pagePathHash: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
     isolation: browserIsolationSchema.optional(),
     actor: idSchema,
     view: idSchema,

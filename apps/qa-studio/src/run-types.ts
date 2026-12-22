@@ -1,10 +1,25 @@
-import type { summarizeAcceptance } from "@corvo/qa-engine/protocol";
+import type { Exploration, summarizeAcceptance } from "@corvo/qa-engine/protocol";
 import type { RunProjection } from "@corvo/qa-inspect";
 import type { PlayerClock, ReplayAction } from "@corvo/qa-replay";
 import type { RunMarker } from "./run-markers";
 export type RunDetail = {
   id: string;
   title: string;
+  exploration?: {
+    stop: Exploration["stop"];
+    findings: Array<{
+      seq: number;
+      title: string;
+      category: string;
+      severity: string;
+      reproductionSteps: string[];
+      expected: string;
+      description: string;
+      view: string;
+      replay: { from: number; to: number };
+      hasShot?: boolean;
+    }>;
+  };
   acceptance?: ReturnType<typeof summarizeAcceptance>;
   testCase?: {
     name: string;

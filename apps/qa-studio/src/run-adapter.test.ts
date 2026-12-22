@@ -456,6 +456,80 @@ it("projects heal evidence and authorizes only referenced, bounded PNG screensho
   await expect(adapter.shot(context, "heal", "3", "before")).rejects.toThrow();
 });
 
+it("exposes finding replay positions and ends the run stream without a flow verdict", async () => {
+  const root = await mkdtemp(join(process.cwd(), ".next-run-test-"));
+  roots.push(root);
+  await writeFile(join(root, "config.yaml"), "projectId: fixture\n");
+  const directory = join(root, "runs", "explore");
+  await mkdir(directory, { recursive: true });
+  const events = [
+    {
+      seq: 1,
+      t: 44,
+      kind: "view_opened",
+      actor: "explorer",
+      by: "conductor",
+      type: "page",
+      url: "https://example.test",
+      view: "page",
+    },
+    {
+      seq: 2,
+      t: 71,
+      kind: "action",
+      actor: "explorer",
+      by: "agent",
+      view: "page",
+      tool: "report_finding",
+      args: {},
+      ok: true,
+      ms: 1,
+    },
+  ]
+    .map((e) => JSON.stringify(e) + "\n")
+    .join("");
+  await writeFile(join(directory, "events.ndjson"), events);
+  const run = { id: "explore", flow: "Form usability", startedAt: 1000 };
+  const eventIndex = { bytes: Buffer.byteLength(events), count: 2, lastSeq: 2, lastT: 71 };
+  const exploration = { stop: "steps", finishedAt: run.startedAt - 500 };
+  const findings = [
+    {
+      replay: { from: 44, to: 71, view: "page" },
+      title: "Missing label",
+      severity: "medium",
+      category: "accessibility",
+      reproductionSteps: ["Open form"],
+      expected: "Visible label",
+      description: "Empty label",
+      eventSeqs: [2],
+      shots: ["shots/finding.png"],
+    },
+  ];
+  await writeFile(
+    join(directory, "run.json"),
+    JSON.stringify({ run, eventIndex, exploration, findings })
+  );
+  const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  await mkdir(join(directory, "stage/shots"), { recursive: true });
+  await writeFile(join(directory, "stage/shots/finding.png"), png);
+  const adapter = new RunAdapter(root, "fixture");
+  const context = { principal: "local-owner", projectId: "fixture" } as const;
+  expect(await adapter.detail(context, "explore")).toMatchObject({
+    kind: "success",
+    data: {
+      status: { status: "explored" },
+      runDuration: 0,
+      exploration: {
+        findings: [{ seq: 2, replay: { to: 71 }, view: "page", title: "Missing label" }],
+      },
+    },
+  });
+  expect(await adapter.shot(context, "explore", "2", "after")).toEqual(png);
+  expect(await adapter.streamPage(context, "explore", String(eventIndex.lastSeq))).toContain(
+    '"finished":true'
+  );
+});
+
 it("exports a selected failed step through the authorized Studio adapter", async () => {
   const root = await mkdtemp(join(process.cwd(), ".next-run-test-"));
   roots.push(root);

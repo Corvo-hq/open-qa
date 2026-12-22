@@ -301,6 +301,26 @@ it.each(["", ", prodSafeOnly: false"])(
   }
 );
 
+it("excludes both active and finished charters from flow history", async () => {
+  const { root, adapter } = await fixture();
+  for (const id of ["active", "finished"]) {
+    await mkdir(join(root, "runs", id), { recursive: true });
+    await writeFile(
+      join(root, "runs", id, "run.json"),
+      JSON.stringify({
+        run: { id, flow: "Explore help", startedAt: 1, metadata: { mode: "explore" } },
+        eventIndex: { lastSeq: 0, lastT: 0, count: 0, bytes: 0 },
+        ...(id === "finished" && { exploration: { stop: "steps", finishedAt: 2 } }),
+      })
+    );
+  }
+  expect(await adapter.catalog(context)).toMatchObject({
+    kind: "success",
+    completeness: "complete",
+    data: { flows: [] },
+  });
+});
+
 it.each([
   ["linked", "Cannot read .qa/.env"],
   ["invalid", "Invalid model settings in .qa/.env"],

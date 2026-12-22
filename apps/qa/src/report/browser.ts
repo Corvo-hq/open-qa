@@ -305,7 +305,7 @@ if (review) {
   for (const finding of reviews.flatMap((entry) => entry.result.findings)) {
     const row = document.createElement("article");
     const description = document.createElement("p");
-    description.textContent = `${finding.severity} · ${finding.category} · ${finding.actor}/${finding.step}: ${finding.description}`;
+    description.textContent = `${finding.severity} · ${finding.category} · ${finding.actor ?? "unknown actor"}/${finding.step ?? "unknown step"}: ${finding.description}`;
     row.append(description);
     referenceButtons(row, finding.eventSeqs, finding.shots);
     get("review-findings").append(row);

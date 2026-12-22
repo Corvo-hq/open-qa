@@ -54,7 +54,7 @@ metadata.findings = [
 ];
 await writeFile(metadataFile, JSON.stringify(metadata));
 await runFixture(root, "typed", "web", { typing: true });
-await multiViewFixture(root);
+await multiViewFixture(root, "multi", { pageScroll: true });
 await multiViewFixture(root, "unaligned", {
   clock: { unavailable: "imprecise" },
   late: 350,
@@ -796,6 +796,13 @@ try {
           .first()
           .waitFor({ state: "attached" });
         const replay = page.frames().find((frame) => frame.url() === "about:srcdoc");
+        assert.equal(
+          await replay
+            .locator("#replay > :not([data-staging]) [data-rrweb-surface]")
+            .evaluate((el) => el.scrollTop),
+          120,
+          "seek restores the document scroll event"
+        );
         await replay.evaluate(() => {
           const root = document.querySelector("#replay");
           window.handoff = { staged: false, lost: false, frames: 0 };
@@ -820,7 +827,11 @@ try {
           const current = document.querySelector(
             "#replay > :not([data-staging]) [data-rrweb-surface]"
           );
-          return Number(current?.shadowRoot?.querySelector("#clock")?.textContent) >= 5200;
+          return (
+            window.handoff.staged &&
+            Number(current?.shadowRoot?.querySelector("#clock")?.textContent) >= 5200 &&
+            current.scrollTop === 100
+          );
         });
         const handoff = await replay.evaluate(() => window.handoff);
         assert.ok(handoff.staged && !handoff.lost && handoff.frames > 10, JSON.stringify(handoff));

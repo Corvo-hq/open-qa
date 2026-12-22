@@ -1,5 +1,6 @@
 "use client";
 import { modelAccessLabel } from "@corvo/qa-inspect";
+import { ExploreFindings } from "./explore-findings";
 import { RunUsage } from "./run-usage";
 import { RunHeals } from "./run-heals";
 import {
@@ -541,10 +542,12 @@ export function RunDetailView({
             <Link2 />
             Copy link
           </Button>
-          <Button variant="ghost" disabled={downloading} onClick={() => void download()}>
-            <Download />
-            {downloading ? "Downloading…" : "Download report"}
-          </Button>
+          {!data.exploration && (
+            <Button variant="ghost" disabled={downloading} onClick={() => void download()}>
+              <Download />
+              {downloading ? "Downloading…" : "Download report"}
+            </Button>
+          )}
           {notice && (
             <p className="text-small" role="status">
               {notice}
@@ -1156,6 +1159,9 @@ export function RunDetailView({
         />
         <ActionEvidence action={evidence} base={base} onClose={() => setEvidence(null)} />
       </div>
+      {data.exploration && (
+        <ExploreFindings result={data.exploration} projectId={projectId} runId={data.id} />
+      )}
       <details className="border-hairline border-t pt-3">
         <summary className="text-body cursor-pointer py-2 font-medium">Run diagnostics</summary>
         <section aria-label="Run diagnostics">

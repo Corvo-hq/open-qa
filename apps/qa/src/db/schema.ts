@@ -468,13 +468,14 @@ export const findings = qa.table(
     projectId: project(),
     runId: text("run_id").notNull(),
     ordinal: integer("ordinal").notNull(),
-    actor: text("actor").notNull(),
-    step: text("step").notNull(),
+    actor: text("actor"),
+    step: text("step"),
     category: text("category").notNull(),
     severity: text("severity").notNull(),
     description: text("description").notNull(),
     eventSeqs: jsonb("event_seqs").$type<number[]>().notNull(),
     shots: jsonb("shots").$type<string[]>().notNull(),
+    details: jsonb("details").notNull().default({}),
     createdAt: created(),
   },
   (t) => [
@@ -482,7 +483,10 @@ export const findings = qa.table(
     foreignKey({ columns: [t.projectId, t.runId], foreignColumns: [runs.projectId, runs.id] }),
     check("finding_ordinal_positive", sql`${t.ordinal} > 0`),
     check("finding_severity", sql`${t.severity} IN ('low','medium','high')`),
-    check("finding_category", sql`${t.category} IN ('scope','other')`),
+    check(
+      "finding_category",
+      sql`${t.category} IN ('scope','functional','usability','accessibility','performance','content','other')`
+    ),
   ]
 );
 

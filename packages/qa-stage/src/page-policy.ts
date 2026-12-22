@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { BrowserContext, Page } from "playwright";
+import type { BrowserContext, CDPSession, Page } from "playwright";
 import { browserIsolationSchema, accessHeadersSchema, idSchema } from "@corvo/qa-engine/protocol";
 import { targetSchema, targetAllowsUrl } from "@corvo/qa-engine";
 import { StageError } from "./drivers";
@@ -11,6 +11,7 @@ const originSchema = z.url().refine((value) => {
 }, "Allowed origins must be exact HTTP(S) origins without a trailing slash");
 export const pageConfigSchema = z
   .strictObject({
+    exploreSteps: z.number().int().min(1).max(256).optional(),
     target: z.enum(["dev", "staging", "prod"]),
     allowedOrigins: z.array(originSchema).default([]),
     allowedHosts: targetSchema.shape.allow.optional(),
@@ -81,6 +82,27 @@ export function assertWindowOrigin(url: string, origins?: readonly string[]) {
     throw new StageError(403, "url_forbidden", "URL is outside the managed window origins");
 }
 
+// Wait for a blocked main-resource navigation to settle before operating on the page.
+const sessions = new WeakMap<Page, CDPSession>();
+const denied = new WeakMap<Page, number>();
+export const deniedNavigations = (page: Page) => denied.get(page) ?? 0;
+const notices = new WeakMap<Page, string>();
+export function notePopup(page: Page) {
+  notices.set(page, "QA blocked an unmanaged popup.");
+}
+function denyNavigation(page: Page) {
+  denied.set(page, deniedNavigations(page) + 1);
+  notices.set(
+    page,
+    "url_forbidden: QA blocked a navigation. The page may be incomplete. Use web_goto to reopen it."
+  );
+}
+export function takeNavigationNotice(page: Page) {
+  const notice = notices.get(page);
+  notices.delete(page);
+  return notice;
+}
+
 export async function installPagePolicy(
   context: BrowserContext,
   config: PageConfig,
@@ -89,7 +111,9 @@ export async function installPagePolicy(
 ) {
   await context.route("**/*", async (route) => {
     const request = route.request();
+    let mainDocument = false;
     try {
+      mainDocument = request.isNavigationRequest() && request.frame() === page.mainFrame();
       // A popup's first navigation can precede its page event. Refuse it before
       // any request/redirect escapes the managed page's CDP guard.
       if (request.isNavigationRequest() && request.frame().page() !== page)
@@ -97,8 +121,7 @@ export async function installPagePolicy(
       assertPageUrl(request.url(), config);
       if (request.isNavigationRequest()) assertWindowOrigin(request.url(), windowOrigins);
       if (config.target === "prod" && !["GET", "HEAD", "OPTIONS"].includes(request.method())) {
-        await route.abort("blockedbyclient");
-        return;
+        throw new Error("QA read-only target");
       }
       const headers = { ...request.headers() };
       const credentials = credentialHeaders(config);
@@ -109,7 +132,14 @@ export async function installPagePolicy(
           if (value) headers[header] = value;
       await route.continue({ headers });
     } catch {
-      await route.abort("blockedbyclient").catch(() => {});
+      if (mainDocument) {
+        denyNavigation(page);
+        await sessions
+          .get(page)
+          ?.send("Page.stopLoading")
+          .catch(() => {});
+        await route.abort("aborted").catch(() => {});
+      } else await route.abort("blockedbyclient").catch(() => {});
     }
   });
   await context.routeWebSocket("**/*", (socket) => {
@@ -153,6 +183,12 @@ export async function installRedirectPolicy(
   windowOrigins?: readonly string[]
 ) {
   const session = await page.context().newCDPSession(page);
+  sessions.set(page, session);
+  session.on("Page.frameNavigated", ({ frame }) => {
+    if (!frame.parentId && !frame.unreachableUrl) notices.delete(page);
+  });
+  await session.send("Page.enable");
+  const { frameTree } = await session.send("Page.getFrameTree");
   // Playwright's routes only see the first URL of a redirect chain. Chromium's
   // response interception sees every hop before the next request is sent.
   session.on("Fetch.requestPaused", (event) => {
@@ -183,6 +219,17 @@ export async function installRedirectPolicy(
         }
         await session.send("Fetch.continueResponse", { requestId: event.requestId });
       } catch {
+        if (
+          event.frameId === frameTree.frame.id &&
+          event.resourceType === "Document" &&
+          event.responseStatusCode
+        ) {
+          denyNavigation(page);
+          await session
+            .send("Fetch.failRequest", { requestId: event.requestId, errorReason: "Aborted" })
+            .catch(() => {});
+          return;
+        }
         await session
           .send("Fetch.failRequest", { requestId: event.requestId, errorReason: "BlockedByClient" })
           .catch(() => {});

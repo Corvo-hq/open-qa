@@ -269,7 +269,25 @@ describe("testbed through the real stage CLI and HTTP/MCP", () => {
     });
     expect(response.status).toBe(403);
     expect(await response.json()).toMatchObject({ error: { code: "url_forbidden" } });
-    expect((await call("web_goto", { url: `${site!.origin}/redirect-out` })).result.ok).toBe(false);
+    const redirected = await fetch(`${stage!.endpoint}/views`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${stage!.conductorToken}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        actor: "alice",
+        view: "redirect",
+        type: "page",
+        url: `${site!.origin}/redirect-out`,
+      }),
+    });
+    expect(redirected.status).toBe(403);
+    expect(await redirected.json()).toMatchObject({ error: { code: "url_forbidden" } });
+    expect((await call("web_goto", { url: `${site!.origin}/redirect-out` })).result).toMatchObject({
+      ok: false,
+      error: { code: "url_forbidden" },
+    });
     const hits = await (await fetch(`${site!.origin}/api/hits`)).json();
     expect(hits).toEqual(
       expect.arrayContaining([
@@ -288,13 +306,9 @@ describe("testbed through the real stage CLI and HTTP/MCP", () => {
     expect((await stage!.call("view_list")).result).toMatchObject({
       ok: true,
       data: {
-        views: [
-          // Chromium shows a local error page when the redirect is aborted.
-          expect.objectContaining({ view: "main", url: "chrome-error://chromewebdata/" }),
-        ],
+        views: [expect.objectContaining({ view: "main", url: `${site!.origin}/form.html` })],
       },
     });
-    await data("web_goto", { url: `${site!.origin}/form.html` });
     expect((await data("view_snapshot")).text).toContain("Sign in");
   }, 20000);
 

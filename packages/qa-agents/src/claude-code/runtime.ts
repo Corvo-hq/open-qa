@@ -62,6 +62,10 @@ export class ClaudeCodeRuntime implements AgentRuntime {
           ? options.maxBudgetUsd
           : undefined;
       signal?.throwIfAborted();
+      if (options.maxBudgetUsd !== undefined && maxBudgetUsd === undefined)
+        console.warn(
+          "Claude Code could not apply --max-budget-usd. Only reported usage can be checked."
+        );
       const child = spawn(
         executable,
         claudeArgs({

@@ -20,7 +20,7 @@ function loadRecorder() {
 export const recorderVersion = () => loadRecorder().version;
 export function recordingScript(binding: string, control: string) {
   return `(() => {
-    if (window !== window.top || window[${JSON.stringify(control)}]) return;
+    if (!/^https?:$/.test(location.protocol) || window !== window.top || window[${JSON.stringify(control)}]) return;
     ${loadRecorder().script}
     const bridge = window[${JSON.stringify(binding)}];
     let stop, timer, documentId, batch = [], pending = Promise.resolve(), starting;

@@ -126,6 +126,7 @@ type RunSummary = {
   flow: string;
   startedAt: number;
   verdict: string | undefined;
+  exploration?: RunMetadata["exploration"];
   events: number;
 };
 type ScannedRun = {
@@ -580,25 +581,28 @@ type History = Awaited<ReturnType<ResourcesAdapter["history"]>>;
 type MakeRef = (runId: string, recorded: boolean) => RunRef;
 const round = (value: number, digits: number) => Number(value.toFixed(digits));
 
-function summary({ run, result, eventIndex }: RunMetadata): RunSummary {
+function summary({ run, result, eventIndex, exploration }: RunMetadata): RunSummary {
   return {
     id: run.id,
     flow: run.flow,
     startedAt: run.startedAt,
     verdict: result?.verdict,
+    exploration,
     events: eventIndex.count,
   };
 }
 /** Later events that are not on the page a lease log is read from could have ended the wait. */
 function mayWait(run: RunSummary) {
-  return run.verdict === undefined && run.events > 0 && run.events <= EVENT_PAGE;
+  return (
+    !run.exploration && run.verdict === undefined && run.events > 0 && run.events <= EVENT_PAGE
+  );
 }
 function scanned(run: RunSummary, log: LeaseLog | null): ScannedRun {
   return {
     id: run.id,
     startedAt: run.startedAt,
-    status: projectStatus({ verdict: run.verdict }).status,
-    finished: run.verdict !== undefined,
+    status: projectStatus({ verdict: run.verdict, exploration: run.exploration?.stop }).status,
+    finished: run.verdict !== undefined || !!run.exploration,
     leases: log?.leases ?? [],
   };
 }

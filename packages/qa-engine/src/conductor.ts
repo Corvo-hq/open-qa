@@ -1,3 +1,4 @@
+import { measureUsage } from "./measure-usage";
 import { hasAgentReviewFailure, incompleteReview, reviewerVerdict } from "./reviewer";
 import { prepareVisualEvidence, evidenceImageCount } from "./visual-evidence";
 import { MAX_ASSESSMENT_IMAGES } from "./protocol";
@@ -123,6 +124,12 @@ const PROGRESS = new Set<RunEventInput["type"]>([
 ]);
 
 export interface ConductorDeps {
+  withHardBudget?(
+    runId: string,
+    usd: number,
+    run: () => Promise<AttemptRecord>,
+    onDenied: (message: string) => void
+  ): Promise<AttemptRecord>;
   billing?: "metered" | "subscription";
   healBilling?: "metered" | "subscription";
   judge?: Judge;
@@ -216,7 +223,21 @@ export async function runFlow(
   const runs: AttemptRecord[] = [];
   while (state.phase !== "finished") {
     const attempt = new Attempt(plan, lanes, deps, state, runs.at(-1)?.runId);
-    const record = await attempt.run(signal);
+    let record: AttemptRecord;
+    if (plan.budget?.enforcement === "hard") {
+      if (!deps.withHardBudget || plan.budget.usd === undefined)
+        throw new Error("Hard budget requires budget.usd and a supported local API key runtime");
+      record = await deps.withHardBudget(
+        attempt.runId,
+        plan.budget.usd,
+        () => attempt.run(signal),
+        (message) => {
+          // A deferred classifier can exhaust this account after the attempt has finished.
+          if (record) record.errorReason = "budget";
+          else attempt.budgetDenied(message);
+        }
+      );
+    } else record = await attempt.run(signal);
     runs.push(record);
     state = attempt.state;
   }
@@ -274,7 +295,7 @@ function leaseFailure(error: unknown): LeaseFailure {
 
 class Attempt {
   state: RunState;
-  private readonly runId: string;
+  readonly runId: string;
   private readonly marker: string;
   private leaseTimer?: ReturnType<typeof setTimeout>;
   private infrastructureFailure?: AttemptRecord["infrastructureFailure"];
@@ -455,7 +476,9 @@ class Attempt {
       await this.runSteps();
       this.advance({ type: "steps_done" });
       this.signal.throwIfAborted();
-      this.advance({ type: "judged", steps: this.steps, judges: await this.judges() });
+      const judges = await this.judges();
+      this.advance({ type: "judged", steps: this.steps, judges });
+      if (this.hardDenied) this.advance({ type: "budget" });
     } catch (error) {
       if (this.state.phase !== "cleanup") {
         if (
@@ -489,14 +512,9 @@ class Attempt {
     source: "main" | "heal" | "judge" | "reviewer" = "main"
   ): void {
     if (this.cleanedUp) return;
-    const { costUsd, costUnknown, costUnknownReason, billingMode, model, ...tokens } = usage;
-    billing = billingMode ?? billing;
-    const unpriced = billing !== "subscription" && (costUnknown || costUsd === undefined);
-    const measured = {
-      ...tokens,
-      ...(billing !== "subscription" && costUsd !== undefined ? { costUsd } : {}),
-      ...(unpriced ? { costUnknown: true as const } : {}),
-    };
+    const measurement = measureUsage(usage, billing);
+    billing = measurement.billing;
+    const { measured, model, costUnknownReason } = measurement;
     this.deps.onUsage?.(
       this.runId,
       source,
@@ -528,9 +546,18 @@ class Attempt {
       ...(step && { step }),
       ...measured,
     });
-    const limit = this.plan.budget?.usd;
+    const limit = this.plan.budget?.enforcement === "hard" ? undefined : this.plan.budget?.usd;
     if (limit !== undefined && this.usage.costUsd !== undefined && this.usage.costUsd >= limit)
       this.interrupt(new Interrupt("budget", `Run exceeded its budget of $${limit}`));
+  }
+
+  private hardDenied = false;
+
+  budgetDenied(message: string): void {
+    if (this.cleanedUp || this.state.phase === "finished" || this.state.attempt !== this.attempt)
+      return;
+    this.hardDenied = true;
+    this.interrupt(new Interrupt("budget", message));
   }
 
   private interrupt(reason: Interrupt): void {
@@ -1532,7 +1559,10 @@ class Attempt {
       qaMd: this.deps.brief.qaMd,
       personas: this.deps.brief.personas,
     });
-    const limit = this.deps.billing === "metered" ? this.plan.budget?.usd : undefined;
+    const limit =
+      this.plan.budget?.enforcement !== "hard" && this.deps.billing === "metered"
+        ? this.plan.budget?.usd
+        : undefined;
     const maxBudgetUsd = limit === undefined ? undefined : limit - (this.usage.costUsd ?? 0);
     if (maxBudgetUsd !== undefined && maxBudgetUsd <= 0) {
       this.interrupt(new Interrupt("budget", `Run exceeded its budget of $${limit}`));
@@ -2461,7 +2491,7 @@ class Attempt {
           };
         }
       }
-      this.signal.throwIfAborted();
+      if (!this.hardDenied) this.signal.throwIfAborted();
       this.judgeResults.set(original.id, result);
       this.log.conductor({
         kind: "judge_result",

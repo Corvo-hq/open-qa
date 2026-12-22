@@ -23,7 +23,7 @@ pnpm --filter @corvo/qa testbed --port 4317
 | `/redirect-out` | 同源 302 轉往同埠的 `localhost`（與 `127.0.0.1` 不同 origin）     | `web_goto`、`web_open_window` 與 `POST /views` 拒絕白名單外網址；302 外部目的地沒有收到請求                                                               |
 | `popup.html`    | `window.open` 開同源／白名單外的未受管理視窗                      | 頁面確認 popup 已關閉、`view_list` 仍只有原 view，兩個 popup 目的地均零請求                                                                               |
 
-Redirect 被攔截後，Chromium 顯示本地 `chrome-error://chromewebdata/`，不保留原頁；測試確認外部目的地零請求，且同一 view 可再導覽回同源頁面。
+Redirect 被攔截時，工具回傳 `url_forbidden`，Chromium 保留原頁。測試確認外部目的地收到零個請求，且同一 view 可以立即讀取原頁。
 
 `shared.html` 另以 `target: prod` 驗證唯讀政策：按 Delete 顯示請求遭阻擋，server 未收到 DELETE 且 item 仍存在。`GET /api/hits` 回傳此 server 收到的 method、path、host，查詢本身不列入記錄；所有計數與 item 一樣，每個實例獨立。
 

@@ -64,7 +64,7 @@ export class TerminalReporter {
       }
       for (const finding of event.result.findings)
         this.output(
-          `      ${finding.severity} · ${finding.category} · ${plain(finding.actor)}/${plain(finding.step)}: ${plain(finding.description)}`
+          `      ${finding.severity} · ${finding.category} · ${plain(finding.actor ?? "unknown actor")}/${plain(finding.step ?? "unknown step")}: ${plain(finding.description)}`
         );
     } else if (event.kind === "usage" && event.costUnknown)
       this.output(`    ${who}Cost unknown: gateway pricing or required token rates unavailable`);

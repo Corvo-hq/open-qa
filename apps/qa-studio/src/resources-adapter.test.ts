@@ -82,6 +82,7 @@ async function run(
     startedAt: number;
     flow?: string;
     verdict?: string;
+    explored?: boolean;
     leases?: { actor: string; kind: string; resource: string }[];
     phase?: string;
     requested?: Record<string, unknown>[];
@@ -129,6 +130,9 @@ async function run(
         lastSeq: events.length,
         lastT: events.at(-1)!.t,
       },
+      ...(options.explored && {
+        exploration: { stop: "completed", finishedAt: options.startedAt + 1000 },
+      }),
       ...(options.verdict && {
         result: {
           verdict: options.verdict,
@@ -701,10 +705,11 @@ it("lets the database decide whether a run of both stores still waits", async ()
   await run(root, "leased-there", { startedAt: NOW - 2000, requested });
   await run(root, "only-here", { startedAt: NOW - 2500, requested });
   await run(root, "done-here", { startedAt: NOW - 3000, requested, verdict: "error" });
+  await run(root, "explored-here", { startedAt: NOW - 3000, requested, explored: true });
   const wait = (id: string) => ({ id, flow: "checkout", since: NOW - 900, requested });
   const db = database([{ id: "u1", kind: "app-user", claim: claim("holder") }], {
     waiting: {
-      runs: [wait("both"), wait("done-here")],
+      runs: [wait("both"), wait("done-here"), wait("explored-here")],
       known: new Set(["both", "leased-there"]),
     },
   });
@@ -785,6 +790,7 @@ it("lists only runs whose complete log still waits for resources", async () => {
   const requested = [{ actor: "a", kind: "app-user", count: 1 }];
   // A log from before runs recorded their request.
   await run(root, "old-cli", { startedAt: NOW - 1000 });
+  await run(root, "finished-exploration", { startedAt: NOW - 500, explored: true });
   await run(root, "leased", {
     startedAt: NOW - 2000,
     requested,

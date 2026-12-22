@@ -1,4 +1,4 @@
-import type { RunEvent } from "@corvo/qa-engine/protocol";
+import type { Exploration, RunEvent } from "@corvo/qa-engine/protocol";
 import { projectStatus } from "./status";
 
 type Event<K extends RunEvent["kind"]> = Extract<RunEvent, { kind: K }>;
@@ -19,7 +19,12 @@ type Step = {
 };
 export function projectRun(
   events: readonly RunEvent[],
-  options: { verdict?: string; reason?: string; live?: boolean } = {}
+  options: {
+    exploration?: Exploration["stop"];
+    verdict?: string;
+    reason?: string;
+    live?: boolean;
+  } = {}
 ) {
   let end: Event<"run_finished"> | undefined;
   let phase: Event<"run_phase"> | undefined;
@@ -171,6 +176,7 @@ export function projectRun(
     }
   }
   const status = projectStatus({
+    exploration: options.exploration,
     verdict: options.verdict,
     eventVerdict: end?.verdict,
     eventVerdicts: endings,
@@ -188,7 +194,9 @@ export function projectRun(
     ...(marker && { marker: marker.marker }),
     ...(hasLeases && { leases }),
     verdict:
-      status.status === "inconsistent" ? null : (end?.verdict ?? options.verdict ?? "incomplete"),
+      options.exploration || status.status === "inconsistent"
+        ? null
+        : (end?.verdict ?? options.verdict ?? "incomplete"),
     status,
     initialTime:
       status.status === "failed" ? (firstFailure?.failure ?? firstFailure?.start ?? 0) : 0,
