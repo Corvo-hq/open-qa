@@ -2509,11 +2509,11 @@ describe("typed leases and run markers", () => {
       },
     });
     const running = runFlow(f.plan, f.deps);
-    await vi.waitFor(() =>
-      expect(events(f.store, "run-1").at(-1)).toMatchObject({ kind: "lease_requested" })
-    );
+    const requests = () =>
+      events(f.store, "run-1").filter((event) => event.kind === "lease_requested");
+    await vi.waitFor(() => expect(requests()).toHaveLength(1));
     const waiting = events(f.store, "run-1");
-    expect(waiting.at(-1)).toMatchObject({
+    expect(requests()[0]).toMatchObject({
       by: "conductor",
       resources: [
         // The actor's own request names its first step; a flow-level lease belongs to no step.

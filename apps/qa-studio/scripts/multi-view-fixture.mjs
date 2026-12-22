@@ -1,4 +1,4 @@
-import { copyFile, mkdir, writeFile } from "node:fs/promises";
+import { appendFile, copyFile, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
@@ -8,10 +8,17 @@ import { gzipSync } from "node:zlib";
  * `extras.fifth` adds a fifth view (carol.web) and an after screenshot to every action, so focus
  * mode shows the other views as screenshots instead of live previews. `extras.unrecorded` names a
  * view that was open and acted on but never recorded.
+ *
+ * `extras.clock` is what the run says about its stage's clock; without it, it is an old run.
+ * `extras.late` places the last frames of every view that much after they arrived, and
+ * `extras.missing` are gaps in every recording. `extras.live` is a run that has not finished, and
+ * `extras.unread` one whose recordings nobody can read yet: see `commitEvent` and `showRecordings`.
+ * `extras.bounds` gives the times to log for a view's opening and closing (null: still open), and
+ * `extras.end` the run's end.
  */
 export async function multiViewFixture(root, id = "multi", extras = {}) {
   const directory = join(root, "runs", id),
-    stage = join(directory, "stage");
+    stage = join(directory, extras.unread ? UNREAD : "stage");
   await mkdir(join(stage, "assets"), { recursive: true });
   if (extras.fifth) {
     await mkdir(join(stage, "shots"), { recursive: true });
@@ -30,6 +37,7 @@ export async function multiViewFixture(root, id = "multi", extras = {}) {
       runtime: "codex",
       modelAccess: "login",
     },
+    ...(extras.clock ? [{ kind: "stage_clock", by: "conductor", t: 0, clock: extras.clock }] : []),
   ];
   const anchors = [],
     views = [];
@@ -69,11 +77,16 @@ export async function multiViewFixture(root, id = "multi", extras = {}) {
   for (const d of descriptors) {
     const dir = join(stage, "views", d.view);
     await mkdir(dir, { recursive: true });
+    const end = d.actor ? 30000 : 24000;
+    const { opened, closed } = extras.bounds?.(d, end) ?? {
+      opened: d.start - 20,
+      closed: d.actor ? null : end,
+    };
     if (d.actor)
       events.push({
         kind: "view_opened",
         by: "conductor",
-        t: d.start - 20,
+        t: opened,
         actor: d.actor,
         view: d.view,
         type: d.type,
@@ -92,11 +105,16 @@ export async function multiViewFixture(root, id = "multi", extras = {}) {
     const index = { schemaVersion: 1, view: d.view, calibrations: [], checkpoints: [], blocks: [] };
     let seq = 0,
       chunk = 0;
-    const end = d.actor ? 30000 : 24000;
     for (let cp = d.start; cp < end; cp += 5000) {
       const base = cp < 15000 ? d.base + cp : d.base - 70000 + cp;
       const doc = cp < 15000 ? "before" : "after";
-      index.calibrations.push({ document: doc, seq: seq + 1, browserTime: base, t: cp - d.offset });
+      const late = cp + 5000 >= end ? (extras.late ?? 0) : 0;
+      index.calibrations.push({
+        document: doc,
+        seq: seq + 1,
+        browserTime: base,
+        t: cp - d.offset + late,
+      });
       const row = (t, type, data) => ({
         seq: ++seq,
         t: t - d.offset,
@@ -198,9 +216,17 @@ export async function multiViewFixture(root, id = "multi", extras = {}) {
         index: `views/${d.view}/index.json`,
         browser: "chromium",
         viewport: { width: 800, height: 460 },
-        segments: [{ document: "before", firstSeq: 1, lastSeq: seq, missing: [] }],
+        segments: [
+          {
+            document: "before",
+            firstSeq: 1,
+            lastSeq: seq,
+            missing: extras.missing ?? [],
+          },
+        ],
       });
-    if (!d.actor) events.push({ kind: "view_closed", by: "conductor", t: end, view: d.view });
+    if (closed !== null)
+      events.push({ kind: "view_closed", by: "conductor", t: closed, view: d.view });
     if (d.actor)
       for (const [t, x] of [
         [2000, 80],
@@ -266,13 +292,17 @@ export async function multiViewFixture(root, id = "multi", extras = {}) {
       t: 20000,
       status: "passed",
     },
-    {
-      kind: "run_finished",
-      by: "conductor",
-      t: 30000,
-      verdict: "failed",
-      reason: "Delivery confirmation missing",
-    }
+    ...(extras.live
+      ? []
+      : [
+          {
+            kind: "run_finished",
+            by: "conductor",
+            t: extras.end ?? 30000,
+            verdict: "failed",
+            reason: "Delivery confirmation missing",
+          },
+        ])
   );
   events.sort((a, b) => a.t - b.t);
   const rows = events.map((e, i) => ({ ...e, seq: i + 1 })),
@@ -303,14 +333,37 @@ export async function multiViewFixture(root, id = "multi", extras = {}) {
         bytes: Buffer.byteLength(log),
         count: rows.length,
         lastSeq: rows.length,
-        lastT: 30000,
+        lastT: rows.at(-1).t,
       },
-      result: {
-        verdict: "failed",
-        finishedAt: 1792978230000,
-        reason: "Delivery confirmation missing",
-      },
+      ...(!extras.live && {
+        result: {
+          verdict: "failed",
+          finishedAt: 1792978200000 + (extras.end ?? 30000),
+          reason: "Delivery confirmation missing",
+        },
+      }),
     })
   );
   return { directory, stage, descriptors };
+}
+
+const UNREAD = "stage-unread";
+/** The recordings of an `unread` run become readable, all at once like the real ones. */
+export const showRecordings = (directory) =>
+  rename(join(directory, UNREAD), join(directory, "stage"));
+
+/** Commits one more event to a run's log, at the time of the last one. */
+export async function commitEvent(directory, fields) {
+  const [log, metadata] = ["events.ndjson", "run.json"].map((name) => join(directory, name));
+  const stored = JSON.parse(await readFile(metadata, "utf8"));
+  const { eventIndex } = stored;
+  const event = { ...fields, seq: eventIndex.lastSeq + 1, t: eventIndex.lastT };
+  const line = JSON.stringify(event) + "\n";
+  await appendFile(log, line);
+  eventIndex.bytes += Buffer.byteLength(line);
+  eventIndex.count++;
+  eventIndex.lastSeq++;
+  // Studio reads this at any moment, so it is replaced whole.
+  await writeFile(`${metadata}.next`, JSON.stringify(stored));
+  await rename(`${metadata}.next`, metadata);
 }

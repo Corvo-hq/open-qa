@@ -75,9 +75,11 @@ import type {
   Usage,
   RunUsage,
   LeaseFailure,
+  StageClock,
 } from "./protocol";
 import { credentialSecrets, RESOURCE_KINDS, leaseVariables, runMarker } from "./lease-variables";
 import { StageRecorder } from "./recorded-stage";
+import { measureStageClock } from "./stage-clock";
 import { Together, TogetherTimeoutError } from "./together";
 import { DeadlockError, LaneScheduler } from "./lane-scheduler";
 import { RunLog, SecretRedactor, StageEventPump } from "./run-log";
@@ -99,6 +101,7 @@ const DEFAULT_EVENT_GRACE_MS = 1_000;
 const DEFAULT_STOP_TIMEOUT_MS = 30_000;
 const DEFAULT_CACHE_WRITE_TIMEOUT_MS = 1_000;
 const DEFAULT_ACTION_EVENTS_TIMEOUT_MS = 10_000;
+const STAGE_CLOCK_TIMEOUT_MS = 5_000;
 const MAX_ACTION_DELIVERY_DIAGNOSTIC_CALLS = 10;
 const DEFAULT_WAIT_FOR_POLL_MS = 1_000;
 const PROGRAM_VIEW_TOOLS: readonly string[] = [
@@ -299,6 +302,8 @@ class Attempt {
   private readonly leaseDeadline = new AbortController();
   private readonly attempt: 1 | 2;
   private readonly startedAt: number;
+  private stageClock: "measuring" | "settled" | undefined;
+  private readonly clockMeasurement = new AbortController();
   private readonly log: RunLog;
   private readonly controller = new AbortController();
   // Work cancellation must leave a provisioned stage alive for teardown and artifact flush.
@@ -413,13 +418,9 @@ class Attempt {
     this.redactor = deps.redactor ?? new SecretRedactor();
     this.redactor.add([...(deps.secrets ?? []), ...(deps.stageSecrets ?? [])]);
     this.stageRedactor.add(deps.stageSecrets ?? []);
-    this.log = new RunLog(
-      deps.store,
-      this.runId,
-      deps.clock,
-      this.startedAt,
-      this.redactor,
-      (event) => this.collectEvidenceEvent(event)
+    const elapsed = { now: () => deps.clock.monotonic?.() ?? deps.clock.now() };
+    this.log = new RunLog(deps.store, this.runId, elapsed, elapsed.now(), this.redactor, (event) =>
+      this.collectEvidenceEvent(event)
     );
   }
 
@@ -576,8 +577,14 @@ class Attempt {
     const phase = state.phase;
     this.state = state;
     // A retry returns to queued, and finishing is logged as run_finished; neither is this run's phase.
-    if (phase !== before && phase !== "queued" && phase !== "finished")
+    if (phase !== before && phase !== "queued" && phase !== "finished") {
+      if (phase === "cleanup") {
+        // The run ends without waiting for a measurement that is not done.
+        this.settleClock({ unavailable: "unanswered" });
+        this.clockMeasurement.abort();
+      }
       this.log.conductor({ kind: "run_phase", by: "conductor", phase });
+    }
     // Progress at or after the attempt deadline enters cleanup without a timeout command.
     if (before !== "cleanup" && phase === "cleanup" && PROGRESS.has(event.type)) {
       this.reason ??= `Run exceeded ${state.timeoutMs}ms`;
@@ -637,6 +644,28 @@ class Attempt {
       throw new Error(`Interrupted work did not stop within ${timeoutMs}ms`);
   }
 
+  // Runs beside the attempt, which never waits for it: stage events that come first count from
+  // their arrival. Not tracked either, so a stage that never answers costs only the measurement.
+  private measureClock(stage: StageClient): void {
+    if (this.stageClock) return;
+    this.stageClock = "measuring";
+    this.log.stageClock({ unavailable: "measuring" });
+    const signal = AbortSignal.any([
+      this.clockMeasurement.signal,
+      AbortSignal.timeout(STAGE_CLOCK_TIMEOUT_MS),
+    ]);
+    void measureStageClock(stage, () => this.log.now(), signal).then((clock) =>
+      this.settleClock(clock)
+    );
+  }
+
+  // Logged at once, whatever phase the run is in, so someone watching it live sees it too.
+  private settleClock(clock: StageClock): void {
+    if (this.stageClock !== "measuring") return;
+    this.stageClock = "settled";
+    this.log.stageClock(clock);
+  }
+
   private async provision(): Promise<void> {
     this.signal.throwIfAborted();
     this.stageStartedAt = this.deps.clock.now();
@@ -662,7 +691,9 @@ class Attempt {
     const stage = this.deps.connectStage(handle);
     const recorder = new StageRecorder(
       (event) => this.log.conductor(event),
-      (event) => this.log.stage(event)
+      (event) => this.log.stage(event),
+      // Hooks can record too.
+      () => this.measureClock(stage)
     );
     this.stage = recorder.wrap(stage, "conductor");
     this.hookStage = recorder.wrap(stage, "hook");
@@ -682,6 +713,7 @@ class Attempt {
       this.followBlackboard(event);
       this.together.follow(event);
     });
+    if (this.plan.record.includes("rrweb")) this.measureClock(stage);
   }
 
   // The stage holds the blackboard for vars_get; the conductor follows the same writes to

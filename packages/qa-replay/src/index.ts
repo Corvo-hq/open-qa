@@ -1,7 +1,9 @@
 import type { ReplayEvent, ReplayIndex, ReplayManifest } from "@corvo/qa-engine/protocol";
 import type { ReplayAction } from "./actions";
 import type { Press, TrackPoint } from "./cursor";
+import { recordingTime, type PlayerClock } from "./alignment";
 import type { ViewTimeline } from "./multi-view";
+export * from "./alignment";
 export * from "./multi-view";
 export * from "./actions";
 export * from "./cursor";
@@ -23,14 +25,14 @@ export interface ReplayBundle {
   manifest: ReplayManifest | null;
   views: ReplayView[];
   warnings: string[];
+  /** What the player's times count, and where they end. */
+  clock: PlayerClock;
+  duration: number | null;
 }
 
 export function runTime(view: ReplayView, row: ReplayEvent): number {
-  const calibration = view.index.calibrations.findLast((entry) => entry.seq <= row.seq);
-  return (
-    view.offset +
-    (calibration ? row.event.timestamp - calibration.browserTime + calibration.t : row.t)
-  );
+  const { seq, t, event } = row;
+  return view.offset + recordingTime(view.index, { seq, t, timestamp: event.timestamp });
 }
 
 export interface NativePointer {

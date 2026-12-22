@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import type { RunEvent } from "@corvo/qa-engine/protocol";
+import type { RunEvent, StageClock } from "@corvo/qa-engine/protocol";
 import { playbackTimeline } from "@corvo/qa-replay";
 import {
   chapters,
@@ -277,13 +277,38 @@ it("aligns recordings with stage-reported events, not the conductor's record_sta
   ).toBe(50);
 });
 
+it("uses the offset the run measured for every view, whatever its events suggest", () => {
+  const event = (kind: string, t: number, view: string) =>
+    ({ seq: 1, t, kind, by: "agent", actor: view, view, tool: "web_click", ms: 5 }) as RunEvent;
+  const said = (clock: StageClock) =>
+    ({ seq: 1, t: 900, kind: "stage_clock", by: "conductor", clock }) as RunEvent;
+  const measuring = said({ unavailable: "measuring" });
+  // Both were delivered late, by different amounts; pairing would give 760 and 1290.
+  const logged = [event("action", 4760, "web"), event("action", 5290, "admin")];
+  const stage = [event("action", 4000, "web"), event("action", 4000, "admin")];
+  for (const view of ["web", "admin", "never-acted"])
+    expect(
+      replayClockOffset([measuring, said({ offset: 640, error: 2 }), ...logged], stage, view)
+    ).toBe(640);
+  expect(replayClockOffset([said({ offset: 0, error: 2 }), ...logged], stage, "web")).toBe(0);
+  // A run that could not measure has no offset, however plausible its events look.
+  const failed = said({ unavailable: "imprecise" });
+  expect(replayClockOffset([measuring, failed, ...logged], stage, "web")).toBeNull();
+  // Neither has one that is still measuring.
+  expect(replayClockOffset([measuring, ...logged], stage, "web")).toBeNull();
+  // An old log, which says nothing, keeps what its events suggest.
+  expect(replayClockOffset(logged, stage, "web")).toBe(760);
+  expect(replayClockOffset(logged, stage, "admin")).toBe(1290);
+});
+
 it("turns manifest gaps into run time ranges with reasons", () => {
-  const index = {
-    blocks: [
-      { seq: { first: 1, last: 11 }, t: { first: 1000, last: 2000 } },
-      { seq: { first: 12, last: 20 }, t: { first: 6000, last: 9000 } },
-    ],
-  } as Parameters<typeof missingRanges>[1];
+  const block = (first: number, last: number, from: number, to: number) => ({
+    seq: { first, last },
+    t: { first: from, last: to },
+    timestamp: { first: 70_000 + from, last: 70_000 + to },
+  });
+  const blocks = [block(1, 11, 1000, 2000), block(12, 20, 6000, 9000)];
+  const index = { blocks, calibrations: [] } as unknown as Parameters<typeof missingRanges>[1];
   const view = {
     view: "web",
     index: "i",
@@ -310,6 +335,16 @@ it("turns manifest gaps into run time ranges with reasons", () => {
       },
     ]
   );
+  // Where the player shows those frames: 350 ms after they arrived, like the calibration says.
+  const late = {
+    ...index,
+    calibrations: [{ document: "a", seq: 1, browserTime: 71_000, t: 1350 }],
+  };
+  const bounds = { openedAt: 0, closedAt: 9500, duration: 10000 };
+  expect(missingRanges(view, late, 100, bounds).map((r) => [r.start, r.end])).toEqual([
+    [2450, 6450],
+    [6450, 9450],
+  ]);
 });
 
 it("marks where each finished step ends and leaves gaps between steps unnamed", () => {
