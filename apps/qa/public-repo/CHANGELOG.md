@@ -1,11 +1,35 @@
 # Changelog
 
-## Unreleased
+## 0.1.0-alpha.6
 
-- Added a read-only Resources page to Studio settings: account pools, lease holders,
-  recent results per account, runs waiting for resources, and recorded spend. Apply
-  PostgreSQL migration `0020_run_lease_wait` before upgrading a CLI or worker that
-  uses PostgreSQL; without it their run writes fail. Local file mode is not affected.
+- **Breaking:** Headless views now share Chromium per actor by default. Set
+  stage `page.isolation` or flow `views.<name>.isolation` to `process` for per-view isolation.
+- **Breaking:** Apply PostgreSQL migrations `0020_run_lease_wait` and
+  `0021_shared_finding_evidence` before upgrading PostgreSQL-backed CLI and workers.
+- **Breaking:** Upgrade run readers, including Studio, with the CLI. Older readers
+  reject new lease and replay clock events or extended finding fields.
+- Added a read-only Resources page to Studio settings for account pools, lease
+  holders, recent account results, runs waiting for resources, and recorded spend.
+- Added Anthropic and OpenAI API key support for local runs alongside subscription
+  login, with model settings in Studio, project and flow configuration, and the CLI.
+- Added optional per-attempt hard USD budgets for local API-key runs. Set
+  `budget.enforcement` to `hard` and configure prices in `QA_BUDGET_PRICES`.
+- Added `open-qa explore` for charter-driven web exploration with time, action, and
+  optional USD limits, plus findings with screenshots and replay links in Studio.
+- Added issue Markdown, regression flow YAML, and PR description exports from
+  findings or failed steps in Studio and the CLI. GitHub issue creation requires confirmation.
+- **Breaking:** Rescan older runs whose scan receipt lacks a findings digest before
+  publishing a GitHub issue from their evidence.
+- Redesigned Studio replay with a smooth cursor, click effects, camera zoom, shorter
+  idle intervals, synchronized captions and steps, and before/after screenshot comparisons.
+- Fixed focus and scroll restoration when returning to Studio Runs and preserved
+  search input when results load from the cache.
+- Fixed whole-page scroll restoration when seeking or crossing replay checkpoints.
+- Aligned chapter markers with recordings in Studio and HTML reports. Playback
+  continues with time-linked controls disabled when clock calibration is unavailable.
+- Restored `:root` theme colors and font variables in Studio replay.
+- Masked sensitive Chromium screenshot regions before storage or use as model evidence.
+  Configure `sensitiveSelectors` for custom regions. Studio flags unverified screenshots.
 
 ## 0.1.0-alpha.5
 
