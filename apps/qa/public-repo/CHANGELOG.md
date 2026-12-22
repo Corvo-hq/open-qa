@@ -6,8 +6,15 @@
   stage `page.isolation` or flow `views.<name>.isolation` to `process` for per-view isolation.
 - **Breaking:** Apply PostgreSQL migrations `0020_run_lease_wait` and
   `0021_shared_finding_evidence` before upgrading PostgreSQL-backed CLI and workers.
-- **Breaking:** Upgrade run readers, including Studio, with the CLI. Older readers
-  reject new lease and replay clock events or extended finding fields.
+  From the repository root, run `pnpm --filter @corvo/qa db:migrate` with
+  `QA_DATABASE_URL` set to the migrator role's connection URL. Alpha.5 workers can
+  still insert findings after `0021` is applied.
+- **Breaking:** Upgrade run readers (including Studio) together with the CLI.
+  Older readers reject new lease and replay clock events or extended finding fields.
+- **Breaking:** If an older run's scan receipt lacks a findings digest, rerun
+  the flow and publish the GitHub issue from the new run.
+- **Breaking:** Screenshot verification adds result trace v2 and CTRF `extra.openQa` v3.
+  Update custom readers and use `readResultTrace` for both trace versions.
 - Added a read-only Resources page to Studio settings for account pools, lease
   holders, recent account results, runs waiting for resources, and recorded spend.
 - Added Anthropic and OpenAI API key support for local runs alongside subscription
@@ -18,8 +25,6 @@
   optional USD limits, plus findings with screenshots and replay links in Studio.
 - Added issue Markdown, regression flow YAML, and PR description exports from
   findings or failed steps in Studio and the CLI. GitHub issue creation requires confirmation.
-- **Breaking:** Rescan older runs whose scan receipt lacks a findings digest before
-  publishing a GitHub issue from their evidence.
 - Redesigned Studio replay with a smooth cursor, click effects, camera zoom, shorter
   idle intervals, synchronized captions and steps, and before/after screenshot comparisons.
 - Fixed focus and scroll restoration when returning to Studio Runs and preserved
@@ -31,8 +36,6 @@
   stylesheets updated during playback.
 - Masked sensitive regions in Chromium screenshots, including exploration findings.
   Set `sensitiveSelectors` for custom regions. Studio flags unverified screenshots.
-- **Breaking:** Screenshot verification adds result trace v2 and CTRF `extra.openQa` v3.
-  Update custom readers and use `readResultTrace` for both trace versions.
 
 ## 0.1.0-alpha.5
 
