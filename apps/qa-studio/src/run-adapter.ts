@@ -289,7 +289,9 @@ export class RunAdapter {
           ? executionSnapshot.snapshot.timeZone.value
           : config.timeZone;
       formatZoned(0, { timeZone });
-      const flow = await runFlow(this.root, run.flow, executionSnapshot).catch(() => null);
+      const flow = stored.exploration
+        ? null
+        : await runFlow(this.root, run.flow, executionSnapshot).catch(() => null);
       // Without a readable recording there is nothing to show, so nothing to verify.
       let scanned = { inactivity: inactivityRanges(p.events), visible: new Set<number>() };
       let recordings: RunDetail["recordings"] = [];
@@ -379,6 +381,29 @@ export class RunAdapter {
           startedAt: run.startedAt,
           timeZone,
           status: p.status,
+          ...(stored.exploration && {
+            exploration: {
+              stop: stored.exploration.stop,
+              findings: stored.findings.flatMap((f) =>
+                f?.replay
+                  ? [
+                      {
+                        seq: f.eventSeqs.at(-1)!,
+                        title: text(f.title ?? f.description),
+                        category: f.category,
+                        severity: f.severity,
+                        reproductionSteps: (f.reproductionSteps ?? []).map(text),
+                        expected: text(f.expected ?? ""),
+                        description: text(f.description),
+                        replay: f.replay,
+                        view: f.replay.view,
+                        hasShot: f.shots.length > 0,
+                      },
+                    ]
+                  : []
+              ),
+            },
+          }),
           reason: p.reason ? text(p.reason) : null,
           ...(classification && {
             classification: {
@@ -389,8 +414,11 @@ export class RunAdapter {
             },
           }),
           target,
-          runDuration:
-            result && result.finishedAt >= run.startedAt ? result.finishedAt - run.startedAt : null,
+          runDuration: stored.exploration
+            ? Math.max(0, stored.exploration.finishedAt - run.startedAt)
+            : result && result.finishedAt >= run.startedAt
+              ? result.finishedAt - run.startedAt
+              : null,
           duration: p.duration,
           initialTime: p.initialTime,
           inactivity: scanned.inactivity,
@@ -442,7 +470,10 @@ export class RunAdapter {
     await this.authorize(context, id);
     if (!seq || !/^\d{1,12}$/.test(seq) || (side !== "before" && side !== "after"))
       throw new Error("Screenshot unavailable");
-    const { projection } = await new FileRunReader(this.root).readRun(id);
+    const { projection, findings } = await new FileRunReader(this.root).readRun(id);
+    const finding =
+      side === "after" && findings.find((f) => f?.replay && f.eventSeqs.at(-1) === Number(seq));
+    if (finding && finding.shots[0]) return readHealShot(this.root, id, finding.shots[0]);
     const heal = projection.heals.find((h) => h.seq === Number(seq));
     const action = heal
       ? undefined
@@ -460,7 +491,7 @@ export class RunAdapter {
   async streamPage(context: ReadContext, id: string, cursor: string | null) {
     await this.authorize(context, id);
     const reader = new FileRunReader(this.root);
-    const { eventIndex, result } = await reader.readMetadata(id);
+    const { eventIndex, result, exploration } = await reader.readMetadata(id);
     let after = cursor === null ? 0 : Number(cursor);
     const frames: string[] = [];
     const frame = (type: string, value: object, seq: number) =>
@@ -482,7 +513,7 @@ export class RunAdapter {
     frame(
       "state",
       {
-        finished: Boolean(result) && after >= eventIndex.lastSeq,
+        finished: Boolean(result || exploration) && after >= eventIndex.lastSeq,
         more: after < eventIndex.lastSeq,
       },
       after

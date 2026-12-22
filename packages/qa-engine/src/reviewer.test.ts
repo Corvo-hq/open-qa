@@ -58,7 +58,18 @@ it("detects early completion with the fixed rubric", async () => {
     status: "completed",
     checks: expect.arrayContaining([{ ...checks[2] }]),
   });
-  expect(f.complete.mock.calls[0]![0].system).toContain("Screenshot paths");
+  const request = f.complete.mock.calls[0]![0];
+  expect(request.system).toContain("Screenshot paths");
+  expect(request.responseSchema).toMatchObject({
+    properties: {
+      findings: {
+        items: {
+          required: expect.arrayContaining(["actor", "step"]),
+          properties: { category: { enum: ["scope", "other"] } },
+        },
+      },
+    },
+  });
 });
 it.each(["do", "evidence", "wait"])(
   "downgrades a grounded %s failure despite unknown scope or other checks",

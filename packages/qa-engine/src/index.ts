@@ -98,3 +98,7 @@ export {
   type ProjectClassificationRegistry,
 } from "./classification-registry";
 export { loadClassificationRegistry } from "./load-classification-registry";
+
+export { measureUsage } from "./measure-usage";
+
+export { exploreFindings } from "./explore-findings";

@@ -3,6 +3,7 @@ import { lstat, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import {
+  explorationSchema,
   findingSchema,
   artifactScanSchema,
   readExecutionSnapshot,
@@ -18,6 +19,7 @@ import { hasCode, ArtifactReader, MAX_ARTIFACT_BYTES } from "./files";
 
 const number = z.number().safe().nonnegative();
 const metadataSchema = z.object({
+  exploration: explorationSchema.optional(),
   findings: z.array(findingSchema.nullable().catch(null)).catch([]),
   classification: z.unknown().optional(),
   classificationLabels: z.unknown().optional(),
@@ -27,6 +29,7 @@ const metadataSchema = z.object({
     startedAt: number,
     metadata: z
       .object({
+        mode: z.unknown().optional(),
         target: z.unknown().optional(),
         artifactScan: z.unknown().optional(),
         executionSnapshot: z.unknown().optional(),
@@ -86,7 +89,7 @@ export class FileRunReader {
   async readMetadata(id: string, verifyFindings = false) {
     const directory = this.directory(id);
     try {
-      const raw = decode(await this.files.read(`${directory}/run.json`, 1024 * 1024));
+      const raw = decode(await this.files.read(`${directory}/run.json`, 8 * 1024 * 1024));
       const stored = metadataSchema.parse(raw);
       if (stored.run.id !== id) throw new RunReadError();
       const { metadata, ...run } = stored.run;
@@ -117,6 +120,8 @@ export class FileRunReader {
           .object({ status: z.literal("secret-leak") })
           .safeParse(metadata?.artifactScan).success,
         target,
+        ...(metadata?.mode === "explore" && { mode: "explore" as const }),
+        ...(stored.exploration && { exploration: stored.exploration }),
         run,
         eventIndex: stored.eventIndex,
         result: stored.result ?? null,
@@ -214,6 +219,7 @@ export class FileRunReader {
     return {
       ...metadata,
       projection: projectRun(events, {
+        exploration: metadata.exploration?.stop,
         verdict: metadata.result?.verdict,
         reason: metadata.result?.reason,
       }),

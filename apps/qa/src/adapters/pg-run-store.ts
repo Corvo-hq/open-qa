@@ -169,8 +169,8 @@ export class PgRunStore implements RunStore {
       this.writable(run);
       for (const [index, finding] of findings.entries()) {
         await client.query(
-          `INSERT INTO qa.findings (project_id,run_id,ordinal,actor,step,category,severity,description,event_seqs,shots)
-          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10::jsonb)`,
+          `INSERT INTO qa.findings (project_id,run_id,ordinal,actor,step,category,severity,description,event_seqs,shots,details)
+          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10::jsonb,$11::jsonb)`,
           [
             this.project,
             runId,
@@ -182,6 +182,13 @@ export class PgRunStore implements RunStore {
             finding.description,
             JSON.stringify(finding.eventSeqs),
             JSON.stringify(finding.shots),
+            JSON.stringify({
+              title: finding.title,
+              expected: finding.expected,
+              reproductionSteps: finding.reproductionSteps,
+              replay: finding.replay,
+              fingerprint: finding.fingerprint,
+            }),
           ]
         );
       }
@@ -272,11 +279,11 @@ export class PgRunStore implements RunStore {
   async readFindings(runId: string) {
     publicId.parse(runId);
     const { rows } = await this.db.pool.query(
-      `SELECT actor,step,category,severity,description,event_seqs AS "eventSeqs",shots
+      `SELECT jsonb_strip_nulls(jsonb_build_object('actor',actor,'step',step,'category',category,'severity',severity,'description',description,'eventSeqs',event_seqs,'shots',shots)) || details AS finding
       FROM qa.findings WHERE project_id=$1 AND run_id=$2 ORDER BY ordinal`,
       [this.project, runId]
     );
-    return z.array(findingSchema).parse(rows);
+    return rows.map((row) => findingSchema.parse(row.finding));
   }
   /** Attach all subsequent writes to this lease's owner/epoch; unfenced writers then fail. */
   async claimRun(runId: string, token: LeaseFence): Promise<PgRunStore> {

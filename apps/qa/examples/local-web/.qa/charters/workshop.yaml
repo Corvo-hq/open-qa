@@ -1,0 +1,7 @@
+name: Workshop help
+mission: Find out when the workshop starts and how a new visitor can get help. Check whether the help controls provide the information they promise.
+target: local
+startPath: /workshop-help
+persona: newcomer
+minutes: 5
+steps: 20

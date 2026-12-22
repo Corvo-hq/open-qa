@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 export const RUN_RESULTS = [
+  "explored",
   "passed",
   "failed",
   "error",

@@ -109,7 +109,11 @@ export class HttpStageClient implements StageClient {
       redirect: "manual",
     });
     if (!response.ok) {
-      await response.body?.cancel();
+      if (method === "POST" && path === "/views" && response.status === 403) {
+        const body = await response.json().catch(() => null);
+        if (body?.error?.code === "url_forbidden")
+          throw new Error("POST /views failed with 403: url_forbidden (QA navigation policy)");
+      } else await response.body?.cancel();
       throw new Error(`${method} ${path} failed with ${response.status}`);
     }
     try {

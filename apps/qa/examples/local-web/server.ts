@@ -19,6 +19,18 @@ export async function startApp() {
   const account = data.accounts[0];
   const event = data.events[0];
   const server = createServer((request, response) => {
+    if (request.url === "/workshop-help") {
+      response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      response.end(
+        '<main><h1>Workshop help</h1><button onclick="console.error(&quot;Schedule unavailable&quot;)">Show schedule</button><a href="/missing-guide">Read the guide</a></main>'
+      );
+      return;
+    }
+    if (request.url === "/missing-guide") {
+      response.writeHead(404, { "content-type": "text/html; charset=utf-8" });
+      response.end("<h1>Guide not found</h1>");
+      return;
+    }
     const confirmed = new URL(request.url ?? "/", "http://localhost").pathname === "/confirmed";
     response.writeHead(200, {
       "content-type": "text/html; charset=utf-8",

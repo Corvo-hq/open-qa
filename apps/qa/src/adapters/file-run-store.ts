@@ -23,6 +23,8 @@ import {
   type Classification,
   type ClassificationCorrection,
   findingSchema,
+  explorationSchema,
+  type Exploration,
   jsonObjectSchema,
   millisecondsSchema,
   runEventSchema,
@@ -48,6 +50,7 @@ import { classificationCorrection, validateClassificationWrite } from "./classif
 const runSchema = z.strictObject({
   classification: classificationSchema.nullable().default(null),
   classificationLabels: z.array(classificationLabelSchema).default([]),
+  exploration: explorationSchema.optional(),
   findings: z.array(findingSchema).default([]),
   run: z.strictObject({
     id: z.string(),
@@ -104,7 +107,7 @@ export class FileRunStore implements RunStore {
   async appendEvents(runId: string, events: readonly RunEvent[]): Promise<void> {
     await withRunLock(this.qaRoot, runId, async () => {
       const stored = await this.requireRun(runId);
-      if (stored.result) throw new Error(`Run is finished: ${runId}`);
+      if (stored.result || stored.exploration) throw new Error(`Run is finished: ${runId}`);
       let { lastSeq, lastT } = stored.eventIndex;
       const validated = events.map((event) => runEventSchema.parse(event));
       for (const event of validated) {
@@ -150,10 +153,22 @@ export class FileRunStore implements RunStore {
     });
   }
 
+  async finishExploration(runId: string, exploration: Exploration, findings: FileRun["findings"]) {
+    await withRunLock(this.qaRoot, runId, async () => {
+      const stored = await this.requireRun(runId);
+      if (stored.result || stored.exploration) throw new Error(`Run is finished: ${runId}`);
+      await this.save(runId, {
+        ...stored,
+        exploration: explorationSchema.parse(exploration),
+        findings: z.array(findingSchema).parse(findings),
+      });
+    });
+  }
+
   async finishRun(runId: string, result: FinishRun): Promise<void> {
     await withRunLock(this.qaRoot, runId, async () => {
       const stored = await this.requireRun(runId);
-      if (stored.result) throw new Error(`Run is finished: ${runId}`);
+      if (stored.result || stored.exploration) throw new Error(`Run is finished: ${runId}`);
       const {
         executionObservation,
         browserViews,

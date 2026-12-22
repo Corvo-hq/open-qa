@@ -530,11 +530,15 @@ export function findingDraft(
     "## Evidence",
     "Source: " + literal(sharedRef),
     ...(issue ? [`[Related issue](${issue})`] : []),
-    linkable
-      ? prefix
-        ? `[Run report and replay](${replay})`
-        : `Local report: \`${replay}\``
-      : "Run link redacted.",
+    ...(run.mode === "explore"
+      ? []
+      : [
+          linkable
+            ? prefix
+              ? `[Run report and replay](${replay})`
+              : `Local report: \`${replay}\``
+            : "Run link redacted.",
+        ]),
     "Events: " +
       (events
         .slice(0, 128)

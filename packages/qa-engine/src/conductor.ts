@@ -1,3 +1,4 @@
+import { measureUsage } from "./measure-usage";
 import { hasAgentReviewFailure, incompleteReview, reviewerVerdict } from "./reviewer";
 import { prepareVisualEvidence, evidenceImageCount } from "./visual-evidence";
 import { MAX_ASSESSMENT_IMAGES } from "./protocol";
@@ -510,14 +511,9 @@ class Attempt {
     source: "main" | "heal" | "judge" | "reviewer" = "main"
   ): void {
     if (this.cleanedUp) return;
-    const { costUsd, costUnknown, costUnknownReason, billingMode, model, ...tokens } = usage;
-    billing = billingMode ?? billing;
-    const unpriced = billing !== "subscription" && (costUnknown || costUsd === undefined);
-    const measured = {
-      ...tokens,
-      ...(billing !== "subscription" && costUsd !== undefined ? { costUsd } : {}),
-      ...(unpriced ? { costUnknown: true as const } : {}),
-    };
+    const measurement = measureUsage(usage, billing);
+    billing = measurement.billing;
+    const { measured, model, costUnknownReason } = measurement;
     this.deps.onUsage?.(
       this.runId,
       source,

@@ -5,6 +5,7 @@ import type { remoteRunCommand, authCommand } from "./remote-command.ts";
 
 export function createCli(
   overrides: {
+    explore?: typeof import("./explore.ts").explore;
     draft?: typeof import("./draft-command.ts").draftCommand;
     run?: typeof runCommand;
     remoteRun?: typeof remoteRunCommand;
@@ -49,6 +50,35 @@ export function createCli(
       }
     });
   }
+  cli
+    .command("explore [charter]")
+    .option("--charter <mission>", "Inline exploration mission")
+    .option("--usd <amount>", "Metered dollar budget", Number)
+    .option("--model <id>", "Model identifier")
+    .option("--model-access <mode>", "login or env")
+    .description("Explore a web target using a YAML charter and save findings")
+    .option("--root <directory>", "QA configuration directory")
+    .option("--target <name>", "Configured target")
+    .option("--persona <name>", "Built-in or project persona")
+    .option("--minutes <n>", "Wall-clock budget in minutes", Number)
+    .option("--steps <n>", "Maximum agent tool calls", Number)
+    .action(async (file, options) => {
+      const controller = new AbortController();
+      const cancel = () => controller.abort();
+      process.on("SIGINT", cancel);
+      process.on("SIGTERM", cancel);
+      process.on("SIGHUP", cancel);
+      try {
+        const explore = overrides.explore ?? (await commands()).explore;
+        const report = await explore(file, { ...options, signal: controller.signal });
+        console.log(JSON.stringify(report));
+        if (report.stop === "canceled") process.exitCode = 1;
+      } finally {
+        process.off("SIGINT", cancel);
+        process.off("SIGTERM", cancel);
+        process.off("SIGHUP", cancel);
+      }
+    });
   cli
     .command("finding <run>")
     .description("Draft a local issue, regression flow or PR description from run evidence")
