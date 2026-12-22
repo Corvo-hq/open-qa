@@ -3,7 +3,7 @@ import { useState } from "react";
 import { modelAccessLabel } from "@corvo/qa-inspect";
 import { QA_STATUS } from "@corvo/qa-inspect/vocabulary";
 import type { RunDetail } from "./run-types";
-function Shot({ src, label, recorded }: { src: string; label: string; recorded: boolean }) {
+export function Shot({ src, label, recorded }: { src: string; label: string; recorded: boolean }) {
   const [failed, setFailed] = useState(false);
   return (
     <figure className="min-w-0 space-y-2">

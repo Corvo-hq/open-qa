@@ -224,3 +224,13 @@ it("opens a step on its own actor's view", () => {
   expect(linkedSelection(recordings, [review, failedPack], {})).toEqual(missing);
   expect(linkedSelection([], steps, {})).toEqual({ view: null, step: "confirm", absent: "bob" });
 });
+
+it("does not take word about the stage's clock for something happening in the run", () => {
+  const thinking = [
+    { t: 1000, kind: "action", ms: 0 },
+    { t: 30_000, kind: "action", ms: 0 },
+  ];
+  const ranges = inactivityRanges(thinking);
+  expect(ranges).toHaveLength(1);
+  expect(inactivityRanges([...thinking, { t: 15_000, kind: "stage_clock" }])).toEqual(ranges);
+});

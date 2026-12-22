@@ -23,7 +23,7 @@ pnpm --filter @corvo/qa testbed --port 4317
 | `/redirect-out` | 同源 302 轉往同埠的 `localhost`（與 `127.0.0.1` 不同 origin）     | `web_goto`、`web_open_window` 與 `POST /views` 拒絕白名單外網址；302 外部目的地沒有收到請求                                                               |
 | `popup.html`    | `window.open` 開同源／白名單外的未受管理視窗                      | 頁面確認 popup 已關閉、`view_list` 仍只有原 view，兩個 popup 目的地均零請求                                                                               |
 
-Redirect 被攔截後，Chromium 顯示本地 `chrome-error://chromewebdata/`，不保留原頁；測試確認外部目的地零請求，且同一 view 可再導覽回同源頁面。
+Redirect 被攔截時，工具回傳 `url_forbidden`，Chromium 保留原頁。測試確認外部目的地收到零個請求，且同一 view 可以立即讀取原頁。
 
 `shared.html` 另以 `target: prod` 驗證唯讀政策：按 Delete 顯示請求遭阻擋，server 未收到 DELETE 且 item 仍存在。`GET /api/hits` 回傳此 server 收到的 method、path、host，查詢本身不列入記錄；所有計數與 item 一樣，每個實例獨立。
 
@@ -32,6 +32,15 @@ Redirect 被攔截後，Chromium 顯示本地 `chrome-error://chromewebdata/`，
 共用觀察工具 `view_list`、`view_snapshot`、`view_text`、`view_screenshot`，以及 `web_goto`、`web_back`、`web_reload` 都有案例。`step_done`、`step_blocked` 透過真實 MCP 驗證 standalone stage 沒有 conductor step 時回 `no_active_step`；成功的 step lifecycle 由 conductor 測試負責。
 
 使用現有 engine `controlSchemas` / `toolResultSchema` / `runEventSchema`，不新增協定或直接 import stage 實作。測試從套件 export 定位 stage CLI，經既有 `stage-supervisor.mjs` 啟動；僅以 HTTP/MCP 通訊。每個整合案例自動啟停 testbed 和 stage，使用不同空埠與暫存目錄。Supervisor 以 IPC 斷線偵測測試父程序死亡（含 SIGKILL），清除 stage 整個 process group、瀏覽器及暫存檔；`lifecycle.test.ts` 有實測。啟動失敗或逾時時，錯誤訊息附最後約 4KB stderr 並遮罩 conductor / actor tokens。
+
+## 量測章節刻度
+
+`chapter-clock.ts` 跑一個合成 run：兩個 actor 各用自己的瀏覽器 context，每個步驟一開始就讓頁面變化，再列出 Studio 的章節刻度和錄影畫面相差幾毫秒。`remote` 會讓 stage 晚啟動，並在連線上加固定延遲（去程 30 ms、回程 20 ms）。任何一個步驟的換算誤差達到 100 ms 就會失敗。數字取決於真實時間，因此不列入測試；固定時序的版本在 `apps/qa-studio/src/chapter-clock.test.ts`。
+
+```bash
+cd apps/qa
+pnpm exec tsx --tsconfig ../qa-studio/tsconfig.json testbed/chapter-clock.ts <新目錄> [local|remote] [步驟間隔秒數]
+```
 
 ## 執行
 

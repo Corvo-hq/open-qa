@@ -98,7 +98,7 @@ export async function runExample(root: string) {
           },
           release: async () => {},
         },
-        clock: { now: () => Date.now() },
+        clock: { now: () => Date.now(), monotonic: () => performance.now() },
         ids: { next: () => randomUUID() },
         target: { url: app.url },
         brief: { qaMd: "Synthetic local workshop. No models, accounts or external services." },

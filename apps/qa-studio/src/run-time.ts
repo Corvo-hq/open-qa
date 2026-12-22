@@ -125,7 +125,7 @@ type ActivityEvent = {
 function isPlaybackActivity(e: ActivityEvent) {
   if (e.kind === "network") return !!e.error || (typeof e.status === "number" && e.status >= 400);
   if (e.kind === "console") return e.level === "error" || e.level === "warning";
-  return e.kind !== "usage";
+  return e.kind !== "usage" && e.kind !== "stage_clock";
 }
 
 export function inactivityRanges(events: readonly ActivityEvent[]) {

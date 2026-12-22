@@ -1,11 +1,14 @@
 "use client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReplayIndex, ReplayEvent } from "@corvo/qa-engine/protocol";
 import {
   cameraTransform,
+  clockOffset,
+  OWN_CLOCK_NOTE,
   paintOverlay,
   parseOverlayFrame,
   type OverlayOptions,
+  type PlayerClock,
   type ReplayAction,
   type ReplayView,
 } from "@corvo/qa-replay";
@@ -35,7 +38,9 @@ type IndexData = {
 type Chunk = { rows: ReplayEvent[]; resources: ReportAssets };
 type ReplayViewProps = {
   base: string;
-  recording: RunDetail["recording"];
+  recording: RunDetail["recording"] & Pick<RunDetail["recordings"][number], "interval">;
+  /** What `t` counts. It can change while a live run plays. */
+  clock: PlayerClock;
   t: number;
   playing: boolean;
   speed: number;
@@ -79,6 +84,7 @@ export function ReplayViewPanel(props: ReplayViewProps) {
 function ReplayAttempt({
   base,
   recording,
+  clock,
   t,
   playing,
   speed,
@@ -98,10 +104,28 @@ function ReplayAttempt({
   });
   const [html, setHtml] = useState(""),
     [ready, setReady] = useState(0),
-    [index, setIndex] = useState<IndexData | null>(null),
+    [fetched, setFetched] = useState<IndexData | null>(null),
     [error, setError] = useState(""),
     [status, setStatus] = useState("Loading recording…"),
     [inspect, setInspect] = useState(false);
+  // The clock comes with `t`; the index was read once, maybe before the run was aligned. Only an
+  // old log, where each view has its own guess, leaves the offset to the index.
+  const offset = clockOffset(clock);
+  const { openedAt, closedAt = null } = recording.interval ?? {};
+  const index = useMemo(
+    () =>
+      fetched && {
+        ...fetched,
+        offset: offset ?? fetched.offset,
+        timeline:
+          fetched.timeline && openedAt !== undefined
+            ? { ...fetched.timeline, openedAt, closedAt }
+            : fetched.timeline,
+      },
+    [fetched, offset, openedAt, closedAt]
+  );
+  const clockNote =
+    clock.basis === "recording" ? OWN_CLOCK_NOTE : offset === null ? index?.warning : null;
   const stage = useRef<HTMLDivElement>(null);
   const overlay = useRef<HTMLDivElement>(null);
   const lens = useRef<HTMLDivElement>(null);
@@ -195,7 +219,7 @@ function ReplayAttempt({
     ])
       .then(([js, css, data]) => {
         if (abort.signal.aborted) return;
-        setIndex(data);
+        setFetched(data);
         setHtml(frameHtml(js, css, channel));
       })
       .catch((error: unknown) => {
@@ -317,9 +341,10 @@ function ReplayAttempt({
   }, [effects, camera]);
   useEffect(paint, [inspect, width, height, thumbnail, paint]);
   useEffect(() => {
-    if (playing)
+    // Until the frame has the recording where `t` counts from, `t` is another moment in it.
+    if (playing && loaded.current?.index === index)
       frame.current?.contentWindow?.postMessage({ nonce: nonce.current, kind: "advance", t }, "*");
-  }, [t, playing]);
+  }, [t, playing, index]);
   const timeline = index?.timeline;
   const outside =
     timeline && (t < timeline.openedAt || (timeline.closedAt != null && t > timeline.closedAt));
@@ -401,8 +426,13 @@ function ReplayAttempt({
       <p role="status" className="sr-only">
         {problem || recording.state !== "available" ? "Recording unavailable" : status}
       </p>
-      {(recording.warning || index?.warning) && (
-        <p className="text-small text-fg-2 mt-2">{recording.warning || index?.warning}</p>
+      {[recording.warning, clockNote].map(
+        (warning) =>
+          warning && (
+            <p key={warning} className="text-small text-fg-2 mt-2">
+              {warning}
+            </p>
+          )
       )}
     </section>
   );

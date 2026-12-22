@@ -9,6 +9,7 @@ export const QA_STATUS = {
   running: { word: "Running", tone: "info", icon: "dot" },
   checking: { word: "Checking", tone: "info", icon: "dot" },
   "cleaning-up": { word: "Cleaning up", tone: "info", icon: "dot" },
+  explored: { word: "Explored", tone: "neutral", icon: "check" },
   passed: { word: "Passed", tone: "success", icon: "check" },
   failed: { word: "Failed", tone: "danger", icon: "circle-x" },
   error: { word: "Error", tone: "danger", icon: "circle-x" },

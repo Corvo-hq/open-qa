@@ -217,6 +217,7 @@ describe("ClaudeCodeRuntime", () => {
   it.each(["unsupported", "error", "hang"] as const)(
     "falls back without a cap when help is %s",
     async (help) => {
+      const warning = vi.spyOn(console, "warn");
       const { runtime, readRecord, readHelp } = await fake({ help, turns: [{ lines: pong }] });
       const session = await runtime.start({
         ...start,
@@ -226,8 +227,12 @@ describe("ClaudeCodeRuntime", () => {
       try {
         expect((await collect(session, "Continue")).at(-1)).toMatchObject({ reason: "done" });
         expect((await readRecord()).args).not.toContain("--max-budget-usd");
+        expect(warning).toHaveBeenCalledWith(
+          expect.stringContaining("could not apply --max-budget-usd")
+        );
         expect(alive((await readHelp()).pid)).toBe(false);
       } finally {
+        warning.mockRestore();
         await session.close();
       }
     }

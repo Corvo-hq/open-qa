@@ -10,6 +10,7 @@
     "./server": "./src/server/index.ts",
     "./gcs": "./src/adapters/gcs/index.ts",
     "./worker": "./src/worker/index.ts",
+    "./explore": "./src/explore.ts",
     "./draft": "./src/draft-api.ts",
     "./leases": "./src/adapters/fixed-lease-pool.ts",
     "./operations": "./src/operations-api.ts",

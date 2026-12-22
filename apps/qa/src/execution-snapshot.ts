@@ -1,4 +1,5 @@
 import { isProtectedTarget } from "@corvo/qa-engine";
+import { gitEnvironment } from "./git-environment";
 import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { promisify } from "node:util";
@@ -21,7 +22,10 @@ async function packageVersion(url: URL): Promise<string> {
     return "unknown";
   }
 }
-export async function sourceVersions(root: string): Promise<ExecutionSnapshot["versions"]> {
+export async function sourceVersions(
+  root: string,
+  modelKeys?: readonly string[]
+): Promise<ExecutionSnapshot["versions"]> {
   const versions = await Promise.all([
     packageVersion(new URL("../package.json", import.meta.url)),
     packageVersion(new URL(import.meta.resolve("@corvo/qa-engine/package.json"))),
@@ -29,9 +33,14 @@ export async function sourceVersions(root: string): Promise<ExecutionSnapshot["v
   let commit: string | null = null;
   let dirty: boolean | null = null;
   try {
-    const revision = await execute("git", ["rev-parse", "HEAD"], { cwd: root, timeout: 3000 });
+    const revision = await execute("git", ["rev-parse", "HEAD"], {
+      cwd: root,
+      env: gitEnvironment(modelKeys),
+      timeout: 3000,
+    });
     const status = await execute("git", ["status", "--porcelain", "--untracked-files=normal"], {
       cwd: root,
+      env: gitEnvironment(modelKeys),
       timeout: 3000,
     });
     commit = /^[a-f0-9]{40,64}$/.test(revision.stdout.trim()) ? revision.stdout.trim() : null;

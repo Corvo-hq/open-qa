@@ -84,7 +84,7 @@ export async function watchCommand(
         const run = await store.getRun(id);
         if (!run) throw new Error(`Run not found: ${id}`);
         events = await store.readEvents(id, cursor);
-        finished = !!run.result;
+        finished = !!(run.result || run.exploration);
         lastSeq = run.eventIndex.lastSeq;
         if (!proxy && !finished) {
           const access = await (deps.screen ?? readWatchState)(root, id);

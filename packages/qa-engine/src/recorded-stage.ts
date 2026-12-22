@@ -28,7 +28,8 @@ export class StageRecorder {
   private readonly echoedFirst = new Map<string, number>();
   constructor(
     private readonly log: (event: UnsequencedRunEvent) => void,
-    private readonly forward: (event: RunEvent) => void
+    private readonly forward: (event: RunEvent) => void,
+    private readonly onRecord: () => void = () => {}
   ) {}
 
   // Receives the stage's own by: "conductor" events.
@@ -125,6 +126,7 @@ export class StageRecorder {
         return result;
       },
       recordStart: async (request, signal) => {
+        this.onRecord();
         const response = await stage.recordStart(request, signal);
         recordings("record_started", response);
         return response;

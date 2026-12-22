@@ -186,3 +186,19 @@ it("excludes budget-truncated attempts before selecting five estimation samples"
   }
   expect((await store.recentUsage("sample")).map((s) => s.actions)).toEqual([4, 3, 2, 1, 0]);
 });
+
+it("persists a classifier budget denial after a failed attempt has finished", async () => {
+  const { root, store } = await fixture();
+  await store.createRun({ id: "r1", flow: "fixture", startedAt: 0 });
+  await store.finishRun("r1", { verdict: "failed", finishedAt: 1 });
+  await store.recordBudget("r1", {
+    limitUsd: 1,
+    spentUsd: 0.99,
+    reservedUsd: 0,
+    blockedRequests: 1,
+  });
+  expect((await new FileRunStore(root).getRun("r1"))?.result).toMatchObject({
+    verdict: "failed",
+    errorReason: "budget",
+  });
+});

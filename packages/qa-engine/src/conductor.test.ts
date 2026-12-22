@@ -2509,11 +2509,11 @@ describe("typed leases and run markers", () => {
       },
     });
     const running = runFlow(f.plan, f.deps);
-    await vi.waitFor(() =>
-      expect(events(f.store, "run-1").at(-1)).toMatchObject({ kind: "lease_requested" })
-    );
+    const requests = () =>
+      events(f.store, "run-1").filter((event) => event.kind === "lease_requested");
+    await vi.waitFor(() => expect(requests()).toHaveLength(1));
     const waiting = events(f.store, "run-1");
-    expect(waiting.at(-1)).toMatchObject({
+    expect(requests()[0]).toMatchObject({
       by: "conductor",
       resources: [
         // The actor's own request names its first step; a flow-level lease belongs to no step.
@@ -5212,6 +5212,17 @@ describe("run cost budgets", () => {
     expect(kinds(f.store, "run-1", "usage")).toMatchObject([{ costUnknown: true }, { costUsd: 1 }]);
     expect(f.runtime.sessions.every((session) => session.closed)).toBe(true);
     expect(f.executor.handles[0].disposed).toBe(true);
+  });
+  it("interrupts explicit reported budgets when runtime usage reaches the limit", async () => {
+    const f = setup({
+      flow: { budget: { usd: 1, enforcement: "reported" } },
+      deps: { billing: "metered" },
+      turns: [[{ kind: "usage", inputTokens: 3, outputTokens: 4, costUsd: 1 }, ...done]],
+    });
+    expect((await runFlow(f.plan, f.deps)).runs[0]).toMatchObject({
+      verdict: "error",
+      errorReason: "budget",
+    });
   });
   it("gives replacement sessions only the attempt's remaining reported dollars", async () => {
     const f = setup({

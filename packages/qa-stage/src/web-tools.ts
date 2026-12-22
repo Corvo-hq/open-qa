@@ -13,7 +13,7 @@ import type { PageViews } from "./page-views";
 import { StageError } from "./drivers";
 import { boundedToolText } from "./tool-limits";
 import { diagnosticUrl } from "./page-diagnostics";
-import { assertPageUrl } from "./page-policy";
+import { deniedNavigations, assertPageUrl } from "./page-policy";
 import type { ToolCommand, ToolContext, ToolOutput } from "./surface-adapter";
 
 export interface PixelFallback {
@@ -116,7 +116,8 @@ export async function describeTarget(
 }
 
 const browserErrors: Record<string, string> = {
-  url_forbidden: "URL is outside the allowed HTTP(S) origins",
+  url_forbidden:
+    "The requested URL is outside the QA target policy. The current page has not changed.",
   stale_ref: "Element ref is no longer available; read a new snapshot",
   timeout: "Browser action timed out",
   canceled: "Browser action canceled",
@@ -195,6 +196,10 @@ export function webTools(views: PageViews, fallback?: PixelFallback): ToolComman
       const operationId = randomUUID();
       const startedMs = diagnostics.elapsed();
       const page = views.entry(context.view!, context.actor).page;
+      const pagePathHash = views.pagePathHash(page.url());
+      const safeUrl = diagnosticUrl(page.url());
+      const pagePath = URL.canParse(safeUrl) ? new URL(safeUrl).pathname : "/";
+      const deniedBefore = deniedNavigations(page);
       const result = await views
         .run(context.view!, context, async (page, context) => {
           const opts = {
@@ -417,6 +422,12 @@ export function webTools(views: PageViews, fallback?: PixelFallback): ToolComman
           }
         })
         .catch((error): ToolOutput => ({ data: {}, error: actionError(error) }));
+      if (deniedNavigations(page) > deniedBefore)
+        result.error = {
+          code: "url_forbidden",
+          message:
+            "Navigation was blocked by the QA target policy. The page may be incomplete. Use web_goto to reopen it.",
+        };
       diagnostics.recordOperation({
         operationId,
         operation: tool,
@@ -433,7 +444,10 @@ export function webTools(views: PageViews, fallback?: PixelFallback): ToolComman
         ...(result.error && { error: result.error.code }),
         lastState: { url: diagnosticUrl(page.url()), closed: page.isClosed() },
       });
-      return { ...result, evidence: { ...result.evidence, browserOperationId: operationId } };
+      return {
+        ...result,
+        evidence: { ...result.evidence, browserOperationId: operationId, pagePathHash, pagePath },
+      };
     },
   }));
 }

@@ -440,11 +440,19 @@ it.each([undefined, "custom-qa"])(
       await f.open({
         ...start,
         model,
-        access: { mode: "env", env: { OPENAI_API_KEY: key, ANTHROPIC_API_KEY: "unrelated" } },
+        access: {
+          mode: "env",
+          env: {
+            OPENAI_API_KEY: key,
+            ANTHROPIC_API_KEY: "unrelated",
+            OPENAI_BASE_URL: "https://pi-gateway.example.invalid/v1",
+          },
+        },
       })
     );
     const call = (await f.record()).calls[0]!;
     expect(call.config).toContain(`model = "${model ?? "gpt-5.4"}"`);
+    expect(call.config).toContain('base_url = "https://api.openai.com/v1"');
     expect(call.env.OPENAI_API_KEY).toBe(key);
     expect(call.env.ANTHROPIC_API_KEY).toBeUndefined();
     expect(call.auth).toBeNull();

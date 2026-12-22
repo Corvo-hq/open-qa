@@ -254,7 +254,7 @@ try {
       release: async () => {},
     },
     hooks: { run: async () => undefined },
-    clock: { now: () => Date.now() },
+    clock: { now: () => Date.now(), monotonic: () => performance.now() },
     ids: { next: () => randomUUID() },
     target: { url: app.url },
     brief: { qaMd: "Synthetic local replay demo. No models, accounts or external services." },
