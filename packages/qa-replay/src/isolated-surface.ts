@@ -2,7 +2,8 @@
  * detached document facade backed by a shadow root inside that sandbox instead.
  * No recorded node enters the host application document. */
 export function inIsolatedSurface<T>(operation: () => T): T {
-  const create = document.createElement.bind(document);
+  const original = document.createElement;
+  const create = original.bind(document);
   let used = false;
   document.createElement = ((tag: string, options?: ElementCreationOptions) => {
     if (tag.toLowerCase() !== "iframe" || used) return create(tag, options);
@@ -20,7 +21,11 @@ export function inIsolatedSurface<T>(operation: () => T): T {
         if (key === "head" || key === "body") return shadow.querySelector(key);
         if (key === "childNodes" || key === "firstChild" || key === "lastChild") return shadow[key];
         if (key === "scrollingElement") return surface;
-        if (key === "open") return () => shadow.replaceChildren();
+        if (key === "open")
+          return () => {
+            shadow.adoptedStyleSheets = [];
+            shadow.replaceChildren();
+          };
         if (key === "close" || key === "write") return () => {};
         if (key === "appendChild")
           return (node: Node) => (node.nodeType === 10 ? node : shadow.appendChild(node));
@@ -52,6 +57,6 @@ export function inIsolatedSurface<T>(operation: () => T): T {
   try {
     return operation();
   } finally {
-    document.createElement = create;
+    document.createElement = original;
   }
 }

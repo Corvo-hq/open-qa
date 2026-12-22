@@ -1,7 +1,6 @@
 import { ViewPlayer } from "@corvo/qa-replay/player";
 import type { OverlayFrame, OverlayOptions, ReplayView } from "@corvo/qa-replay";
 import { materializeResources, type ReportAssets } from "@corvo/qa-replay/resources";
-import { inIsolatedSurface } from "@corvo/qa-replay/isolated-surface";
 declare global {
   interface Window {
     frameNonce: string;
@@ -100,7 +99,8 @@ function present({ t, playing }: Position) {
       if (frame === active) send("overlay", { frame: overlay });
     },
     active?.player.cursorBefore(t),
-    options
+    options,
+    "shadow"
   );
   const frame: Presentation = {
     host,
@@ -111,7 +111,7 @@ function present({ t, playing }: Position) {
   };
   pending = frame;
   player.setSpeed(speed);
-  inIsolatedSurface(() => player.seek(t, playing));
+  player.seek(t, playing);
   void readyToPaint(frame).then(() => {
     if (frame !== pending) return;
     pending = undefined;
@@ -147,7 +147,7 @@ window.addEventListener("message", (event: MessageEvent) => {
       if (target.player.checkpointAt(data.t) !== target.checkpoint) {
         present({ t: data.t, playing: true });
       } else if (target.checkpoint !== -1) {
-        inIsolatedSurface(() => target.player.advance(data.t));
+        target.player.advance(data.t);
       }
     } else if (data.kind === "speed") {
       speed = data.speed;
