@@ -2,7 +2,7 @@ import { readFrameStorage } from "./frame-storage";
 import { maskedScreenshot, setScreenshotPolicy, validMaskSelector } from "./screenshot-mask";
 import { pixelStateSecrets } from "./pixel-state-secrets";
 import { BrowserPool, type BrowserLease, type BrowserCloseReason } from "./browser-pool";
-import { randomUUID } from "node:crypto";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { devices, type Browser, type BrowserContext, type CDPSession, type Page } from "playwright";
@@ -18,6 +18,9 @@ import type {
 } from "@corvo/qa-engine/protocol";
 import { StageError, type DriverContext, type StageDrivers } from "./drivers";
 import {
+  deniedNavigations,
+  notePopup,
+  takeNavigationNotice,
   assertPageUrl,
   assertWindowOrigin,
   installPagePolicy,
@@ -71,6 +74,10 @@ export interface PageViewLifecycle {
   closing(view: string): Promise<void>;
 }
 export class PageViews implements ViewDriver {
+  private readonly pathKey = randomBytes(32);
+  pagePathHash(url: string) {
+    return createHmac("sha256", this.pathKey).update(new URL(url).pathname).digest("hex");
+  }
   private readonly visualChecks = new Set<string>();
   private readonly evidenceViews: PageView[] = [];
   private readonly entries = new Map<string, PageView>();
@@ -385,6 +392,7 @@ export class PageViews implements ViewDriver {
       }
       // Unmanaged popups cannot become hidden extra views; agents use web_open_window.
       context.on("page", (popup) => {
+        notePopup(page);
         void popup.close().catch(() => {});
       });
       const browserSettings =
@@ -432,7 +440,14 @@ export class PageViews implements ViewDriver {
         else this.droppedViews++;
       }
       await this.lifecycle?.prepare(entry, parsed?.data);
-      await page.goto(url, { waitUntil: "domcontentloaded", signal: driver.signal });
+      const deniedBefore = deniedNavigations(page);
+      await page
+        .goto(url, { waitUntil: "domcontentloaded", signal: driver.signal })
+        .catch((error) => {
+          if (deniedNavigations(page) === deniedBefore) throw error;
+        });
+      if (deniedNavigations(page) > deniedBefore && !/^https?:/.test(page.url()))
+        throw new StageError(403, "url_forbidden", "Navigation blocked by QA");
       if (request.type === "page")
         this.rememberState(
           await context.storageState().catch(() => ({ cookies: [], origins: [] }))
@@ -464,6 +479,9 @@ export class PageViews implements ViewDriver {
         view: info.view,
         type: request.type,
         url: eventUrl.href,
+        ...(this.config.exploreSteps !== undefined && {
+          pagePathHash: this.pagePathHash(eventUrl.href),
+        }),
       });
       entry.info = info;
       this.opening.delete(request.view);
@@ -613,6 +631,16 @@ export class PageViews implements ViewDriver {
     const thumbnail = new Uint8Array(
       await sharp(buffer).resize(32, 20, { fit: "fill" }).greyscale().raw().toBuffer()
     );
-    return { shot, shotMasked: masked, fingerprint, thumbnail, pixels: buffer };
+    return {
+      shot,
+      shotMasked: masked,
+      fingerprint,
+      thumbnail,
+      pixels: buffer,
+      ...(this.config.exploreSteps !== undefined && {
+        pagePathHash: this.pagePathHash(page.url()),
+      }),
+      takeNavigationNotice: () => takeNavigationNotice(page),
+    };
   }
 }

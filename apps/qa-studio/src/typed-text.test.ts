@@ -69,6 +69,9 @@ it("shows typed text when every rule holds, and at the edges of each one", () =>
     recorded(input({ t: 4600, field: "1:2", sensitive: true }), input()),
     // Another typing action that ended before the keys arrived.
     beside({ t: 4900 }),
+    // The run log is on a measured clock: the stage started before the run, or after it.
+    evidence({ action: action({ t: 3100 }), lead: -2000 }),
+    evidence({ lead: 800 }),
   ]) {
     expect(unmetRules(e)).toEqual([]);
     expect(typedTextProven(e)).toBe(true);
@@ -81,6 +84,7 @@ const broken: Record<string, Record<string, TypingEvidence>> = {
     "logged twice in the run": evidence({ runActions: [action(), action({ t: 9000 })] }),
     "logged twice by the stage": evidence({ stageActions: [action(), action({ t: 9000 })] }),
     "logged by the run before the stage": evidence({ action: action({ t: 5000 }) }),
+    "logged before the stage on the measured clock": evidence({ lead: 801 }),
   },
   "plain name": {
     "no target": into(undefined),

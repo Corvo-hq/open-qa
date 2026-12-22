@@ -51,6 +51,17 @@ function create(fallback?: PixelFallback) {
   return { log, emit, context, request };
 }
 
+it("keys page path identities per stage and ignores query strings", async () => {
+  create();
+  const path = origin + "/private";
+  const digest = pages.pagePathHash(path);
+  expect(pages.pagePathHash(path + "?a=1#section")).toBe(digest);
+  expect(pages.pagePathHash(path + "-other")).not.toBe(digest);
+  await pages.close();
+  create();
+  expect(pages.pagePathHash(path)).not.toBe(digest);
+});
+
 it("records the pixel layer only when the fallback actually runs after two failed scroll attempts", async () => {
   const fallback: PixelFallback = {
     execute: vi.fn<PixelFallback["execute"]>(async (_action, page) => {

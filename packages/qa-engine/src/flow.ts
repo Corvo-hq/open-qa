@@ -193,6 +193,9 @@ const budgetSchema = z.strictObject({
   minutes: z.number().positive().optional(),
   usd: z.number().positive().optional(),
 });
+const runBudgetSchema = budgetSchema.extend({
+  enforcement: z.enum(["reported", "hard"]).optional(),
+});
 const defaultsShape = {
   modelSettings: modelSettingsSchema.optional(),
   lease: text.optional(),
@@ -200,7 +203,7 @@ const defaultsShape = {
   tier: z.enum(["T1", "T2", "T3", "T4"]).optional(),
   tags: z.array(text).optional(),
   prod: z.enum(["never", "safe"]).optional(),
-  budget: budgetSchema.optional(),
+  budget: runBudgetSchema.optional(),
   record: z.array(z.literal("rrweb")).optional(),
   actors: z.record(text, actorSchema).optional(),
   views: z.record(text, viewSchema).optional(),
@@ -257,7 +260,7 @@ export const targetSchema = z.strictObject({
     .optional(),
 });
 export const qaConfigSchema = z.strictObject({
-  budgets: z.partialRecord(z.enum(["T1", "T2", "T3", "T4"]), budgetSchema).optional(),
+  budgets: z.partialRecord(z.enum(["T1", "T2", "T3", "T4"]), runBudgetSchema).optional(),
   confirmAbove: budgetSchema.optional(),
   judge: judgeConfigSchema.optional(),
   reviewer: judgeConfigSchema.optional(),

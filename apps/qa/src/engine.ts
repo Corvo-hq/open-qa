@@ -5,9 +5,11 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import {
   runFlow,
+  withModelBudget,
   selectAgentPlacement,
   type AgentPlacement,
   type ModelAccess,
+  type ModelBudgetSummary,
   SecretRedactor,
   ModelJudge,
   ModelReviewer,
@@ -45,6 +47,7 @@ import { ClassifyingRuns, lastPassedDiff } from "./classify-runs";
 import { ModelClassifier } from "./classification-model";
 import { IndependentModelCaller } from "./independent-model";
 import { loadReplayImage } from "./replay-image";
+import { leaseChildEnvironment } from "./adapters/lease-transaction";
 import { runDirectory } from "./adapters/local-files";
 import { HookRegistry } from "./hooks/registry";
 import { readConsumerManifest } from "./hooks/consumer";
@@ -54,6 +57,11 @@ import { LocalHostExecutor, type LocalHostExecutorOptions } from "./local-host-e
 import { E2bExecutor } from "./adapters/e2b-executor";
 import { createQaE2bClient, e2bConfig, type QaE2bClient } from "./adapters/e2b-client";
 import { systemSecretValues } from "./system-config";
+
+import { openaiApiKeyPresets, modelPresets } from "@corvo/qa-engine/model-settings";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { tariffs, AttemptLedger } from "./model-budget/ledger";
+import { openBudgetProxy, prepareBudgetRoutes } from "./model-budget/proxy";
 
 export class FlowStatusWriteError extends Error {
   constructor(
@@ -98,6 +106,9 @@ export interface EngineAdapters {
   connectStage?: (handle: StageHandle) => StageClient;
 }
 export interface EngineOptions extends EngineAdapters {
+  budgetPrices?: string;
+  budgetRoutes?: Awaited<ReturnType<typeof prepareBudgetRoutes>>;
+  onBudget?: (id: string, summary: ModelBudgetSummary) => void;
   billing?: "metered" | "subscription";
   runId?: string;
   // SHA-256 of the flow file, recorded with a draft's first run so accept can detect later edits.
@@ -147,6 +158,99 @@ function modelSecrets(access?: ModelAccess): string[] {
     .map(([, value]) => value);
 }
 
+// Resolve every configured local role before provisioning; attempts keep this price snapshot.
+export async function preparePlanBudget(
+  usd: number | undefined,
+  options: Pick<
+    EngineOptions,
+    | "model"
+    | "modelAccess"
+    | "modelCredentials"
+    | "healCredentials"
+    | "heal"
+    | "judgeConfig"
+    | "reviewerConfig"
+    | "classifierConfig"
+    | "placement"
+    | "origin"
+    | "agentAt"
+    | "credentials"
+    | "budgetPrices"
+  >
+) {
+  if (usd === undefined) throw new Error("Hard budget requires budget.usd");
+  new AttemptLedger(usd);
+  if (options.modelAccess !== "env")
+    throw new Error(
+      "A USD hard limit does not apply to subscription login. Select API key authentication for hard budgets."
+    );
+  const primary = options.modelCredentials,
+    heal = options.healCredentials;
+  if (
+    options.origin === "server" ||
+    options.placement === "e2b" ||
+    options.agentAt !== "host" ||
+    options.credentials ||
+    primary?.mode !== "env" ||
+    (heal && heal.mode !== "env")
+  )
+    throw new Error("Hard budgets require local host agents with explicit API keys");
+  const prices = tariffs(options.budgetPrices);
+  const provider = primary.env.OPENAI_API_KEY ? "openai" : "anthropic";
+  const actor = options.model ?? (provider === "openai" ? openaiApiKeyPresets[0] : undefined);
+  const roles = [
+    { role: "actor", model: actor, provider },
+    { role: "judge", model: options.judgeConfig?.localModel?.[provider] ?? actor, provider },
+    { role: "reviewer", model: options.reviewerConfig?.localModel?.[provider] ?? actor, provider },
+    {
+      role: "classifier",
+      model: options.classifierConfig?.localModel?.[provider] ?? actor,
+      provider,
+    },
+    {
+      role: "heal",
+      model: options.heal?.model ?? (heal ? undefined : actor),
+      provider: heal ? (heal.env.OPENAI_API_KEY ? "openai" : "anthropic") : provider,
+    },
+  ];
+  const errors = roles.filter(
+    ({ provider, model }) =>
+      !model ||
+      (provider === "anthropic" && modelPresets.anthropic.some((alias) => alias === model)) ||
+      prices.filter((p) => p.model === model && p.provider === provider).length !== 1
+  );
+  if (errors.length)
+    throw new Error(
+      "Configure the exact HTTP model ID and one matching QA_BUDGET_PRICES entry for " +
+        errors
+          .map(({ role, model }) => role + " (" + (model ?? "runtime default") + ")")
+          .join(", ") +
+        ". Claude CLI aliases require a concrete model ID."
+    );
+  for (const { provider, model } of roles.filter((r) =>
+    r.role === "judge"
+      ? options.judgeConfig?.screenshots !== false
+      : r.role === "reviewer" && options.reviewerConfig?.screenshots !== false
+  )) {
+    if (!prices.find((p) => p.provider === provider && p.model === model)?.max_image_tokens) {
+      console.warn(
+        `Configure max_image_tokens for ${model} to allow assessment screenshots in hard budget mode.`
+      );
+      break;
+    }
+  }
+  return prepareBudgetRoutes(
+    prices,
+    heal ? [primary, heal] : [primary],
+    heal
+      ? [
+          new Set(roles.filter((r) => r.role !== "heal").map((r) => r.model)),
+          new Set([roles.at(-1)?.model]),
+        ]
+      : [new Set(roles.map((r) => r.model))]
+  );
+}
+
 export function createEngine(options: EngineOptions) {
   const modelAccess = options.modelAccess ?? (options.origin === "server" ? "env" : "login");
   const agentAt = selectAgentPlacement({
@@ -191,6 +295,25 @@ export function createEngine(options: EngineOptions) {
     options.runtime ??
     (options.runtimeId === "codex" ? new CodexRuntime() : new ClaudeCodeRuntime());
   const provider = (options.runtimeId ?? runtime.id) === "codex" ? "openai" : "anthropic";
+  type Proxy = Awaited<ReturnType<typeof openBudgetProxy>>;
+  type Accounts = Map<string, { proxy: Proxy; created: boolean }>;
+  let requiresBudgetContext = false;
+  const account = new AsyncLocalStorage<
+    | {
+        attempts: Accounts;
+        routes: Awaited<ReturnType<typeof prepareBudgetRoutes>>;
+        current?: Proxy;
+      }
+    | "reported"
+  >();
+  const localAccess = (heal = false) => {
+    const scope = account.getStore();
+    if (!scope && requiresBudgetContext) throw new Error("Attempt budget context is unavailable");
+    if (!scope || scope === "reported")
+      return (heal && options.healCredentials) || options.modelCredentials;
+    if (!scope.current) throw new Error("Attempt budget is unavailable");
+    return (heal && scope.current.access[1]) || scope.current.access[0];
+  };
   const credentials = options.credentials ?? new LocalCredentialResolver();
   const observation: ExecutionObservation = {
     runtime: null,
@@ -219,9 +342,9 @@ export function createEngine(options: EngineOptions) {
         actor: start.actor,
         access:
           runtime.id === "pi"
-            ? (options.healCredentials ?? options.modelCredentials)
+            ? localAccess(true)
             : modelAccess === "env"
-              ? options.modelCredentials
+              ? localAccess()
               : runtime.id !== "codex" && options.subscriptionToken
                 ? { mode: "env", env: { CLAUDE_CODE_OAUTH_TOKEN: options.subscriptionToken } }
                 : { mode: "inherit-login" },
@@ -285,6 +408,9 @@ export function createEngine(options: EngineOptions) {
       observation.credentialSource = null;
       observation.modelAccess = null;
       await physicalStore.createRun(run);
+      const scope = account.getStore();
+      const entry = scope && scope !== "reported" ? scope.attempts.get(run.id) : undefined;
+      if (entry) entry.created = true;
       captures.set(run.id, new AttemptAuditCapture());
       views.set(run.id, []);
     },
@@ -340,6 +466,19 @@ export function createEngine(options: EngineOptions) {
         classifications,
         scope,
         redactor,
+        classifierForAttempt: (id, classifier) => {
+          const scope = account.getStore();
+          if (!scope && requiresBudgetContext)
+            throw new Error("Classifier attempt budget is unavailable");
+          if (!scope || scope === "reported") return classifier;
+          const current = scope.attempts.get(id)?.proxy;
+          if (!current) throw new Error("Classifier attempt budget is unavailable");
+          return {
+            version: classifier.version,
+            classify: (...args) =>
+              account.run({ ...scope, current }, () => classifier.classify(...args)),
+          };
+        },
         classifier:
           options.classifier ??
           new ModelClassifier(
@@ -351,7 +490,9 @@ export function createEngine(options: EngineOptions) {
               model: options.classifierConfig?.model,
               localModel: options.classifierConfig?.localModel?.[provider] ?? options.model,
               subscriptionToken: options.subscriptionToken,
-              localAccess: modelAccess === "env" ? options.modelCredentials : undefined,
+              get localAccess() {
+                return modelAccess === "env" ? localAccess() : undefined;
+              },
               requireTeam: options.origin === "server",
             }),
             {
@@ -373,6 +514,10 @@ export function createEngine(options: EngineOptions) {
                 flow,
                 target: options.target.url,
                 revision: options.target.revision,
+                modelKeys: [
+                  ...modelSecrets(options.modelCredentials),
+                  ...modelSecrets(options.healCredentials),
+                ],
                 sourceFiles: options.classifierConfig?.sourceFiles,
                 redactor,
                 onUnavailable: (value) => {
@@ -406,6 +551,16 @@ export function createEngine(options: EngineOptions) {
       : runtime);
   const deps: ConductorDeps = {
     billing: options.billing ?? (modelAccess === "env" ? "metered" : "subscription"),
+    withHardBudget: async (id, usd, run, onDenied) => {
+      const scope = account.getStore();
+      if (!scope || scope === "reported") throw new Error("Attempt budget is unavailable");
+      const proxy = await openBudgetProxy(usd, scope.routes, onDenied);
+      scope.attempts.set(id, { proxy, created: false });
+      for (const access of proxy.access) redactor.add(modelSecrets(access));
+      return leaseChildEnvironment.run({ PATH: process.env.PATH }, () =>
+        account.run({ ...scope, current: proxy }, run)
+      );
+    },
     healBilling: healRuntime.id === "pi" ? "metered" : undefined,
     executor: {
       async provision(spec, signal) {
@@ -443,7 +598,9 @@ export function createEngine(options: EngineOptions) {
           model: options.judgeConfig?.model,
           localModel: options.judgeConfig?.localModel?.[provider] ?? options.model,
           subscriptionToken: options.subscriptionToken,
-          localAccess: modelAccess === "env" ? options.modelCredentials : undefined,
+          get localAccess() {
+            return modelAccess === "env" ? localAccess() : undefined;
+          },
           requireTeam: options.origin === "server",
         }),
         { ...options.judgeConfig, redactor }
@@ -461,7 +618,9 @@ export function createEngine(options: EngineOptions) {
           model: options.reviewerConfig?.model,
           localModel: options.reviewerConfig?.localModel?.[provider] ?? options.model,
           subscriptionToken: options.subscriptionToken,
-          localAccess: modelAccess === "env" ? options.modelCredentials : undefined,
+          get localAccess() {
+            return modelAccess === "env" ? localAccess() : undefined;
+          },
           requireTeam: options.origin === "server",
         }),
         { ...options.reviewerConfig, redactor }
@@ -496,7 +655,7 @@ export function createEngine(options: EngineOptions) {
     onViewOpened: (id, view) => views.get(id)?.push(view),
     onUsage: (id, role, usage, context) => captures.get(id)?.recordUsage(role, usage, context),
     placement: options.placement ?? "local-host",
-    clock: { now: Date.now },
+    clock: { now: Date.now, monotonic: () => performance.now() },
     ids: {
       next: (prefix) =>
         prefix === "run" && options.runId ? options.runId : `${prefix}_${randomUUID()}`,
@@ -517,8 +676,44 @@ export function createEngine(options: EngineOptions) {
   return {
     observation,
     run: async (plan: ExecutionPlan, signal?: AbortSignal) => {
-      const result = await runFlow(plan, deps, signal);
-      await classifying?.finish(plan.key, result, signal);
+      const attempts: Accounts = new Map();
+      const scope =
+        plan.budget?.enforcement === "hard"
+          ? {
+              attempts,
+              routes:
+                options.budgetRoutes ??
+                (await preparePlanBudget(plan.budget.usd, { ...options, modelAccess, agentAt })),
+            }
+          : "reported";
+      if (scope !== "reported") requiresBudgetContext = true;
+      let result: Awaited<ReturnType<typeof runFlow>>;
+      try {
+        result = await account.run(scope, async () => {
+          const execution = await runFlow(plan, deps, signal);
+          await classifying?.finish(plan.key, execution, signal);
+          return execution;
+        });
+      } finally {
+        await Promise.all([...attempts.values()].map(({ proxy }) => proxy.close()));
+        for (const [id, { proxy, created }] of attempts) {
+          const summary = proxy.ledger.snapshot();
+          options.onBudget?.(id, summary);
+          if (created)
+            try {
+              await physicalStore.recordBudget?.(id, summary);
+            } catch {
+              console.warn(
+                `Could not persist the model budget for attempt ${id}; see the CLI summary.`
+              );
+            }
+        }
+      }
+      for (const run of result.runs) {
+        const entry = attempts.get(run.runId);
+        if (entry && run.usage)
+          run.usage = withModelBudget(run.usage, entry.proxy.ledger.snapshot());
+      }
       const records = await Promise.all(
         result.runs.map((run) => classifications?.getClassification(run.runId))
       );

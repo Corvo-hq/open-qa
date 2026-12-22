@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { ReplayEvent, ReplayIndex } from "@corvo/qa-engine/protocol";
-import { sensitiveField } from "@corvo/qa-replay";
+import { recordingTime, sensitiveField } from "@corvo/qa-replay";
 
 export type Span = { start: number; end: number };
 /** What a recording shows about keyboard input, in recorded order. */
@@ -14,14 +14,18 @@ export type KeyEvent = { t: number } & (
   | { kind: "input"; id: number; masked: boolean; value: string }
 );
 /**
- * What a recording block shows happening, in stage time. Small enough to cache per block, and it
- * keeps no recorded text: field values and page addresses are stored only as short digests.
+ * What a recording block shows happening. Small enough to cache per block, and it keeps no recorded
+ * text: field values and page addresses are stored only as short digests.
  */
 export type BlockSummary = {
-  /** Merged spans where the page visibly changed or the pointer moved. */
+  /** Merged spans where the page visibly changed or the pointer moved, when the player shows it. */
   busy: Span[];
-  /** Digests of page addresses from rrweb Meta rows; a new address means the page navigated. */
-  pages: { t: number; href: string }[];
+  /**
+   * Digests of page addresses from rrweb Meta rows, when the player shows them; a new address means
+   * the page navigated.
+   */
+  pages: { seq: number; t: number; href: string }[];
+  /** In stage time, like the stage's own record of the actions these are compared with. */
   keys: KeyEvent[];
   /** When `keys` reached its limit and stopped; null when it holds everything. */
   truncatedAt: number | null;
@@ -67,7 +71,10 @@ function fieldsIn(root: unknown) {
   return fields;
 }
 
-export function summarizeRows(rows: readonly ReplayEvent[]): BlockSummary {
+export function summarizeRows(
+  rows: readonly ReplayEvent[],
+  index: Pick<ReplayIndex, "calibrations">
+): BlockSummary {
   const summary: BlockSummary = { busy: [], pages: [], keys: [], truncatedAt: null };
   const { busy, keys } = summary;
   const add = (event: KeyEvent) => {
@@ -76,18 +83,20 @@ export function summarizeRows(rows: readonly ReplayEvent[]): BlockSummary {
     else summary.truncatedAt = event.t;
   };
   for (const row of rows) {
-    const { t } = row;
+    const { seq, t } = row;
+    const shown = recordingTime(index, { seq, t, timestamp: row.event.timestamp });
     const data = record(row.event.data);
     if (row.event.type === 4 && data && typeof data.href === "string")
-      summary.pages.push({ t, href: digest(data.href) });
+      summary.pages.push({ seq, t: shown, href: digest(data.href) });
     if (row.event.type === 2) {
       add({ t, kind: "document" });
       for (const field of fieldsIn(data?.node)) add({ t, kind: "field", ...field });
     }
     if (row.event.type !== 3 || !data || !visible(data)) continue;
     const last = busy.at(-1);
-    if (last && t - last.end <= MERGE_MS) last.end = Math.max(last.end, t);
-    else busy.push({ start: t, end: t });
+    if (last && shown >= last.start && shown - last.end <= MERGE_MS)
+      last.end = Math.max(last.end, shown);
+    else busy.push({ start: shown, end: shown });
     if (data.source === 0) {
       for (const added of Array.isArray(data.adds) ? data.adds : [])
         for (const field of fieldsIn(record(added)?.node)) add({ t, kind: "field", ...field });
@@ -134,12 +143,16 @@ export const cacheBytes = () => cachedBytes;
 
 // Two requests that miss the same block share one read, so it is decoded and counted once.
 const reading = new Map<string, Promise<BlockSummary>>();
-function readSummary(key: string, read: () => Promise<readonly ReplayEvent[]>) {
+function readSummary(
+  key: string,
+  index: Pick<ReplayIndex, "calibrations">,
+  read: () => Promise<readonly ReplayEvent[]>
+) {
   const pending = reading.get(key);
   if (pending) return pending;
   const work = (async () => {
     try {
-      const summary = summarizeRows(await read());
+      const summary = summarizeRows(await read(), index);
       remember(key, summary);
       return summary;
     } finally {
@@ -171,14 +184,18 @@ const overlaps = (a: Span, b: Span) => a.start <= b.end && a.end >= b.start;
 
 /**
  * Summaries of the blocks of one view that overlap the idle `gaps` (run time, like the `busy` it
- * returns) and the `typed` windows (stage time, like the `trace`). `offset` turns stage into run time.
+ * returns) and the `typed` windows (stage time, like the `trace`). Adding `offset` to the recording's
+ * own time gives run time, for a page change here as for its frame in the player.
  * Blocks are immutable, so summaries are cached by content hash. Blocks it could not read within
  * budget count as busy, so their time is never shortened, and as incomplete, so nothing typed then
  * is shown. For typed windows it reads on from the snapshot before, which describes the fields.
+ * A page address is a navigation when it differs from the one before it, so for a block that holds
+ * one it also reads the block of the address before, within budget. When that address stays unread,
+ * the page counts as changed.
  */
 export async function scanView(options: {
   key: string;
-  index: Pick<ReplayIndex, "blocks">;
+  index: Pick<ReplayIndex, "blocks" | "calibrations" | "checkpoints">;
   offset: number;
   gaps: readonly Span[];
   typed: readonly Span[];
@@ -187,20 +204,31 @@ export async function scanView(options: {
 }) {
   const { index, offset, gaps, typed, budget } = options;
   const { blocks } = index;
-  const span = (block: Block) => ({
-    start: block.t.first + offset,
-    end: block.t.last + offset,
-  });
+  const span = ({ seq, timestamp, t }: Block) => {
+    const at = (edge: "first" | "last") =>
+      offset + recordingTime(index, { seq: seq[edge], timestamp: timestamp[edge], t: t[edge] });
+    return { start: at("first"), end: at("last") };
+  };
+  // Page addresses the index knows of. Each one comes with a full snapshot.
+  const metas = index.checkpoints.map(({ meta }) => meta).sort((a, b) => a.seq - b.seq);
+  const metaBefore = (seq: number) => metas.findLast((meta) => meta.seq < seq);
   const needed = new Set<number>();
   blocks.forEach((block, i) => {
-    if (gaps.some((w) => overlaps(span(block), w))) needed.add(i);
+    if (gaps.some((w) => overlaps(span(block), w))) {
+      needed.add(i);
+      if (metas.some((meta) => meta.block === block.path)) {
+        const before = metaBefore(block.seq.first);
+        const at = blocks.findIndex((b) => b.path === before?.block);
+        if (at >= 0) needed.add(at);
+      }
+    }
     if (!typed.some((w) => overlaps({ start: block.t.first, end: block.t.last }, w))) return;
     const snapshot = blocks.findIndex((b) => b.path === block.checkpoint?.snapshot.block);
     for (let n = snapshot < 0 ? i : Math.min(snapshot, i); n <= i; n++) needed.add(n);
   });
 
   const busy: Span[] = [];
-  const pages: { t: number; href: string }[] = [];
+  const pages: BlockSummary["pages"] = [];
   const incomplete: Span[] = [];
   const inputs: Omit<FieldTrace["inputs"][number], "sensitive">[] = [];
   const sensitive = new Map<string, boolean>();
@@ -222,7 +250,7 @@ export async function scanView(options: {
     let summary = cache.get(key)?.summary;
     if (!summary && (reading.has(key) || block.rawBytes <= budget.bytes)) {
       if (!reading.has(key)) budget.bytes -= block.rawBytes;
-      summary = await readSummary(key, () => options.read(block)).catch(() => undefined);
+      summary = await readSummary(key, index, () => options.read(block)).catch(() => undefined);
     }
     if (!summary) {
       known = false;
@@ -261,10 +289,15 @@ export async function scanView(options: {
         });
     }
   }
-  // A page address that differs from the previous one is a navigation: the page changed.
-  for (let i = 1; i < pages.length; i++)
-    if (pages[i].href !== pages[i - 1].href)
-      busy.push({ start: pages[i].t + offset, end: pages[i].t + offset });
+  // A page address that differs from the previous one is a navigation: the page changed. So is one
+  // whose previous address was not read. The recording's first address is where it started.
+  for (const [i, page] of pages.entries()) {
+    const read = pages[i - 1];
+    const known = metaBefore(page.seq);
+    const changed =
+      read && (!known || read.seq >= known.seq) ? read.href !== page.href : known !== undefined;
+    if (changed) busy.push({ start: page.t + offset, end: page.t + offset });
+  }
   return {
     busy,
     trace: {

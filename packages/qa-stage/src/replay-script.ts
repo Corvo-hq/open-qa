@@ -24,7 +24,7 @@ export function recordingScript(
   sensitiveSelectors: readonly string[] = []
 ) {
   return `(() => {
-    if (window !== window.top || window[${JSON.stringify(control)}]) return;
+    if (!/^https?:$/.test(location.protocol) || window !== window.top || window[${JSON.stringify(control)}]) return;
     ${loadRecorder().script}
     const bridge = window[${JSON.stringify(binding)}];
     let stop, timer, documentId, batch = [], pending = Promise.resolve(), starting;

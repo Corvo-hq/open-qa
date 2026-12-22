@@ -40,7 +40,8 @@ export function resolveRunModel(
   env: NodeJS.ProcessEnv,
   cli: { runtime?: string; modelAccess?: string; model?: string } = {},
   injected = false,
-  envFile = ".env"
+  envFile = ".env",
+  hardBudget = false
 ) {
   const stored = modelSettingsSchema.safeParse({
     provider: env.QA_MODEL_PROVIDER || undefined,
@@ -103,11 +104,16 @@ export function resolveRunModel(
       mode: "env",
       env: {
         ...(key ? { [canonical]: key } : token ? { ANTHROPIC_AUTH_TOKEN: token } : {}),
-        ...(gateway && env.ANTHROPIC_BASE_URL && { ANTHROPIC_BASE_URL: env.ANTHROPIC_BASE_URL }),
+        ...((gateway || hardBudget) &&
+          provider === "anthropic" &&
+          env.ANTHROPIC_BASE_URL && { ANTHROPIC_BASE_URL: env.ANTHROPIC_BASE_URL }),
+        ...(hardBudget &&
+          provider === "openai" &&
+          env.OPENAI_BASE_URL && { OPENAI_BASE_URL: env.OPENAI_BASE_URL }),
       },
     };
   }
-  return { provider, auth, model, runtimeId, modelAccess, modelCredentials };
+  return { hardBudget, provider, auth, model, runtimeId, modelAccess, modelCredentials };
 }
 
 export function resolveRoleModels(
@@ -147,6 +153,9 @@ export function resolveRoleModels(
       mode: "env" as const,
       env: {
         ...(key && { [name]: key }),
+        ...(selection.hardBudget &&
+          provider === "anthropic" &&
+          modelEnv.ANTHROPIC_BASE_URL && { ANTHROPIC_BASE_URL: modelEnv.ANTHROPIC_BASE_URL }),
         ...(provider === "openai" &&
           modelEnv.OPENAI_BASE_URL && { OPENAI_BASE_URL: modelEnv.OPENAI_BASE_URL }),
       },

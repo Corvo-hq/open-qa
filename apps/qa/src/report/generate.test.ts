@@ -5,6 +5,8 @@ import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import { chromium } from "playwright";
 import { afterEach, expect, it } from "vitest";
+import type { ReplayIndex, RunEvent, StageClock } from "@corvo/qa-engine/protocol";
+import { ownClockReason } from "@corvo/qa-replay";
 import { reportFixture } from "./testing/fixture";
 import { generateReport } from "./generate";
 import { loadReport } from "./load";
@@ -19,6 +21,26 @@ async function fixture(checkpoints = 1, resourcePadding = 0) {
   await mkdir(root, { recursive: true });
   await reportFixture(root, checkpoints, resourcePadding);
   return root;
+}
+
+/** Logs `clock` as what the run knows about the stage's clock, and `extra` after it. */
+async function logClock(directory: string, clock: StageClock, ...extra: object[]) {
+  const path = join(directory, "events.ndjson");
+  const [first, ...rest] = (await readFile(path, "utf8"))
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line) as RunEvent)
+    .filter((event) => event.kind !== "stage_clock");
+  const said = { t: first!.t, by: "conductor", kind: "stage_clock", clock };
+  const events = [first!, said, ...extra, ...rest].map((event, i) => ({ ...event, seq: i + 1 }));
+  await writeFile(path, events.map((event) => JSON.stringify(event)).join("\n") + "\n");
+}
+/** The first event reached the stage 350 ms late, and every frame's time counts from it. */
+async function delayRecording(directory: string) {
+  const path = join(directory, "stage/views/web/index.json");
+  const index = JSON.parse(await readFile(path, "utf8")) as ReplayIndex;
+  index.calibrations[0]!.t += 350;
+  await writeFile(path, JSON.stringify(index));
 }
 
 it("labels unknown and partially priced reports without hiding zero or small known costs", async () => {
@@ -279,6 +301,108 @@ it("shows the recording start immediately when a passed run opens", async () => 
     await browser.close();
   }
 });
+
+it("places recordings with the offset the run measured, and older runs as before", async () => {
+  const directory = await fixture();
+  const load = () => loadReport(dirname(dirname(directory)), basename(directory));
+  // Both logs' record_started suggest 300 ms: the clocks' distance plus how long the reply took.
+  const old = (await load()).replay;
+  expect(old.views.map((view) => view.offset)).toEqual([300]);
+  expect(old.clock).toEqual({ basis: "run", offset: null });
+  const path = join(directory, "events.ndjson");
+  const original = await readFile(path, "utf8");
+  const loadMeasured = async (clock: StageClock) => {
+    await logClock(directory, clock);
+    const { replay } = await load();
+    return { ...replay, offsets: replay.views.map((view) => view.offset) };
+  };
+  const measured = { offsets: [240], warnings: [], duration: old.duration };
+  expect(await loadMeasured({ offset: 240, error: 2 })).toMatchObject(measured);
+  // A run that measured, or tried to, does not need the stage's own log.
+  await writeFile(join(directory, "stage/events.ndjson"), "corrupt");
+  expect(await loadMeasured({ offset: 240, error: 2 })).toMatchObject(measured);
+  // The last frame counts from the first, not from when it arrived, which was at 1050.
+  await delayRecording(directory);
+  expect((await loadMeasured({ offset: 240, error: 2 })).duration).toBe(
+    Math.max(old.duration!, 240 + 1400)
+  );
+  expect((await loadMeasured({ offset: 90_000, error: 2 })).duration).toBe(90_000 + 1400);
+  for (const [unavailable, cause] of [
+    ["imprecise", "The recordings could not be aligned with this run."],
+    ["unanswered", "The recordings could not be aligned with this run."],
+    ["measuring", "Still aligning the recordings with this run."],
+  ] as const) {
+    const { offsets, warnings, clock, duration } = await loadMeasured({ unavailable });
+    expect({ offsets, duration }).toEqual({ offsets: [0], duration: 1400 });
+    expect(ownClockReason(clock)).toContain(cause);
+    expect(warnings).toEqual([ownClockReason(clock)]);
+  }
+  await writeFile(path, original);
+  await expect(load()).rejects.toThrow("Could not read replay events");
+});
+
+it("plays a recording it could not align on its own clock, and uses no run time on it", async () => {
+  const directory = await fixture();
+  // In run time the view opens after the moment shown below; the recording knows nothing of that.
+  await logClock(
+    directory,
+    { unavailable: "imprecise" },
+    {
+      ...{ t: 700, by: "conductor", kind: "view_opened", actor: "visitor", view: "web" },
+      ...{ type: "page", url: "https://example.test/shop" },
+    }
+  );
+  await delayRecording(directory);
+  const manifestPath = join(directory, "stage/manifest.json");
+  const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+  manifest.views[0].segments[0].missing = ["canvas"];
+  await writeFile(manifestPath, JSON.stringify(manifest));
+  const report = await generateReport(dirname(dirname(directory)), basename(directory));
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ offline: true });
+    await page.goto(pathToFileURL(report).href);
+    const time = () => page.locator("#report").getAttribute("data-time");
+    const status = () => page.frameLocator("iframe").locator("#status").textContent();
+    // Not at the failure's run time, which is another moment in the recording.
+    expect(await time()).toBe("0");
+    const reason = "The recordings could not be aligned with this run.";
+    for (const id of ["#warnings", "#caption"])
+      expect(await page.locator(id).innerText()).toContain(reason);
+    expect(await page.locator("#warnings").innerText()).toContain("web: canvas");
+    // The recording plays and seeks on its own clock, from its first page at 460 to its own end.
+    expect(await page.locator("#scrubber").getAttribute("max")).toBe("1400");
+    await page.locator("#scrubber").fill("600");
+    await expect.poll(status).toBe("Ready to place order");
+    await page.locator("#scrubber").fill("1350");
+    await expect.poll(status).toBe("Checkout unavailable — please try again");
+    await page.locator("#scrubber").fill("600");
+    await expect.poll(status).toBe("Ready to place order");
+    // Everything that jumps to a run time is off, even for a click that gets through.
+    const jumps = page.locator(
+      "#go-failure, [data-step], [data-step-action], .event, #reviewer button"
+    );
+    expect(await jumps.count()).toBeGreaterThan(10);
+    await jumps.evaluateAll((buttons) =>
+      (buttons as HTMLButtonElement[]).forEach((button) => {
+        if (!button.disabled) throw new Error(`Enabled: ${button.textContent}`);
+        button.disabled = false;
+        button.click();
+      })
+    );
+    expect(await time()).toBe("600");
+    expect(await status()).toBe("Ready to place order");
+    // Steps and events are listed in full, none of them as the current one.
+    expect(await page.locator("[data-step]").count()).toBeGreaterThan(0);
+    expect(await page.locator(".event[hidden], .future, .current").count()).toBe(0);
+    // To its last frame, which arrived at 1050 and is placed at 1400.
+    await page.locator("#play").click();
+    await expect.poll(time).toBe("1400");
+    await expect.poll(status).toBe("Later page state");
+  } finally {
+    await browser.close();
+  }
+}, 20000);
 
 it("isolates symlink artifacts and corrupt replay blocks without changing the result", async () => {
   const root = await fixture();

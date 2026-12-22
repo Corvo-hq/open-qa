@@ -4,7 +4,7 @@ import { modelAccessLabel } from "@corvo/qa-inspect";
 import { ScreenshotMaskWarning } from "./screenshot-mask-warning";
 import { QA_STATUS } from "@corvo/qa-inspect/vocabulary";
 import type { RunDetail } from "./run-types";
-function Shot({
+export function Shot({
   src,
   label,
   recorded,

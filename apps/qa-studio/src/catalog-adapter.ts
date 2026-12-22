@@ -333,7 +333,8 @@ export class CatalogAdapter {
             continue;
           }
           try {
-            const { run, result } = await reader.readMetadata(entry.name);
+            const { run, result, exploration, mode } = await reader.readMetadata(entry.name);
+            if (exploration || mode === "explore") continue;
             if (!run.flow || run.flow.length > 4096) throw new Error("Invalid flow key");
             const id = identifier(run.flow);
             let flow = flows.find((flow) => flow.id === id);

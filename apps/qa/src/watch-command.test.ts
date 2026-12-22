@@ -191,3 +191,29 @@ it("keeps remote watch stdout free of credentials and proxies frames through aut
   expect(url.hostname).toBe("127.0.0.1");
   expect(url.search + url.hash).toBe("");
 });
+
+it("drains a finished exploration without waiting for a flow verdict", async () => {
+  const output = vi.fn();
+  const store = {
+    getRun: async () =>
+      ({
+        exploration: { stop: "steps", finishedAt: 10 },
+        eventIndex: { lastSeq: 1 },
+      }) as FileRun,
+    readEvents: async () => [event(1)],
+  };
+  expect(
+    await watchCommand(
+      "run-1",
+      {},
+      {
+        store,
+        output,
+        wait: async () => {
+          throw new Error("Polled a finished exploration");
+        },
+      }
+    )
+  ).toBe(0);
+  expect(output).toHaveBeenCalledWith(JSON.stringify(event(1)));
+});
