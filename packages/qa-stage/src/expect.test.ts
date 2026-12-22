@@ -1,3 +1,4 @@
+import sharp from "sharp";
 import { createServer, type Server } from "node:http";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -93,6 +94,12 @@ beforeEach(async () => {
       );
       return;
     }
+    if (path === "/hook-storage") {
+      res.end(
+        '<body style="margin:0;color:red;background:white;font:20px/32px monospace"><div>Signed in. Session hook-session-7f3c9a</div><div id="device"></div><script>document.getElementById("device").textContent="Device "+localStorage.getItem("device")</script>'
+      );
+      return;
+    }
     if (path === "/private") {
       res.end(`<script>
         document.cookie='dynamic=dynamic-private-cookie';localStorage.setItem('dynamic','dynamic-private-storage');
@@ -130,7 +137,7 @@ beforeEach(async () => {
         // Match the other browser fixtures: cold Chromium startup can exceed a
         // second on shared runners. The hanging HTTP check uses a separate config.
         timeoutMs: 5000,
-        permissions: { alice: ["web_goto", "step_done", "web_open_window"] },
+        permissions: { alice: ["web_goto", "step_done", "web_open_window", "view_text"] },
       },
     }),
     {
@@ -544,4 +551,48 @@ it("skips unrequested offscreen lazy images and identifies relative HTTP URLs", 
     reason: expect.stringContaining("url must be an absolute HTTP(S) URL"),
     evidence: { invalid: true },
   });
+});
+
+it("masks hook storage in MCP view_text without hiding an ordinary device ID in the image", async () => {
+  const sid = "hook-session-7f3c9a",
+    device = "hook-local-value-1";
+  expect((await control("/redactions", { values: [sid, device] })).status).toBe(200);
+  await open({
+    url: origin + "/hook-storage",
+    storageState: {
+      cookies: [
+        {
+          name: "sid",
+          value: sid,
+          domain: "127.0.0.1",
+          path: "/",
+          expires: -1,
+          httpOnly: true,
+          secure: false,
+          sameSite: "Lax",
+        },
+      ],
+      origins: [{ origin, localStorage: [{ name: "device", value: device }] }],
+    },
+  });
+  await start();
+  const response = await tool("view_text", { view: "web" });
+  expect(response.data.text).toBe("Signed in. Session ***\nDevice ***");
+  const action = stage.log
+    .after(0)
+    .find((event) => event.kind === "action" && event.tool === "view_text");
+  if (action?.kind !== "action" || !action.shot) throw new Error("Missing view_text screenshot");
+  expect(action.shotMasked).toBe(true);
+  const image = await readFile(join(dir, action.shot));
+  for (const [top, visible] of [
+    [0, false],
+    [32, true],
+  ] as const) {
+    const pixels = await sharp(image)
+      .extract({ left: 0, top, width: 600, height: 32 })
+      .removeAlpha()
+      .raw()
+      .toBuffer();
+    expect(pixels.some((red, i) => i % 3 === 0 && red > pixels[i + 1]!)).toBe(visible);
+  }
 });

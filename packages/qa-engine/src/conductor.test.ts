@@ -373,6 +373,36 @@ it.each(["failed", "inconclusive"] as const)(
     expect(f.runtime.starts).toHaveLength(verdict === "failed" ? 2 : 1);
   }
 );
+it("preserves each action image's own verification in persisted evidence", async () => {
+  const f = setup({
+    turns: [tool, done],
+    onToolCall: async (call) => {
+      f.stages[0]!.append({
+        kind: "action",
+        by: "agent",
+        actor: "visitor",
+        step: "open",
+        tool: call.tool,
+        args: call.args,
+        ok: true,
+        ms: 0,
+        beforeShot: "shots/before.png",
+        beforeShotMasked: false,
+        shot: "shots/after.png",
+        shotMasked: true,
+      });
+      return { ok: true, data: {}, ms: 0 };
+    },
+  });
+  const result = await runFlow(f.plan, f.deps);
+  expect(f.store.getRun(result.runId)?.result?.evidence).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ path: "stage/shots/before.png", shotMasked: false }),
+      expect.objectContaining({ path: "stage/shots/after.png", shotMasked: true }),
+    ])
+  );
+});
+
 it("starts the stage step before handing the turn to the agent", async () => {
   const f = setup({
     onToolCall: async (call) => {

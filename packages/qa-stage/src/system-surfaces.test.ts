@@ -40,7 +40,12 @@ it("accepts parsed SELECTs and rejects every DB operation on prod", async () => 
   expect(query).not.toHaveBeenCalled();
 });
 it("keeps complete results in redacted events and gives agents only 20 rows", async () => {
-  const rows = Array.from({ length: 25 }, (_, n) => ({ n, token: "hidden" }));
+  const rows = Array.from({ length: 25 }, (_, n) => ({
+    n,
+    token: "hidden",
+    password_digest: "fake digest",
+    session_key: "fake session",
+  }));
   const surface = dbSurface("staging", async () => rows);
   const events: ActorEventInput[] = [];
   const gateway = new ToolGateway({
@@ -60,9 +65,15 @@ it("keeps complete results in redacted events and gives agents only 20 rows", as
     { sql: "SELECT * FROM t" }
   );
   expect(result).toMatchObject({ ok: true, data: { truncated: true, total: 25 } });
-  if (result.ok) expect(result.data.rows).toHaveLength(20);
+  const safeRows = rows.map(({ n }) => ({
+    n,
+    token: "***",
+    password_digest: "***",
+    session_key: "***",
+  }));
+  if (result.ok) expect(result.data.rows).toEqual(safeRows.slice(0, 20));
   expect(events[0]).toMatchObject({
-    data: { rows: rows.map((row) => ({ ...row, token: "***" })) },
+    data: { rows: safeRows },
   });
   expect(
     (

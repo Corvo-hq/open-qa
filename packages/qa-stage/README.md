@@ -420,9 +420,120 @@ messages or a full queue replace diagnostic text with a fixed omission message;
 stop and export wait for pending diagnostics. Fresh storage reads protect newly
 rotated secrets; a cached state alone is insufficient. Console/page-error events
 receive their sequence and receipt time after this read, so they can appear after
-network diagnostics received later. General input masking is disabled;
-screenshots and arbitrary page content can still contain sensitive input, as
-described in the QA manual.
+network diagnostics received later. rrweb masks form values and blocks marked
+subtrees, including configured CSS selectors. The recording format is unchanged.
+
+### Screenshot privacy
+
+Set `sensitiveSelectors` on a target in the project configuration (or on the
+standalone stage's `page` configuration). Each entry is a CSS selector. For
+example, this masks a custom account widget by its accessible label and a
+second region by its application-specific attribute:
+
+```yaml
+targets:
+  staging:
+    url: https://example.test
+    allow: [example.test]
+    sensitiveSelectors:
+      - '[aria-label="Account number"]'
+      - "[data-private-summary]"
+```
+
+Built-in Chromium captures cover inputs (including revealed passwords),
+textareas, selects, editable content, `[data-open-qa-redact]`, configured
+subtrees and whole iframe rectangles. Chromium supplies DOM text and layout
+bounds; literal secret matching runs inside the stage, including text split
+over inline elements. The stage paints the returned PNG in memory before
+writing it, resizing it, making a crop or sending it to a model or live viewer.
+rrweb masks form values, blocks editable/marked/configured subtrees and
+redacts registered values in serialized content. Same-origin frames can still
+be reconstructed in rrweb. Screenshot capture covers the whole frame,
+including cross-origin content. Neither format performs OCR.
+
+Action events carry optional `beforeShotMasked` and `shotMasked` values.
+Crops carry `cropMasked`. True means the DOM policy was applied. Missing
+metadata denotes an older capture or an adapter with unknown coverage.
+Visible raster media (including CSS images) or inline SVG yields unverified status. Mark
+its container to cover it. If paint effects cannot be bounded, or the layout
+changes twice during capture, the stage retains the actual image and reports
+unverified coverage. Successful scans supply sensitive bounds. A failed scan or selector lookup triggers capture with the available Playwright locator masks. The image can still
+contain sensitive pixels. A capture error produces missing evidence. Pixel
+replay checks the document, viewport, mask coverage at the target and the recorded crop. Motion elsewhere can continue.
+
+Masking every form control also hides ordinary search text, checkbox/radio
+state and input buttons from judges. Pixel replay cannot verify a covered
+control, and rrweb-based typing labels cannot confirm its ordinary text.
+Use semantic actions and assertions for those controls. Both formats match
+registered literals; rrweb checks individual serialized strings. An inline
+element can split a secret across strings in a recording even though screenshot
+masking matches the joined text. Mark the enclosing element for both formats.
+Screenshot matching removes whitespace, zero-width separators and soft hyphens
+from each layout run and registered value. Values shorter than three characters after normalization are skipped.
+Three-character values are trimmed before literal comparison. A match found only
+after removing separators is masked and leaves coverage unverified. Configured
+secrets supplied to the stage enter the registry before cookies and local storage.
+**Verified** means the stage found and covered text matching the registered values
+under this policy within the supported DOM capture area. Sensitive data outside
+these rules can remain visible in a verified screenshot. Use `sensitiveSelectors`
+for application-specific elements, particularly readable secrets under ordinary keys.
+
+The stage reads cookies (including HttpOnly) and localStorage from each current
+frame before and after capture. It first requests Chromium's DOM storage by
+partitioned storage key, then falls back to the frame API. A frame denied
+storage with `SecurityError` contributes no entries. Other read failures leave
+coverage unverified. Previously registered values survive navigation. A login
+origin that stores a token and leaves before a read can be missed. sessionStorage
+and IndexedDB are outside the registry. Use `sensitiveSelectors` on elements that display values from these sources.
+
+Text evidence redacts stored values broadly, including ordinary setup-hook values.
+Screenshots keep ordinary application data visible so `web.visual` can detect
+incorrect usernames, product codes and order IDs even when the page stores and
+displays the same incorrect value. Opaque tokens under ordinary field or cookie
+names are not automatically masked. Use `sensitiveSelectors` on the elements
+that display them.
+
+Explicitly configured stage secrets qualify directly. Cookies and localStorage
+from setup hooks and live frames use the same pixel rules. Browser storage
+strings of at least eight characters are examined in raw, percent-decoded,
+unquoted and serialized JSON forms.
+
+| Input | Registered values |
+| --- | --- |
+| Credential name | Its leaves, including descendants. `session` qualifies its own scalar only. A `{name,value}` pair uses `name` to classify `value`. |
+| Recognized names | Case insensitive. Suffixes include token(s), cookie(s), password(s), secret(s), credential(s), JWT, authorization, authentication, storageState, apiKey(s), privateKey, accessKey, signingKey, encryptionKey, seedPhrase, passphrase, passcode and sessionId. Compound names accept hyphens and underscores. Exact names include session, auth, oauth, pwd, otp, sid and bearer. |
+| Credential-shaped scalar | Compact JWTs and Bearer tokens. At 24 characters or more, known `ya29.`, `v4.local.` and numeric bot-token prefixes accept base64url payloads (dot-separated segments for the first two). |
+| URLs and paths | Browser-storage scalars starting with HTTP(S) or a slash are skipped, including decoded forms. An explicitly configured secret still qualifies. |
+| Ordinary data | Shopping cart values, conference sessions and values under generic key/queryKey/sortKey fields qualify only if their own content or another ancestor meets a rule above. |
+
+Verified coverage excludes host-only secrets and lease credentials
+unless their values are independently registered in the stage. The scan prioritizes registry
+order and reports incomplete coverage when its text or comparison budget runs
+out. Multi-column text matches cover the container and remain unverified.
+Failed scans may leave registered text visible. A background propagated from a
+zero-height body and text painted by `::first-letter` may be missed even in a
+verified image. Mark the enclosing visible element when using those styles.
+Motion between samples can exceed the rectangle joining their positions.
+Pseudo-elements are invalid sensitivity targets. Mark their originating element.
+CTRF PNG attachments expose `extra.openQa.shotMasked`. The artifact API includes
+`X-Open-QA-Shot-Masked` and the status in the downloaded PNG filename. Legacy
+images and derived PNGs without their own verification are labeled unverified.
+
+After upgrading, review and approve new visual baselines because both the
+mask geometry and the pixels of matching text can change. Visual mask entries
+use CSS syntax. Capture status is recorded independently of the comparison.
+
+Local headless Chromium timings at 1280 × 720 (milliseconds, 30 alternating
+samples per mode after five warm-ups):
+
+| DOM rows | CSS selectors | Plain p50 / p95 | Masked p50 / p95 |
+| ---: | ---: | ---: | ---: |
+| 250 | 0 | 33.4 / 43.6 | 49.8 / 60.0 |
+| 250 | 2 | 33.6 / 42.9 | 50.6 / 67.8 |
+| 3000 | 0 | 32.9 / 40.5 | 89.8 / 105.3 |
+| 3000 | 2 | 32.9 / 41.9 | 126.8 / 179.7 |
+
+Reproduce with `pnpm --filter @corvo/qa-stage exec tsx scripts/measure-screenshot-mask.mts`.
 
 Run the workspace suite with `pnpm --filter @corvo/qa-stage test`. Browser tests
 cover navigation snapshots, intermediate mouse positions and clicks, input,

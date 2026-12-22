@@ -94,8 +94,13 @@ function commandIdentity(command: ReplayCommand, includeArgs = true): string {
     target?.layer === "semantic" && ((target.role && target.name) || target.label)
       ? { layer: target.layer, role: target.role, name: target.name, label: target.label }
       : target?.layer === "pixel"
-        ? { ...target, crop: undefined, end: target.end && { ...target.end, crop: undefined } }
-        : target;
+        ? {
+            ...target,
+            crop: undefined,
+            cropMasked: undefined,
+            end: target.end && { ...target.end, crop: undefined, cropMasked: undefined },
+          }
+        : target && { ...target, crop: undefined, cropMasked: undefined };
   const canonical = (value: unknown): unknown =>
     Array.isArray(value)
       ? value.map(canonical)

@@ -18,7 +18,11 @@ function loadRecorder() {
   return recorder;
 }
 export const recorderVersion = () => loadRecorder().version;
-export function recordingScript(binding: string, control: string) {
+export function recordingScript(
+  binding: string,
+  control: string,
+  sensitiveSelectors: readonly string[] = []
+) {
   return `(() => {
     if (!/^https?:$/.test(location.protocol) || window !== window.top || window[${JSON.stringify(control)}]) return;
     ${loadRecorder().script}
@@ -34,6 +38,9 @@ export function recordingScript(binding: string, control: string) {
     const start = () => starting ??= (async () => {
       documentId = await bridge({ kind: 'begin', browserTime: Date.now(), url: document.baseURI });
       if (!documentId) { starting = undefined; return; }
+      const blocked = ${JSON.stringify(["[data-open-qa-redact]", "[contenteditable]", ...sensitiveSelectors].join(", "))};
+      // Validate before starting a recording with an unusable privacy policy.
+      document.querySelector(blocked);
       stop = rrwebRecord.record({
         emit: event => {
           // Unlike DOM/CSS snapshots, rrweb leaves FontFace URLs relative.
@@ -46,7 +53,7 @@ export function recordingScript(binding: string, control: string) {
           }
           batch.push(event); if (batch.length >= 100) void flush();
         },
-        checkoutEveryNms: 10000, maskAllInputs: false,
+        checkoutEveryNms: 10000, maskAllInputs: true, blockSelector: blocked,
         recordCanvas: false, recordCrossOriginIframes: false,
         collectFonts: true, inlineStylesheet: true,
         sampling: { mousemove: 20, mouseInteraction: true }

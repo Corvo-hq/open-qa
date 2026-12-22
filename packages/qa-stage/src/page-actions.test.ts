@@ -224,3 +224,22 @@ it("classifies a browser closed during a locator wait without raw error content"
     error: { code: "browser_closed", message: "Browser view closed" },
   });
 });
+
+it.each([
+  "[",
+  ".x::before",
+  ":is(.acct::before)",
+  ".a\\",
+  "a:first-letter",
+  '[data-testid="balance',
+  "[data-testid=balance] /* balance",
+  ":not(:not([data-testid=balance])",
+])("rejects invalid target selector %s before navigation", async (selector) => {
+  pages.config.sensitiveSelectors = [selector, ".acct"];
+  await expect(
+    pages.open(
+      { actor: "alice", view: "invalid", type: "page", url: origin },
+      { emit: new FakeStage().append, signal: actionController.signal }
+    )
+  ).rejects.toThrow("Invalid sensitiveSelectors entry at index 0");
+});

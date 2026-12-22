@@ -321,6 +321,15 @@ export class RunAdapter {
       const flow = stored.exploration
         ? null
         : await runFlow(this.root, run.flow, executionSnapshot).catch(() => null);
+      const findingActions = new Map(
+        stored.exploration
+          ? p.events.flatMap((event) =>
+              event.kind === "action" && event.tool === "report_finding"
+                ? [[event.seq, event] as const]
+                : []
+            )
+          : []
+      );
       // Without a readable recording there is nothing to show, so nothing to verify.
       let scanned = { inactivity: inactivityRanges(p.events), visible: new Set<number>() };
       const alignment = runAlignment(p.events);
@@ -434,24 +443,26 @@ export class RunAdapter {
           ...(stored.exploration && {
             exploration: {
               stop: stored.exploration.stop,
-              findings: stored.findings.flatMap((f) =>
-                f?.replay
-                  ? [
-                      {
-                        seq: f.eventSeqs.at(-1)!,
-                        title: text(f.title ?? f.description),
-                        category: f.category,
-                        severity: f.severity,
-                        reproductionSteps: (f.reproductionSteps ?? []).map(text),
-                        expected: text(f.expected ?? ""),
-                        description: text(f.description),
-                        replay: f.replay,
-                        view: f.replay.view,
-                        hasShot: f.shots.length > 0,
-                      },
-                    ]
-                  : []
-              ),
+              findings: stored.findings.flatMap((f) => {
+                if (!f?.replay) return [];
+                const seq = f.eventSeqs.at(-1)!;
+                const action = findingActions.get(seq);
+                return [
+                  {
+                    seq,
+                    title: text(f.title ?? f.description),
+                    category: f.category,
+                    severity: f.severity,
+                    reproductionSteps: (f.reproductionSteps ?? []).map(text),
+                    expected: text(f.expected ?? ""),
+                    description: text(f.description),
+                    replay: f.replay,
+                    view: f.replay.view,
+                    hasShot: f.shots.length > 0,
+                    shotMasked: action?.shot === f.shots[0] ? action?.shotMasked : undefined,
+                  },
+                ];
+              }),
             },
           }),
           reason: p.reason ? text(p.reason) : null,

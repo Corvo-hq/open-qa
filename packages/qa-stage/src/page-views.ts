@@ -1,8 +1,11 @@
+import { readFrameStorage } from "./frame-storage";
+import { maskedScreenshot, setScreenshotPolicy, validMaskSelector } from "./screenshot-mask";
+import { pixelStateSecrets } from "./pixel-state-secrets";
 import { BrowserPool, type BrowserLease, type BrowserCloseReason } from "./browser-pool";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { devices, type Browser, type BrowserContext, type Page } from "playwright";
+import { devices, type Browser, type BrowserContext, type CDPSession, type Page } from "playwright";
 import sharp from "sharp";
 import type { ViewObservation } from "./surface-adapter";
 import { unsupportedWebStorage, observedWebDeviceSchema } from "@corvo/qa-engine/protocol";
@@ -63,7 +66,10 @@ export interface PageView {
 export interface PageViewLifecycle {
   prepare(
     entry: PageView,
-    storage?: { cookies: { value: string }[]; origins: { localStorage: { value: string }[] }[] }
+    storage?: {
+      cookies: { name: string; value: string }[];
+      origins: { localStorage: { name: string; value: string }[] }[];
+    }
   ): Promise<void>;
   closing(view: string): Promise<void>;
 }
@@ -91,12 +97,16 @@ export class PageViews implements ViewDriver {
   );
   private readonly launches = new Set<Promise<unknown>>();
   private readonly steps = new Map<string, string>();
+  private readonly pixelValues = new Set<string>();
   private readonly stateValues = new Set<string>();
   private droppedViews = 0;
   private stopped = false;
   private renderedUrl?: string;
   addRedactions(values: readonly string[]) {
     for (const value of values) if (value) this.stateValues.add(value);
+  }
+  addPixelSecrets(values: readonly string[]) {
+    for (const value of values) if (value) this.pixelValues.add(value);
   }
   setRenderedOrigin(origin: string) {
     this.renderedUrl = new URL(RENDERED_PATH, origin).href;
@@ -162,11 +172,26 @@ export class PageViews implements ViewDriver {
     };
   }
   rememberState(state: Awaited<ReturnType<BrowserContext["storageState"]>>) {
+    this.rememberPixelEntries(state.cookies);
+    for (const origin of state.origins) this.rememberPixelEntries(origin.localStorage);
     for (const cookie of state.cookies)
       for (const value of browserStateSecrets(cookie.value)) this.stateValues.add(value);
     for (const origin of state.origins)
       for (const item of origin.localStorage)
         for (const value of browserStateSecrets(item.value)) this.stateValues.add(value);
+  }
+  private rememberPixelEntries(entries: { name: string; value: string }[]) {
+    for (const item of entries) this.addPixelSecrets(pixelStateSecrets(item.name, item.value));
+  }
+  private async refreshPixelValues(page: Page, session: CDPSession, signal?: AbortSignal) {
+    const reads = await Promise.allSettled([
+      page
+        .context()
+        .cookies()
+        .then((cookies) => this.rememberPixelEntries(cookies)),
+      readFrameStorage(page, session, (entries) => this.rememberPixelEntries(entries), signal),
+    ]);
+    if (reads.some((read) => read.status === "rejected")) throw new Error("Storage unavailable");
   }
   redactEvidence(
     value: JsonObject[string],
@@ -317,6 +342,21 @@ export class PageViews implements ViewDriver {
       context.setDefaultTimeout(this.config.timeoutMs);
       context.setDefaultNavigationTimeout(this.config.timeoutMs);
       const page = await context.newPage();
+      for (const [index, selector] of (this.config.sensitiveSelectors ?? []).entries()) {
+        // Validate against Chromium before loading the app or installing rrweb.
+        if (!(await validMaskSelector(page, selector)))
+          throw new StageError(
+            400,
+            "invalid_sensitive_selector",
+            `Invalid sensitiveSelectors entry at index ${index}`
+          );
+      }
+      setScreenshotPolicy(
+        page,
+        this.pixelValues,
+        this.config.sensitiveSelectors ?? [],
+        (session, signal) => this.refreshPixelValues(page, session, signal)
+      );
       const diagnostics = new PageDiagnostics(page, this.steps.get(request.actor));
       const callbackOrigin = owner?.popup?.callbackOrigin;
       if (callbackOrigin)
@@ -581,7 +621,10 @@ export class PageViews implements ViewDriver {
   async observe(view: string, context: ToolContext): Promise<ViewObservation> {
     const page = this.entry(view, context.actor).page;
     const fingerprint = await this.snapshot(view, context);
-    const buffer = await page.screenshot({ type: "png", signal: context.signal });
+    const { buffer, masked } = await maskedScreenshot(page, {
+      type: "png",
+      signal: context.signal,
+    });
     const shot = `shots/${randomUUID()}.png`;
     await mkdir(join(this.dir, "shots"), { recursive: true });
     await writeFile(join(this.dir, shot), buffer);
@@ -590,6 +633,7 @@ export class PageViews implements ViewDriver {
     );
     return {
       shot,
+      shotMasked: masked,
       fingerprint,
       thumbnail,
       pixels: buffer,

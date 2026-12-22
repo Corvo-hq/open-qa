@@ -236,7 +236,7 @@ it("exports one execution per trial with its retry and preserves both repeat inv
       specVersion: "0.3.0",
       extra: {
         openQa: {
-          schemaVersion: 2,
+          schemaVersion: 3,
           trials: [
             expect.objectContaining({
               group: expect.objectContaining({ groupId: recovered.group.groupId }),

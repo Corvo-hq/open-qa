@@ -4,7 +4,10 @@ import { expect, it, vi } from "vitest";
 import { startScreenProxy } from "./screen-proxy";
 
 it("requires a same-origin browser session, rejects cross-site bootstrap and removes access on close", async () => {
-  const frames = vi.fn(async () => [{ view: "alice.web", png: "fake-png" }]);
+  const frames = vi.fn(async () => [
+    { view: "alice.web", png: "fake-png" },
+    { view: "bob.web", png: "safe-png", masked: true },
+  ]);
   const proxy = await startScreenProxy(frames);
   const url = new URL(proxy.url);
   try {
@@ -32,7 +35,13 @@ it("requires a same-origin browser session, rejects cross-site bootstrap and rem
       const context = await browser.newContext();
       const page = await context.newPage();
       await page.goto(proxy.url);
-      await expect.poll(() => page.locator("h2").textContent()).toBe("alice.web");
+      await expect.poll(() => page.locator("h2").first().textContent()).toBe("alice.web");
+      expect(await page.locator("section").first().textContent()).toContain(
+        "Screenshot masking unverified"
+      );
+      expect(await page.locator("section").last().textContent()).not.toContain(
+        "Screenshot masking unverified"
+      );
       expect(await page.evaluate(() => document.cookie)).toBe("");
       const cookies = await context.cookies();
       expect(cookies).toMatchObject([{ httpOnly: true, sameSite: "Strict" }]);

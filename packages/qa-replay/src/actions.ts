@@ -56,6 +56,8 @@ export interface ReplayAction {
   ok: boolean;
   before: boolean;
   after: boolean;
+  beforeShotMasked?: boolean;
+  shotMasked?: boolean;
   changed: boolean | null;
 }
 
@@ -305,6 +307,8 @@ export function replayActions(
       ok: event.ok,
       before: !!event.beforeShot,
       after: !!event.shot,
+      beforeShotMasked: event.beforeShotMasked,
+      shotMasked: event.shotMasked,
       changed: event.changed ?? null,
     });
   }

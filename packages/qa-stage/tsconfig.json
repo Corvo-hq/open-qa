@@ -5,5 +5,11 @@
     "types": ["node"],
     "noEmit": true
   },
-  "include": ["src/**/*.ts", "vitest.config.ts", "scripts/**/*.ts", "scripts/measure-isolation.mts"]
+  "include": [
+    "src/**/*.ts",
+    "vitest.config.ts",
+    "scripts/**/*.ts",
+    "scripts/measure-isolation.mts",
+    "scripts/measure-screenshot-mask.mts"
+  ]
 }

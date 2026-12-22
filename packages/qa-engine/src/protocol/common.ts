@@ -87,12 +87,16 @@ export const toolResultSchema = z.discriminatedUnion("ok", [
     ms: millisecondsSchema,
     changed: z.boolean().optional(),
     shot: idSchema.optional(),
+    shotMasked: z.boolean().optional(),
+    imageMasked: z.boolean().optional(),
   }),
   z.strictObject({
     ok: z.literal(false),
     error: z.strictObject({ code: idSchema, message: z.string() }),
     ms: millisecondsSchema,
     shot: idSchema.optional(),
+    shotMasked: z.boolean().optional(),
+    imageMasked: z.boolean().optional(),
   }),
 ]);
 export type ToolResult = z.infer<typeof toolResultSchema>;
@@ -102,6 +106,7 @@ export const actionTargetSchema = z.discriminatedUnion("layer", [
   z.strictObject({
     layer: z.literal("semantic"),
     crop: idSchema.max(1024).optional(),
+    cropMasked: z.boolean().optional(),
     ref: idSchema.optional(),
     role: z.string().optional(),
     name: z.string().optional(),
@@ -124,11 +129,13 @@ export const actionTargetSchema = z.discriminatedUnion("layer", [
       .strictObject({ x: z.number().finite().nonnegative(), y: z.number().finite().nonnegative() })
       .optional(),
     crop: idSchema.max(1024).optional(),
+    cropMasked: z.boolean().optional(),
     end: z
       .strictObject({
         x: z.number().finite().nonnegative(),
         y: z.number().finite().nonnegative(),
         crop: idSchema.max(1024),
+        cropMasked: z.boolean().optional(),
       })
       .optional(),
     path: z

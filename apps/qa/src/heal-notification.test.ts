@@ -41,6 +41,8 @@ it("attaches before/after screenshots, masks notification text and suppresses me
           cache: "pending" as const,
           beforeShot: "shots/one.png",
           shot: "shots/one.png",
+          beforeShotMasked: true,
+          shotMasked: true,
         },
       ],
       channel: "123456",
@@ -64,9 +66,18 @@ it("attaches before/after screenshots, masks notification text and suppresses me
     await expect(
       notifyHeals({ ...options, scan: { ...options.scan, status: "secret-leak" } })
     ).rejects.toThrow(/blocked/);
+    await notifyHeals({
+      ...options,
+      events: [{ ...options.events[0]!, shotMasked: false, beforeShotMasked: undefined }],
+    });
+    const withheld = send.mock.calls[1]![1]!.body as FormData;
+    expect([...withheld.keys()]).toEqual(["payload_json"]);
+    expect(JSON.parse(String(withheld.get("payload_json"))).content).toMatch(
+      /before: Screenshot masking unverified.*\nafter: Screenshot masking unverified/
+    );
     await writeFile(join(root, "runs", "one", "stage", "shots", "one.png"), "modified");
     await expect(notifyHeals(options)).rejects.toThrow(/changed after scanning/);
-    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledTimes(2);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

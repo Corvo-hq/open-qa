@@ -18,6 +18,7 @@ export type RunDetail = {
       view: string;
       replay: { from: number; to: number };
       hasShot?: boolean;
+      shotMasked?: boolean;
     }>;
   };
   acceptance?: ReturnType<typeof summarizeAcceptance>;

@@ -43,6 +43,7 @@ export function ExploreFindings({
               src={`/api/projects/${projectId}/runs/${runId}/shot?seq=${f.seq}&side=after`}
               recorded
               label="Finding screenshot"
+              masked={f.shotMasked}
             />
           )}
           <a

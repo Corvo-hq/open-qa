@@ -21,6 +21,7 @@ export const screenFramesSchema = z
   .array(
     z.strictObject({
       view: z.string().max(128),
+      masked: z.boolean().optional(),
       png: z.string().max(2 * 1_048_576),
     })
   )

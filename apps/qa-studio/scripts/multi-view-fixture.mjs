@@ -243,7 +243,7 @@ export async function multiViewFixture(root, id = "multi", extras = {}) {
           args: {},
           ok: true,
           ms: 0,
-          ...(extras.fifth && { shot: "shots/after.png" }),
+          ...(extras.fifth && { shot: "shots/after.png", ...(d.actor !== "carol" && { shotMasked: d.actor === "alice" }) }),
           target:
             d.actor === "bob"
               ? {

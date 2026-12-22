@@ -302,7 +302,7 @@ imports of IndexedDB or sessionStorage are blocked.
    A missing baseline fails the check and publishes an actual PNG and JSON
    candidate. The JSON records the exact `repositoryPath`, `key`, `actualSha256`,
    `attemptId`, masks and threshold.
-2. Review the candidate and its contents. In the consumer repository's QA
+2. Check the candidate JSON’s `shotMasked` before approval. If false or missing, inspect the image locally for visible secrets before committing it. In the consumer repository's QA
    directory (typically `.qa`), copy the actual PNG to
    `<repositoryPath>.png`. Add a sibling `<repositoryPath>.json` with
    `schemaVersion: 1`, the candidate's `key`, a positive integer `version`,

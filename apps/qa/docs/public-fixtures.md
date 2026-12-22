@@ -65,9 +65,8 @@ defaults are introduced.
 ## Artifact scope, access and retention
 
 Recording is an explicit flow decision: local-web sets `record: [rrweb]`, and
-`record: []` disables it. rrweb masks password controls and registered secrets;
-ordinary text, non-password inputs, public account identities and canvas pixels
-can remain visible. Use synthetic data even when masking is enabled. Screenshot
+`record: []` disables it. rrweb masks form values, configured sensitive regions and registered secrets.
+Ordinary text, public account identities and media can remain visible. Use synthetic data even when masking is enabled. Screenshot
 and video files require visual inspection; secret scanning has no OCR.
 
 Each example output root is private (`0700` on creation), with per-run events,
