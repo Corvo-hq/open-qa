@@ -107,7 +107,7 @@ export async function multiViewFixture(root, id = "multi", extras = {}) {
       const snapshots = [
         row(cp, 4, { href: "https://fixture.invalid/clock", width: 800, height: 460 }),
         row(cp + 1, 2, {
-          initialOffset: { top: 0, left: 0 },
+          initialOffset: { top: extras.pageScroll && chunk > 0 ? 100 : 0, left: 0 },
           node: {
             type: 0,
             id: 1,
@@ -121,7 +121,7 @@ export async function multiViewFixture(root, id = "multi", extras = {}) {
                     ),
                   ]),
                 ]),
-                element(6, "body", {}, [
+                element(6, "body", extras.pageScroll ? { style: "min-height:1000px" } : {}, [
                   element(7, "h1", {}, [text(8, d.view)]),
                   element(9, "p", {}, [text(10, "Run clock")]),
                   element(11, "output", { id: "clock" }, [text(12, String(cp))]),
@@ -170,6 +170,8 @@ export async function multiViewFixture(root, id = "multi", extras = {}) {
               positions: [{ x: 80 + (t % 2000) / 10, y: 160, id: 11, timeOffset: 0 }],
             })
           );
+        if (extras.pageScroll && t === d.start + 1000)
+          updates.push(row(t, 3, { source: 3, id: 1, x: 0, y: 120 }));
         if (t === d.start + 10050) updates.push(row(t, 3, { source: 3, id: 13, x: 0, y: 320 }));
       }
       for (const rows of [snapshots, updates]) {

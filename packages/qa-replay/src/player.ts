@@ -48,6 +48,13 @@ function viewActions(view: ReplayView): ReplayAction[] {
   }));
 }
 
+function setViewportSize(frame: HTMLElement, width: number, height: number) {
+  if (!(width > 0 && height > 0 && width <= 32768 && height <= 32768)) return false;
+  frame.style.width = width + "px";
+  frame.style.height = height + "px";
+  return true;
+}
+
 export class ViewPlayer {
   private player?: Replayer;
   private speed = 1;
@@ -153,8 +160,22 @@ export class ViewPlayer {
     this.firstTime = events[0].timestamp;
     this.lastTime = events[events.length - 1].timestamp;
     this.continuous = playing;
-    if (playing) this.player.play(offset);
-    else this.player.pause(offset);
+    // rrweb sets iframe dimension attributes on resize. The shadow host is
+    // a div, so give it a scrollport before rrweb restores the scroll offsets.
+    const frame = this.player.iframe;
+    const sizeDuringSeek = () =>
+      setViewportSize(
+        frame,
+        Number(frame.getAttribute("width")),
+        Number(frame.getAttribute("height"))
+      );
+    if (frame.hasAttribute("data-rrweb-surface")) this.player.on("resize", sizeDuringSeek);
+    try {
+      if (playing) this.player.play(offset);
+      else this.player.pause(offset);
+    } finally {
+      this.player.off("resize", sizeDuringSeek);
+    }
     const surface = this.root.querySelector("iframe, [data-rrweb-surface]");
     if (surface)
       this.frameSize.observe(surface, { attributes: true, attributeFilter: ["width", "height"] });
@@ -409,9 +430,7 @@ export class ViewPlayer {
         ? Math.max(this.seekTime, this.firstTime + this.player.getCurrentTime())
         : this.seekTime;
     const { width, height } = this.sizes.findLast((s) => s.t <= time) ?? this.view.viewport;
-    if (!(width > 0 && height > 0 && width <= 32768 && height <= 32768)) return;
-    frame.style.width = width + "px";
-    frame.style.height = height + "px";
+    if (!setViewportSize(frame, width, height)) return;
     const size = width + "x" + height;
     if (this.reportedSize !== size) {
       this.reportedSize = size;
