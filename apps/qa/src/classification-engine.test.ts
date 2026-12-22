@@ -1,5 +1,7 @@
+import { createServer } from "node:http";
+import { once } from "node:events";
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { rename, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -20,6 +22,7 @@ import { captureExecutionSnapshot } from "./execution-snapshot";
 import { ClassificationNotifier } from "./classification-notifier";
 
 it.each([
+  "budget-retry",
   "product-result",
   "all-pass",
   "cli-history",
@@ -29,7 +32,7 @@ it.each([
   "no-scope",
   "revision-mismatch",
 ])(
-  "uses remote-only history with fake E2B and preserves classification safeguards (%s)",
+  "uses scoped run history and attributes classification to the original attempt for local and remote runs (%s)",
   async (mode) => {
     const root = await mkdtemp(join(tmpdir(), "qa-remote-classification-"));
     try {
@@ -119,6 +122,14 @@ it.each([
       );
       await commit();
       const current = await git("rev-parse", "HEAD");
+      // Every classifier Git command needs both variables, including rev-parse,
+      // status and the scoped ls-tree/diff reader. PATH alone cannot find this repo.
+      if (mode === "product-result") {
+        await rename(join(root, ".git"), join(root, "cache-git"));
+        vi.stubEnv("GIT_DIR", join(root, "cache-git"));
+        vi.stubEnv("GIT_WORK_TREE", root);
+        await writeFile(join(root, "cache-git/info/exclude"), "cache-git/\n");
+      }
       const predictions = new Map<string, Classification>();
       const classifications: ClassificationStore = {
         saveClassification: async (id, prediction) => {
@@ -133,27 +144,29 @@ it.each([
         },
       };
       const failedExpect = mode !== "product-result";
-      const stage = Object.assign(
-        new FakeStage(undefined, [
+      const makeStage = () =>
+        Object.assign(
+          new FakeStage(undefined, [
+            {
+              passed: !failedExpect,
+              evidence: {},
+              ...(failedExpect && { reason: "Expected Hello; observed Internal server error" }),
+            },
+          ]),
           {
-            passed: !failedExpect,
-            evidence: {},
-            ...(failedExpect && { reason: "Expected Hello; observed Internal server error" }),
-          },
-        ]),
-        {
-          captureEvidence: async () => ({
-            views: [
-              {
-                view: "visitor.web",
-                text: "Internal server error",
-                truncated: false,
-                unavailable: false,
-              },
-            ],
-          }),
-        }
-      );
+            captureEvidence: async () => ({
+              views: [
+                {
+                  view: "visitor.web",
+                  text: "Internal server error",
+                  truncated: false,
+                  unavailable: false,
+                },
+              ],
+            }),
+          }
+        );
+      let stage = makeStage();
       const complete = vi.fn(
         async ({ input }: import("@corvo/qa-engine").IndependentModelRequest) => {
           const { steps } = input.evidence as unknown as ReviewEvidence;
@@ -257,6 +270,8 @@ it.each([
         notifier: new ClassificationNotifier({ send }, "infra"),
         classificationOwners: { flowOwner: "flow-owner", areaOwner: "feature-owner" },
       };
+      if (mode === "budget-retry")
+        return await verifyClassifierBudget(engineOptions, plan, () => (stage = makeStage()));
       const result =
         mode === "cli-history"
           ? await (async () => {
@@ -321,7 +336,129 @@ it.each([
       });
       expect(await git("status", "--porcelain")).toBe("");
     } finally {
+      vi.unstubAllEnvs();
       await rm(root, { recursive: true, force: true });
     }
   }
 );
+
+async function verifyClassifierBudget(
+  engineOptions: EngineOptions,
+  plan: ReturnType<typeof compile>,
+  connectStage: EngineOptions["connectStage"]
+) {
+  const key = "synthetic-classifier-budget-key";
+  let forwards = 0;
+  let queries = 0;
+  const server = createServer((req, res) => {
+    expect(req.headers.authorization).toBe("Bearer " + key);
+    if (req.url === "/v1/model/info") {
+      if (++queries > 1) {
+        res.writeHead(503).end();
+        return;
+      }
+      res.end(
+        JSON.stringify({
+          data: [
+            {
+              model_name: "gpt-5.4",
+              model_info: {
+                input_cost_per_token: 0.000004,
+                output_cost_per_token: 0.001,
+                cache_read_input_token_cost: 0,
+                cache_creation_input_token_cost: 0,
+              },
+            },
+          ],
+        })
+      );
+      return;
+    }
+    forwards++;
+    res.end(
+      JSON.stringify({
+        usage: { input_tokens: forwards === 1 ? 2000 : 250, output_tokens: forwards === 1 ? 2 : 0 },
+      })
+    );
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/v1`;
+  const budget = vi.fn();
+  const calls: { actor: string; token: string; status: number }[] = [];
+  const actor = engineOptions.runtime!;
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const persist = vi.fn(async () => {
+    throw new Error("synthetic write failure");
+  });
+  Object.assign(engineOptions.runStore!, { recordBudget: persist });
+  try {
+    const result = await createEngine({
+      ...engineOptions,
+      connectStage,
+      placement: "local-host",
+      modelAccess: "env",
+      credentials: undefined,
+      classifier: undefined,
+      model: "gpt-5.4",
+      modelCredentials: { mode: "env", env: { OPENAI_API_KEY: key, OPENAI_BASE_URL: base } },
+      budgetPrices: JSON.stringify([
+        {
+          provider: "openai",
+          model: "gpt-5.4",
+          max_input_tokens: 100000,
+          max_output_tokens: 8,
+          pricing: "gateway",
+        },
+      ]),
+      retries: 1,
+      onBudget: budget,
+      runtime: {
+        id: "codex",
+        async start(start, signal) {
+          if (start.access?.mode !== "env") throw new Error("Missing model access");
+          const env = start.access.env;
+          const response = await fetch(env.OPENAI_BASE_URL + "/responses", {
+            method: "POST",
+            headers: { authorization: "Bearer " + env.OPENAI_API_KEY },
+            body: JSON.stringify({ model: "gpt-5.4", input: [] }),
+            signal,
+          });
+          calls.push({ actor: start.actor, token: env.OPENAI_API_KEY, status: response.status });
+          if (!response.ok || start.actor === "classifier")
+            throw new Error("Synthetic classification unavailable");
+          return actor.start(start, signal);
+        },
+      },
+    }).run({ ...plan, budget: { usd: 0.01, enforcement: "hard" } });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("Configure max_image_tokens"));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("Could not persist"));
+    expect(persist).toHaveBeenCalledTimes(2);
+    expect(queries).toBe(1);
+    expect(result.runs.map((run) => run.errorReason)).toEqual(["budget", undefined]);
+    expect(result.runs.map((run) => run.verdict)).toEqual(["failed", "failed"]);
+    expect(calls.map(({ actor, status }) => [actor, status])).toEqual([
+      ["visitor", 200],
+      ["visitor", 200],
+      ["classifier", 402],
+      ["classifier", 200],
+    ]);
+    expect(calls[0].token).not.toBe(calls[1].token);
+    expect(calls[2].token).toBe(calls[0].token);
+    expect(calls[3].token).toBe(calls[1].token);
+    expect(budget.mock.calls).toEqual([
+      [
+        result.runs[0].runId,
+        { limitUsd: 0.01, spentUsd: 0.01, reservedUsd: 0, blockedRequests: 1 },
+      ],
+      [
+        result.runs[1].runId,
+        { limitUsd: 0.01, spentUsd: 0.002, reservedUsd: 0, blockedRequests: 0 },
+      ],
+    ]);
+  } finally {
+    warn.mockRestore();
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+}

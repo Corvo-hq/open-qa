@@ -6,7 +6,13 @@ import http from "node:http";
 
 export type Reply =
   | { kind: "message"; text: string }
-  | { kind: "call"; name: string; args: Record<string, unknown>; namespace?: string }
+  | {
+      kind: "call";
+      name: string;
+      args: Record<string, unknown>;
+      namespace?: string;
+      encryptedReasoning?: string;
+    }
   /** A freeform tool such as apply_patch or code mode's `exec`. */
   | { kind: "custom"; name: string; input: string; namespace?: string };
 
@@ -71,6 +77,19 @@ export async function startFakeResponses(
       res.end(
         sse([
           { type: "response.created", response: { id } },
+          ...(reply.kind === "call" && reply.encryptedReasoning
+            ? [
+                {
+                  type: "response.output_item.done",
+                  item: {
+                    type: "reasoning",
+                    id: "rs_fixture",
+                    summary: [],
+                    encrypted_content: reply.encryptedReasoning,
+                  },
+                },
+              ]
+            : []),
           { type: "response.output_item.done", item },
           {
             type: "response.completed",
