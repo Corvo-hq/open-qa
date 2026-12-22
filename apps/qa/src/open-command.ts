@@ -2,6 +2,7 @@ import { lstat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { FileRunStore } from "./adapters/file-run-store";
 import { hasCode, runDirectory } from "./adapters/local-files";
+import { artifactScanSchema } from "./artifact-scan";
 import { localCommand, type LocalCommand } from "./local-command";
 
 export async function openCommand(
@@ -27,6 +28,15 @@ export async function openCommand(
     path = report;
   } catch (error) {
     if (!hasCode(error, "ENOENT")) throw error;
+  }
+  // report.html is written before the scan is recorded, so a crash or scan error can leave an
+  // unscanned report behind. Fail closed like CTRF export; the run directory itself stays local.
+  if (path !== directory) {
+    const receipt = artifactScanSchema.safeParse(scan);
+    if (!receipt.success || receipt.data.status !== "passed")
+      throw new Error(
+        `Report opening blocked: artifact scan did not pass; inspect the run directory locally: ${directory}`
+      );
   }
   output(
     path === directory
