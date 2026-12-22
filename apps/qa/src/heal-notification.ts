@@ -30,11 +30,16 @@ export async function notifyHeals(options: {
   for (const event of options.events) {
     const form = new FormData();
     const attachments: { id: number; filename: string }[] = [];
-    for (const [label, path] of [
-      ["before", event.beforeShot],
-      ["after", event.shot],
-    ]) {
+    const warnings: string[] = [];
+    for (const [label, path, masked] of [
+      ["before", event.beforeShot, event.beforeShotMasked],
+      ["after", event.shot, event.shotMasked],
+    ] as const) {
       if (!path || !/^shots\/[a-zA-Z0-9_-]+\.png$/.test(path)) continue;
+      if (masked !== true) {
+        warnings.push(`${label}: Screenshot masking unverified. See the local report.`);
+        continue;
+      }
       const bytes = await artifacts.read(`runs/${options.runId}/stage/${path}`, 4 * 1024 * 1024);
       if (createHash("sha256").update(bytes).digest("hex") !== options.scan.files[`stage/${path}`])
         throw new Error("Heal screenshot changed after scanning");
@@ -52,7 +57,8 @@ export async function notifyHeals(options: {
       "payload_json",
       JSON.stringify({
         content: options.redactor.text(
-          `QA self-heal ${event.outcome}: ${event.step}\nRun: ${options.runId}\nMode: ${event.mode}; cache: ${event.cache}${event.cacheId ? `\nReview: ${event.cacheId}` : ""}`
+          `QA self-heal ${event.outcome}: ${event.step}\nRun: ${options.runId}\nMode: ${event.mode}; cache: ${event.cache}${event.cacheId ? `\nReview: ${event.cacheId}` : ""}` +
+            warnings.map((line) => "\n" + line).join("")
         ),
         allowed_mentions: { parse: [] },
         attachments,

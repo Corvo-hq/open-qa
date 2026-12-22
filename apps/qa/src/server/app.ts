@@ -394,12 +394,20 @@ export function createQaServer(options: QaServerOptions) {
   });
   api.get("/runs/:id/artifacts/*", async (c) => {
     const path = artifactPathSchema.parse(c.req.path.split("/artifacts/")[1]);
-    const data = await c.get("repository").artifact(serverIdSchema.parse(c.req.param("id")), path);
-    if (!data) return missing(c);
-    return new Response(data as Uint8Array<ArrayBuffer>, {
+    const artifact = await c
+      .get("repository")
+      .artifact(serverIdSchema.parse(c.req.param("id")), path);
+    if (!artifact) return missing(c);
+    return new Response(artifact.data as Uint8Array<ArrayBuffer>, {
       headers: {
+        ...(artifact.shotMasked !== undefined && {
+          "X-Open-QA-Shot-Masked": String(artifact.shotMasked),
+        }),
         "Content-Type": "application/octet-stream",
-        "Content-Disposition": "attachment",
+        "Content-Disposition":
+          artifact.shotMasked === undefined
+            ? "attachment"
+            : `attachment; filename="${path.split("/").at(-1)!.slice(0, -4)}-mask-${artifact.shotMasked ? "verified" : "unverified"}.png"`,
         "Content-Security-Policy": "sandbox; default-src 'none'",
         "Cache-Control": "private, no-store",
         "X-Content-Type-Options": "nosniff",

@@ -4,7 +4,7 @@ import {
   millisecondsSchema,
   resultEvidenceSchema,
   resultOutcome,
-  resultTraceSchema,
+  persistedResultTraceSchema,
   runUsageSchema,
   usageSchema,
   verdictSchema,
@@ -44,7 +44,7 @@ export const trialGroupSchema = z
   );
 
 export const trialReceiptSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("attempt-started"), trace: resultTraceSchema }),
+  z.strictObject({ kind: z.literal("attempt-started"), trace: persistedResultTraceSchema }),
   z.strictObject({
     kind: z.literal("attempt-finished"),
     attemptId: publicId,
@@ -151,7 +151,7 @@ function rate(outcomes: string[], comparable: boolean) {
 }
 
 export function summarizeTrial({ group, receipts }: TrialHistory) {
-  const attempts = new Map<number, z.infer<typeof resultTraceSchema>[]>();
+  const attempts = new Map<number, z.infer<typeof persistedResultTraceSchema>[]>();
   const results = new Map<string, Extract<TrialReceipt, { kind: "attempt-finished" }>>();
   const finals = new Map<number, Extract<TrialReceipt, { kind: "trial-finished" }>>();
   const classifier = new Map<string, Extract<TrialReceipt, { kind: "classifier-usage" }>>();

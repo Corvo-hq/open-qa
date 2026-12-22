@@ -542,8 +542,10 @@ try {
     (await thumbnails.filter({ hasText: "No screenshot yet" }).count()) === 1
   );
   check(
-    "five-view screenshots say they are not masked",
-    (await thumbnails.filter({ hasText: "not masked" }).count()) === 4
+    "five-view thumbnails warn only for unverified and legacy screenshots",
+    (await thumbnails.locator("[data-unmasked-screenshots]").count()) === 2 &&
+      (await page.locator('[data-view-preview="bob.web"] [data-unmasked-screenshots]').count()) === 1 &&
+      (await page.locator('[data-view-preview="carol.web"] [data-unmasked-screenshots]').count()) === 1
   );
   await page.getByRole("button", { name: "Show carol.web", exact: true }).click();
   await page.locator('iframe[title="carol.web recording"]').waitFor();

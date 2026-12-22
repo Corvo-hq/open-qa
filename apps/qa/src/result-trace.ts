@@ -71,7 +71,7 @@ export function buildResultTrace(input: {
   const { origin, config, suite, zone, cli, engine, node, dirty } = input.environment ?? {};
   const acceptance = acceptanceSnapshotSchema.safeParse(input.plan?.acceptance);
   return resultTraceSchema.parse({
-    schemaVersion: 1,
+    schemaVersion: 2,
     projectId: input.projectId,
     caseId: resultCaseId(input.projectId, input.plan?.traceability?.caseId ?? input.flow),
     ...(acceptance.success && { acceptance: acceptance.data }),

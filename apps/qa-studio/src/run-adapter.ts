@@ -1,7 +1,18 @@
 import { projectSteps, runText as text } from "./run-steps";
 import { runFlow } from "./run-flow";
 import { inactivityRanges, quietRanges } from "./run-time";
-import { replayActions, typedValue, viewTimeline } from "@corvo/qa-replay";
+import {
+  OWN_CLOCK_NOTE,
+  playerClock,
+  playerEnd,
+  playerTimeline,
+  recordingTime,
+  replayActions,
+  runAlignment,
+  typedValue,
+  viewTimeline,
+  type Alignment,
+} from "@corvo/qa-replay";
 import { scanView } from "./recording-scan";
 import {
   recordingSessions,
@@ -44,16 +55,21 @@ const projectEvent = (e: RunProjection["events"][number]) => ({
   ...("message" in e && typeof e.message === "string" && { text: text(e.message) }),
 });
 /**
- * Milliseconds to add to stage time to get run log time for a view's recording. The run log keeps
+ * Milliseconds to add to stage time to get run log time for a view's recording. A run measures
+ * this and says so in its log; null when it tried and failed. Older logs say nothing: they keep
  * stage-reported events (actions, network) at stage time, while the conductor logs its own copy of
- * record_started when the control response arrives. Pairing stage-reported events gives the true
- * offset; the record_started anchors are only a fallback (they include control latency).
+ * record_started when the control response arrives. There, pairing stage-reported events keeps the
+ * recording with its actions; the record_started anchors are only a fallback (they include control
+ * latency).
  */
 export function replayClockOffset(
   runEvents: readonly RunEvent[],
   stageEvents: readonly RunEvent[],
   view: string
 ): number | null {
+  const alignment = runAlignment(runEvents);
+  if (alignment.state === "measured") return alignment.offset;
+  if (alignment.state !== "legacy") return null;
   const deltas: number[] = [];
   for (const [e, t] of stagePairs(runEvents, stageEvents, view)) {
     deltas.push(e.t - t);
@@ -103,7 +119,7 @@ export function* stagePairs(
 /** Run time ranges a view's recording does not cover, from the manifest's segments. */
 export function missingRanges(
   view: ReplayManifest["views"][number],
-  index: Pick<ReplayIndex, "blocks">,
+  index: Pick<ReplayIndex, "blocks" | "calibrations">,
   offset: number,
   bounds: { openedAt: number; closedAt: number | null; duration: number }
 ) {
@@ -114,7 +130,13 @@ export function missingRanges(
     if (!block) return bounds.openedAt;
     const span = block.seq.last - block.seq.first;
     const u = span > 0 ? Math.min(1, Math.max(0, (seq - block.seq.first) / span)) : 1;
-    return offset + block.t.first + (block.t.last - block.t.first) * u;
+    const at = (edge: "first" | "last") =>
+      recordingTime(index, {
+        seq: block.seq[edge],
+        timestamp: block.timestamp[edge],
+        t: block.t[edge],
+      });
+    return offset + at("first") + (at("last") - at("first")) * u;
   };
   const clamp = (t: number) => Math.min(bounds.duration, Math.max(0, Math.round(t)));
   const ranges: { start: number; end: number; reason: string; label: string }[] = [];
@@ -207,12 +229,19 @@ export class RunAdapter {
     events: readonly RunEvent[],
     replay: ReplayReader,
     manifest: ReplayManifest,
-    stageEvents: readonly RunEvent[]
+    stageEvents: readonly RunEvent[],
+    alignment: Alignment
   ) {
+    const visible = new Set<number>();
+    // Nobody knows which moments the recordings show, so none is idle and nothing proves a value.
+    if (alignment.state === "measuring" || alignment.state === "unavailable")
+      return { inactivity: [], visible };
     const gaps = inactivityRanges(events);
+    // A stage event logged before the measurement ended counts from its arrival, which can be up
+    // to the error earlier than the measured time.
+    const lead = alignment.state === "measured" ? alignment.offset - alignment.error : 0;
     const budget = { bytes: SCAN_BUDGET_BYTES };
     const busy: { start: number; end: number }[] = [];
-    const visible = new Set<number>();
     for (const v of manifest.views) {
       if (!validViewId(v.view)) continue;
       const offset = replayClockOffset(events, stageEvents, v.view) ?? 0;
@@ -242,7 +271,7 @@ export class RunAdapter {
         for (const action of runActions)
           if (
             typedValue(action) !== null &&
-            typedTextProven({ action, runActions, stageActions, sessions, trace })
+            typedTextProven({ action, runActions, stageActions, lead, sessions, trace })
           )
             visible.add(action.seq);
       } catch {
@@ -292,8 +321,20 @@ export class RunAdapter {
       const flow = stored.exploration
         ? null
         : await runFlow(this.root, run.flow, executionSnapshot).catch(() => null);
+      const findingActions = new Map(
+        stored.exploration
+          ? p.events.flatMap((event) =>
+              event.kind === "action" && event.tool === "report_finding"
+                ? [[event.seq, event] as const]
+                : []
+            )
+          : []
+      );
       // Without a readable recording there is nothing to show, so nothing to verify.
       let scanned = { inactivity: inactivityRanges(p.events), visible: new Set<number>() };
+      const alignment = runAlignment(p.events);
+      let clock = playerClock(alignment, false);
+      let duration = p.duration;
       let recordings: RunDetail["recordings"] = [];
       let recording: RunDetail["recording"];
       try {
@@ -301,13 +342,31 @@ export class RunAdapter {
         const manifest = await replay.manifest();
         const stageEvents = manifest ? await this.stageEvents(id).catch(() => []) : [];
         if (manifest)
-          scanned = await this.scanRecordings(id, p.events, replay, manifest, stageEvents).catch(
-            () => scanned
-          );
+          scanned = await this.scanRecordings(
+            id,
+            p.events,
+            replay,
+            manifest,
+            stageEvents,
+            alignment
+          ).catch(() => scanned);
+        const views = (manifest?.views ?? []).filter((v) => validViewId(v.view));
+        clock = playerClock(alignment, views.length > 0);
+        // An old log's times stay as they are, so its recordings are not read for them.
+        const indexes = new Map<string, ReplayIndex>();
+        if (alignment.state !== "legacy")
+          for (const read of await Promise.all(
+            views.map((v) => replay.index(v.view).catch(() => null))
+          ))
+            if (read) indexes.set(read.view.view, read.index);
+        duration = playerEnd(clock, p.duration, [...indexes.values()]);
         recordings = [];
-        for (const v of manifest?.views ?? []) {
-          if (!validViewId(v.view)) continue;
-          const timeline = viewTimeline(p.events, v.view);
+        for (const v of views) {
+          const timeline = playerTimeline(
+            viewTimeline(p.events, v.view),
+            clock,
+            indexes.get(v.view) ?? null
+          );
           let missing: NonNullable<RunDetail["recordings"][number]["missing"]> = [];
           if (v.segments.some((s) => s.missing.length))
             try {
@@ -316,7 +375,7 @@ export class RunAdapter {
                 v,
                 index,
                 replayClockOffset(p.events, stageEvents, v.view) ?? 0,
-                { ...timeline, duration: p.duration ?? 0 }
+                { ...timeline, duration: duration ?? 0 }
               );
             } catch {
               /* The recording itself reports the damaged view when it is opened. */
@@ -384,24 +443,26 @@ export class RunAdapter {
           ...(stored.exploration && {
             exploration: {
               stop: stored.exploration.stop,
-              findings: stored.findings.flatMap((f) =>
-                f?.replay
-                  ? [
-                      {
-                        seq: f.eventSeqs.at(-1)!,
-                        title: text(f.title ?? f.description),
-                        category: f.category,
-                        severity: f.severity,
-                        reproductionSteps: (f.reproductionSteps ?? []).map(text),
-                        expected: text(f.expected ?? ""),
-                        description: text(f.description),
-                        replay: f.replay,
-                        view: f.replay.view,
-                        hasShot: f.shots.length > 0,
-                      },
-                    ]
-                  : []
-              ),
+              findings: stored.findings.flatMap((f) => {
+                if (!f?.replay) return [];
+                const seq = f.eventSeqs.at(-1)!;
+                const action = findingActions.get(seq);
+                return [
+                  {
+                    seq,
+                    title: text(f.title ?? f.description),
+                    category: f.category,
+                    severity: f.severity,
+                    reproductionSteps: (f.reproductionSteps ?? []).map(text),
+                    expected: text(f.expected ?? ""),
+                    description: text(f.description),
+                    replay: f.replay,
+                    view: f.replay.view,
+                    hasShot: f.shots.length > 0,
+                    shotMasked: action?.shot === f.shots[0] ? action?.shotMasked : undefined,
+                  },
+                ];
+              }),
             },
           }),
           reason: p.reason ? text(p.reason) : null,
@@ -419,13 +480,14 @@ export class RunAdapter {
             : result && result.finishedAt >= run.startedAt
               ? result.finishedAt - run.startedAt
               : null,
-          duration: p.duration,
-          initialTime: p.initialTime,
+          clock,
+          duration,
+          initialTime: clock.basis === "recording" ? 0 : p.initialTime,
           inactivity: scanned.inactivity,
           actions: replayActions(p.events, text, scanned.visible),
           narration: p.events
             .flatMap((e) =>
-              e.kind === "agent_text" && e.text.trim()
+              e.kind === "agent_text" && e.text.trim() && clock.basis === "run"
                 ? [
                     {
                       t: e.t,
@@ -437,7 +499,7 @@ export class RunAdapter {
                 : []
             )
             .slice(0, 2000),
-          markers: errorMarkers(p.events),
+          markers: clock.basis === "recording" ? [] : errorMarkers(p.events),
           steps: projectSteps(
             p,
             flow?.plan.lanes.flatMap((lane) => lane.steps)
@@ -549,13 +611,18 @@ export class RunAdapter {
     if (!selected || !viewId || !validViewId(viewId)) throw new Error("Recording unavailable");
     const { view, index } = await reader.index(viewId);
     if (kind === "index") {
-      const offset = replayClockOffset(run.projection.events, await this.stageEvents(id), viewId);
+      const { events } = run.projection;
+      const alignment = runAlignment(events);
+      // Only logs from before the measurement need the stage's own to find the offset.
+      const old = alignment.state === "legacy";
+      const offset = replayClockOffset(events, old ? await this.stageEvents(id) : [], viewId);
       return {
         index,
         viewport: view.viewport,
-        timeline: viewTimeline(run.projection.events, viewId),
+        timeline: playerTimeline(viewTimeline(events, viewId), playerClock(alignment, true), index),
         offset: offset ?? 0,
-        warning: offset === null ? "Clock anchor missing. Using stage time." : null,
+        warning:
+          offset !== null ? null : old ? "Clock anchor missing. Using stage time." : OWN_CLOCK_NOTE,
       };
     }
     if (kind === "block") {

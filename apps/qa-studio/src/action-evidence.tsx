@@ -8,6 +8,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/ui/components/dialog";
+import { ScreenshotMaskWarning } from "./screenshot-mask-warning";
 import { timeLabel } from "./run-time";
 
 const SAMPLE_WIDTH = 320;
@@ -44,17 +45,22 @@ function Shot({
   src,
   label,
   recorded,
+  masked,
   boxes,
 }: {
   src: string;
   label: string;
   recorded: boolean;
+  masked?: boolean;
   boxes: DiffBox[];
 }) {
   const [failed, setFailed] = useState(false);
   return (
     <figure className="min-w-0 space-y-2">
-      <figcaption className="text-small text-fg-2">{label}</figcaption>
+      <figcaption className="text-small text-fg-2">
+        {label}
+        <ScreenshotMaskWarning recorded={recorded} masked={masked} />
+      </figcaption>
       {!recorded || failed ? (
         <p className="text-small text-fg-2 border-hairline rounded-lg border p-4">
           {recorded ? "Screenshot unavailable." : "Not recorded"}
@@ -151,15 +157,6 @@ export function ActionEvidence({
         </DialogHeader>
         {action && (
           <div className="space-y-3">
-            {/* Labels and captions mask typed secrets; these stored images are not masked. */}
-            <p
-              data-unmasked-screenshots=""
-              className="text-small border-hairline bg-surface-2 rounded-lg border px-3 py-2"
-            >
-              <strong>Screenshots are not masked.</strong> They show the page as it was captured,
-              including anything visible in its fields. Share them only where the run itself may be
-              shared.
-            </p>
             <div className="flex flex-wrap items-center gap-3">
               <label className="text-small flex min-h-11 items-center gap-2">
                 <input
@@ -174,8 +171,20 @@ export function ActionEvidence({
               </p>
             </div>
             <div className="grid gap-4 md:grid-cols-2">
-              <Shot src={src("before")} label="Before" recorded={action.before} boxes={shown} />
-              <Shot src={src("after")} label="After" recorded={action.after} boxes={shown} />
+              <Shot
+                src={src("before")}
+                label="Before"
+                recorded={action.before}
+                masked={action.beforeShotMasked}
+                boxes={shown}
+              />
+              <Shot
+                src={src("after")}
+                label="After"
+                recorded={action.after}
+                masked={action.shotMasked}
+                boxes={shown}
+              />
             </div>
           </div>
         )}
@@ -193,12 +202,15 @@ export function ShotThumbnail({
   actions,
   t,
   label,
+  aligned = true,
 }: {
   base: string;
   /** This view's actions, sorted by start. */
   actions: readonly ReplayAction[];
   t: number;
   label: string;
+  /** False when nobody knows which screenshot belongs to `t`. */
+  aligned?: boolean;
 }) {
   const shown = actions.findLast((a) => a.after && actionMoment(a) <= t);
   return (
@@ -216,14 +228,13 @@ export function ShotThumbnail({
           decoding="async"
         />
       ) : (
-        <span className="text-caption text-fg-2 px-2 text-center">No screenshot yet</span>
+        <span className="text-caption text-fg-2 px-2 text-center">
+          {aligned ? "No screenshot yet" : "No preview: not aligned with the run"}
+        </span>
       )}
-      {/* Screenshots are stored PNGs: unlike the replay, nothing in them is masked. */}
-      <span
-        data-unmasked-screenshots=""
-        className="text-caption bg-canvas/80 text-fg-2 absolute right-1 bottom-1 rounded px-1"
-      >
-        Screenshot, not masked
+      <span className="text-caption bg-canvas/80 text-fg-2 absolute right-1 bottom-1 rounded px-1">
+        Screenshot
+        <ScreenshotMaskWarning recorded={!!shown} masked={shown?.shotMasked} />
       </span>
     </div>
   );

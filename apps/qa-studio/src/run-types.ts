@@ -1,6 +1,6 @@
 import type { Exploration, summarizeAcceptance } from "@corvo/qa-engine/protocol";
 import type { RunProjection } from "@corvo/qa-inspect";
-import type { ReplayAction } from "@corvo/qa-replay";
+import type { PlayerClock, ReplayAction } from "@corvo/qa-replay";
 import type { RunMarker } from "./run-markers";
 export type RunDetail = {
   id: string;
@@ -18,6 +18,7 @@ export type RunDetail = {
       view: string;
       replay: { from: number; to: number };
       hasShot?: boolean;
+      shotMasked?: boolean;
     }>;
   };
   acceptance?: ReturnType<typeof summarizeAcceptance>;
@@ -39,6 +40,12 @@ export type RunDetail = {
     taxonomy?: { project: string; version: string };
     reason: string;
   };
+  /**
+   * What the player counts: `duration`, `initialTime`, `recordings[].interval` and `missing` are on
+   * this clock. Steps, actions and events are always in run time, so on the recordings' own clock
+   * they must not seek or label the player.
+   */
+  clock: PlayerClock;
   duration: number | null;
   target: string | null;
   runDuration: number | null;

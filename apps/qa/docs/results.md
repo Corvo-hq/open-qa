@@ -87,9 +87,9 @@ batch. PostgreSQL export reads the chosen project using `QA_DATABASE_URL` and ac
 `buildCtrfReport` and `selectReportAttempts` functions are exported from `@open-qa/qa/results`
 for integrations with their own attempt reader.
 
-The persisted schema is `metadata.resultTrace` version 1, exported as
+The persisted schema is `metadata.resultTrace` version 2, exported as
 `resultTraceSchema` from the engine protocol. The engine writes result details to the existing
-run metadata. Older records remain readable. The extension identifies missing, invalid or
+run metadata. Version 2 adds optional per-image verification to evidence references. Use `readResultTrace` to read both v1 and v2 records. The extension identifies missing, invalid or
 unsupported metadata, uses recorded legacy fields where available and emits null for unknown values.
 
 PostgreSQL creates queued runs using the flow key as the case ID suffix. When a run stops
@@ -292,7 +292,7 @@ Tests validate the report against its versioned JSON Schema.
   and retain compatibility with earlier traces in the reader.
 - `extra.openQa.schemaVersion` versions the CTRF extension independently. Bump it when
   the extension contract changes. Version 2 adds trial summaries, attempt audits and
-  judge reviews alongside the version 1 fields. Readers can encounter exports in either version.
+  judge reviews alongside the version 1 fields. Version 3 adds per-image verification to PNG attachments. Readers can encounter exports in all three versions.
 - CTRF's `specVersion` follows the pinned upstream schema. The npm release train
   version is independent of all three schema versions.
 

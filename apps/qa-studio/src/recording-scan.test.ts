@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { ReplayEvent } from "@corvo/qa-engine/protocol";
 import {
   CACHE_LIMITS,
@@ -8,6 +8,7 @@ import {
   scanView,
   summarizeRows,
 } from "./recording-scan";
+import { quietRanges } from "./run-time";
 import { typedTextProven, type ActionEvent } from "./typed-text";
 
 const row = (t: number, type: number, data: ReplayEvent["event"]["data"]): ReplayEvent => ({
@@ -47,11 +48,23 @@ function recording(blocks: ReplayEvent[][], checkpoint: (number | null)[] = bloc
   const path = (i: number) => `${i}.ndjson.gz`;
   const reads: string[] = [];
   const pointer = (i: number) => ({ block: path(i), seq: rows[i][0].seq });
+  // As the stage indexes them: a page address, then the full snapshot that follows it.
+  type Pointer = { block: string; seq: number };
+  const checkpoints: { meta: Pointer; snapshot: Pointer }[] = [];
+  let meta: Pointer | undefined;
+  rows.forEach((block, i) =>
+    block.forEach(({ seq, event }) => {
+      if (event.type === 4) meta = { block: path(i), seq };
+      if (event.type === 2 && meta) checkpoints.push({ meta, snapshot: { block: path(i), seq } });
+    })
+  );
   return {
     reads,
     options: {
       key: "test-" + Math.random(),
       index: {
+        calibrations: [] as { document: string; seq: number; browserTime: number; t: number }[],
+        checkpoints,
         blocks: rows.map((block, i) => ({
           path: path(i),
           bytes: 1,
@@ -59,7 +72,7 @@ function recording(blocks: ReplayEvent[][], checkpoint: (number | null)[] = bloc
           sha256: String(i).repeat(64).slice(0, 64),
           seq: { first: block[0].seq, last: block.at(-1)!.seq },
           t: { first: block[0].t, last: block.at(-1)!.t },
-          timestamp: { first: block[0].t, last: block.at(-1)!.t },
+          timestamp: { first: block[0].event.timestamp, last: block.at(-1)!.event.timestamp },
           checkpoint:
             checkpoint[i] === null
               ? null
@@ -109,30 +122,33 @@ async function shown(
 }
 
 it("summarizes visible page changes, navigations and field input without keeping text", () => {
-  const summary = summarizeRows([
-    row(0, 4, { href: "https://a.test/?token=abc", width: 800, height: 600 }),
-    snapshot(10, field(3, { name: "nickname" }), field(4, { type: "password", name: "abc" })),
-    mutation(1000),
-    mutation(1300),
-    // Empty batches, fonts and console logs change nothing on screen.
-    mutation(2500, []),
-    row(2600, 3, { source: 10, family: "x" }),
-    row(2700, 3, { source: 11, payload: [] }),
-    row(4000, 3, { source: 1, positions: [] }),
-    focus(4100, 3),
-    input(4100, 3, " Ada "),
-    input(4200, 4, "****"),
-    blur(4300, 3),
-    row(9000, 4, { href: "https://a.test/next", width: 800, height: 600 }),
-  ]);
+  const summary = summarizeRows(
+    [
+      row(0, 4, { href: "https://a.test/?token=abc", width: 800, height: 600 }),
+      snapshot(10, field(3, { name: "nickname" }), field(4, { type: "password", name: "abc" })),
+      mutation(1000),
+      mutation(1300),
+      // Empty batches, fonts and console logs change nothing on screen.
+      mutation(2500, []),
+      row(2600, 3, { source: 10, family: "x" }),
+      row(2700, 3, { source: 11, payload: [] }),
+      row(4000, 3, { source: 1, positions: [] }),
+      focus(4100, 3),
+      input(4100, 3, " Ada "),
+      input(4200, 4, "****"),
+      blur(4300, 3),
+      row(9000, 4, { href: "https://a.test/next", width: 800, height: 600 }),
+    ],
+    { calibrations: [] }
+  );
   expect(summary).toEqual({
     busy: [
       { start: 1000, end: 1300 },
       { start: 4000, end: 4300 },
     ],
     pages: [
-      { t: 0, href: digest("https://a.test/?token=abc") },
-      { t: 9000, href: digest("https://a.test/next") },
+      { seq: 0, t: 0, href: digest("https://a.test/?token=abc") },
+      { seq: 9000, t: 9000, href: digest("https://a.test/next") },
     ],
     keys: [
       { t: 10, kind: "document" },
@@ -351,6 +367,94 @@ it("reads only blocks near the windows, within budget, and treats unread blocks 
   // Summaries are cached: a second scan reads nothing new, even with no budget left.
   await scanView({ ...options, budget: { bytes: 0 } });
   expect(reads).toEqual(["1.ndjson.gz"]);
+});
+
+it("finds page changes when the player shows them, and typing when the stage received it", async () => {
+  const { options, reads } = recording([
+    [snapshot(0, ...plain), focus(1000, 1), input(1050, 1, "Ada"), mutation(4000)],
+    [row(5000, 4, { href: "https://a.test/", width: 800, height: 600 }), mutation(9000)],
+  ]);
+  // Everything counts from the first event, which arrived 350 ms late.
+  options.index.calibrations = [{ document: "a", seq: 1, browserTime: 0, t: 350 }];
+  options.offset = 100;
+  options.typed = [{ start: 900, end: 1100 }];
+  // Only where the player shows them do the second block's changes reach this gap.
+  options.gaps = [{ start: 9400, end: 9500 }];
+  const { busy, trace } = await scanView(options);
+  expect(reads).toHaveLength(2);
+  expect(busy).toEqual([
+    { start: 1450, end: 1500 },
+    { start: 4450, end: 4450 },
+    { start: 9450, end: 9450 },
+  ]);
+  expect(trace.inputs).toMatchObject([{ t: 1050 }]);
+});
+
+describe("a page that changes during an idle gap", () => {
+  /** A page shown from `timestamp`, which reached the stage 100 ms later. */
+  const page = (timestamp: number, href: string) => [
+    {
+      ...row(timestamp + 100, 4, { href, width: 800, height: 600 }),
+      event: { type: 4, timestamp, data: { href, width: 800, height: 600 } },
+    },
+    {
+      ...snapshot(timestamp + 110, ...plain),
+      event: { ...snapshot(0).event, timestamp: timestamp + 10 },
+    },
+  ];
+  // The first page's last frame plays at 5450 and arrived at 5550; the gap starts between the two.
+  // That frame keeps 300 ms around it, so the quiet part starts at 5750.
+  const first = [
+    ...page(0, "https://a.test/"),
+    { ...mutation(5550), event: { ...mutation(0).event, timestamp: 5450 } },
+  ];
+  const gap = { start: 5500, end: 12_500 };
+  async function scan(
+    blocks: ReplayEvent[][],
+    change: (options: ReturnType<typeof recording>["options"]) => void = () => {}
+  ) {
+    const { options, reads } = recording(blocks);
+    // Each page is a document of its own, placed where its browser says.
+    options.index.calibrations = options.index.blocks.map(({ seq, timestamp }, i) => ({
+      document: String(i),
+      seq: seq.first,
+      browserTime: timestamp.first,
+      t: timestamp.first,
+    }));
+    options.gaps = [gap];
+    change(options);
+    const { busy } = await scanView(options);
+    return { reads, quiet: quietRanges([gap], busy) };
+  }
+
+  it("keeps the moment it navigates, reading the page before it", async () => {
+    const { reads, quiet } = await scan([first, page(9000, "https://a.test/next")]);
+    expect(reads).toEqual(["0.ndjson.gz", "1.ndjson.gz"]);
+    expect(quiet).toEqual([
+      { start: 5750, end: 8700 },
+      { start: 9300, end: 12_500 },
+    ]);
+  });
+
+  it("counts the page as changed when the page before it is over budget", async () => {
+    const { reads, quiet } = await scan([first, page(9000, "https://a.test/")], (options) => {
+      options.index.blocks[0].rawBytes = 5000;
+    });
+    expect(reads).toEqual(["1.ndjson.gz"]);
+    expect(quiet).toEqual([
+      { start: 5750, end: 8700 },
+      { start: 9300, end: 12_500 },
+    ]);
+  });
+
+  it.each([
+    ["the page reloads at the same address", [first, page(9000, "https://a.test/")]],
+    ["the recording starts", [page(9000, "https://a.test/")]],
+  ])("stays idle when %s", async (_, blocks) => {
+    expect((await scan(blocks)).quiet).toEqual([
+      { start: blocks.length > 1 ? 5750 : 5500, end: gap.end },
+    ]);
+  });
 });
 
 it("reads and counts a block once when two requests miss it together", async () => {

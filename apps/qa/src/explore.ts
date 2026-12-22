@@ -259,6 +259,7 @@ export async function explore(path: string | undefined, options: ExploreOptions 
       targetOrigin: origin,
       allowedHosts,
       allowedOrigins: [],
+      sensitiveSelectors: target.sensitiveSelectors,
       permissions: { [actor]: permissions },
       exploreSteps: charter.steps,
     },

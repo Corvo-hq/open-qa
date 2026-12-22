@@ -1,3 +1,4 @@
+import { buildResultTrace } from "../result-trace";
 import { randomUUID, createHash } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -999,6 +1000,37 @@ describe.skipIf(!fixture)("QA API PostgreSQL contract (disposable local database
       (await db!.pool.query("SELECT * FROM qa.jobs WHERE project_id=$1", [project])).rowCount
     ).toBe(1);
     expect(objects.data.size).toBe(0); // no doctor, runner or object write on GET
+  });
+  it("labels PNG downloads using the receipt for that capture, including legacy evidence", async () => {
+    const { runId } = await submittedRun();
+    const path = "stage/shots/fixture.png";
+    const bytes = Buffer.from("fixture");
+    const digest = createHash("sha256").update(bytes).digest("hex");
+    await db!.pool.query(
+      "INSERT INTO qa.artifacts(project_id,run_id,path,kind,object_key,bytes,sha256) VALUES($1,$2,$3,'shot',$4,$5,$6)",
+      [project, runId, path, "fixture-png", bytes.length, digest]
+    );
+    objects.data.set("fixture-png", bytes);
+    for (const shotMasked of [true, false, undefined]) {
+      const trace = buildResultTrace({
+        projectId: project,
+        attemptId: runId,
+        flow: "smoke",
+        parameters: {},
+      });
+      trace.evidence = [{ path, actor: null, view: null, step: null, eventSeq: 1, shotMasked }];
+      await db!.pool.query("UPDATE qa.runs SET metadata=$3 WHERE project_id=$1 AND id=$2", [
+        project,
+        runId,
+        { resultTrace: trace, artifactScan: { status: "passed", files: { [path]: digest } } },
+      ]);
+      const response = await request(`/runs/${runId}/artifacts/${path}`);
+      expect(response.status).toBe(200);
+      expect(response.headers.get("X-Open-QA-Shot-Masked")).toBe(String(shotMasked === true));
+      expect(response.headers.get("Content-Disposition")).toContain(
+        shotMasked ? "fixture-mask-verified.png" : "fixture-mask-unverified.png"
+      );
+    }
   });
   it("serves only scanned, digest-matching, scoped artifacts with forced download", async () => {
     const { runId } = await submittedRun();

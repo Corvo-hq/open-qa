@@ -72,7 +72,8 @@ export class PageRecording implements PageViewLifecycle {
   constructor(
     private readonly dir: string,
     private readonly clock: Clock,
-    secrets: readonly string[] = []
+    secrets: readonly string[] = [],
+    private readonly sensitiveSelectors: readonly string[] = []
   ) {
     this.privacy = new ReplayPrivacy(secrets);
     this.assets = new ReplayAssetCache(dir, this.privacy);
@@ -225,7 +226,9 @@ export class PageRecording implements PageViewLifecycle {
         for (const event of events) this.coverage(view, event);
       });
     });
-    await entry.context.addInitScript({ content: recordingScript(this.binding, this.control) });
+    await entry.context.addInitScript({
+      content: recordingScript(this.binding, this.control, this.sensitiveSelectors),
+    });
   }
   async closing(name: string) {
     const view = this.views.get(name);

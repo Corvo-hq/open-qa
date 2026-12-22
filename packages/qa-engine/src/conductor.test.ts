@@ -373,6 +373,36 @@ it.each(["failed", "inconclusive"] as const)(
     expect(f.runtime.starts).toHaveLength(verdict === "failed" ? 2 : 1);
   }
 );
+it("preserves each action image's own verification in persisted evidence", async () => {
+  const f = setup({
+    turns: [tool, done],
+    onToolCall: async (call) => {
+      f.stages[0]!.append({
+        kind: "action",
+        by: "agent",
+        actor: "visitor",
+        step: "open",
+        tool: call.tool,
+        args: call.args,
+        ok: true,
+        ms: 0,
+        beforeShot: "shots/before.png",
+        beforeShotMasked: false,
+        shot: "shots/after.png",
+        shotMasked: true,
+      });
+      return { ok: true, data: {}, ms: 0 };
+    },
+  });
+  const result = await runFlow(f.plan, f.deps);
+  expect(f.store.getRun(result.runId)?.result?.evidence).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ path: "stage/shots/before.png", shotMasked: false }),
+      expect.objectContaining({ path: "stage/shots/after.png", shotMasked: true }),
+    ])
+  );
+});
+
 it("starts the stage step before handing the turn to the agent", async () => {
   const f = setup({
     onToolCall: async (call) => {
@@ -2509,11 +2539,11 @@ describe("typed leases and run markers", () => {
       },
     });
     const running = runFlow(f.plan, f.deps);
-    await vi.waitFor(() =>
-      expect(events(f.store, "run-1").at(-1)).toMatchObject({ kind: "lease_requested" })
-    );
+    const requests = () =>
+      events(f.store, "run-1").filter((event) => event.kind === "lease_requested");
+    await vi.waitFor(() => expect(requests()).toHaveLength(1));
     const waiting = events(f.store, "run-1");
-    expect(waiting.at(-1)).toMatchObject({
+    expect(requests()[0]).toMatchObject({
       by: "conductor",
       resources: [
         // The actor's own request names its first step; a flow-level lease belongs to no step.

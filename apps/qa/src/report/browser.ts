@@ -1,7 +1,14 @@
 import { usageCost, modelAccessLabel, usageSections } from "@corvo/qa-inspect";
 import { QA_STATUS } from "@corvo/qa-inspect/vocabulary";
 import { ViewPlayer } from "@corvo/qa-replay/player";
-import { runTime, actorRows, ReplayGroup, viewTimeline, type ReplayBundle } from "@corvo/qa-replay";
+import {
+  runTime,
+  actorRows,
+  ownClockReason,
+  ReplayGroup,
+  viewTimeline,
+  type ReplayBundle,
+} from "@corvo/qa-replay";
 import type { readExecutionSnapshot, RunEvent } from "@corvo/qa-engine/protocol";
 import { statusIcon } from "./status-icon";
 import { materializeResources, type ReportAssets } from "./resource-table";
@@ -198,7 +205,15 @@ let playing = false,
   rate = 1,
   last = 0,
   frame = 0;
-const duration = Math.max(data.duration ?? 0, 1);
+// Recordings on their own clock: nothing in run time may move or follow them.
+const unaligned = ownClockReason(replay.clock);
+const duration = Math.max(replay.duration ?? 0, 1);
+/** Makes a button jump to a run time, or explains why it cannot. */
+function jumpTo(button: HTMLButtonElement, jump: (event: MouseEvent) => void) {
+  button.disabled = !!unaligned;
+  if (unaligned) button.title = unaligned;
+  else button.onclick = jump;
+}
 const scrubber = get<HTMLInputElement>("scrubber");
 scrubber.max = String(duration);
 const timed: { element: HTMLElement; t: number; panel: boolean }[] = [];
@@ -223,11 +238,11 @@ function eventLabel(event: RunEvent) {
 function eventButton(event: RunEvent, parent: HTMLElement, panel: boolean) {
   const button = document.createElement("button");
   button.className = "event";
-  button.classList.add("future");
-  button.hidden = panel;
+  button.classList.toggle("future", !unaligned);
+  button.hidden = panel && !unaligned;
   button.dataset.seq = String(event.seq);
   button.textContent = `${seconds(event.t)}, ${eventLabel(event)}`;
-  button.onclick = () => seek(event.t);
+  jumpTo(button, () => seek(event.t));
   timed.push({ element: button, t: event.t, panel });
   parent.append(button);
 }
@@ -265,11 +280,9 @@ if (review) {
     for (const seq of seqs) {
       const button = document.createElement("button");
       button.textContent = `Event #${seq}`;
-      button.disabled = !eventsBySeq.has(seq);
-      button.onclick = () => {
-        const event = eventsBySeq.get(seq);
-        if (event) seek(event.t);
-      };
+      const event = eventsBySeq.get(seq);
+      if (event) jumpTo(button, () => seek(event.t));
+      else button.disabled = true;
       parent.append(button);
     }
     if (shots.length) {
@@ -309,8 +322,15 @@ for (const [id, entries] of [
   for (const seq of entries) eventButton(eventsBySeq.get(seq)!, get(id), true);
   const empty = document.createElement("p");
   empty.className = "empty";
-  empty.textContent = "No events at this time";
+  empty.textContent = unaligned ? "No events" : "No events at this time";
+  empty.hidden = !!unaligned && entries.length > 0;
   get(id).append(empty);
+}
+if (unaligned) {
+  const note = document.createElement("p");
+  note.className = "note";
+  note.textContent = "Jumping is off: the recordings are not aligned with the run.";
+  get("steps").append(note);
 }
 for (const step of data.steps) {
   const details = document.createElement("details");
@@ -324,10 +344,10 @@ for (const step of data.steps) {
   const icon = statusIcon(stepStatus);
   jump.append(icon, document.createTextNode(` ${stepStatus.word}: ${step.id}`));
   jump.dataset.step = step.id;
-  jump.onclick = (event) => {
+  jumpTo(jump, (event) => {
     event.preventDefault();
     seek(step.seek);
-  };
+  });
   summary.append(jump);
   const info = document.createElement("p");
   info.textContent = `Actor: ${step.actor}, methods: ${step.methods.join(", ") || "No actions"}, actions: ${step.actions}, duration: ${step.duration == null ? "Not recorded" : seconds(step.duration)}`;
@@ -338,10 +358,10 @@ for (const step of data.steps) {
   ] as const) {
     const action = document.createElement("button");
     action.textContent = target === null ? `${label}: Not recorded` : `${label} ${seconds(target)}`;
-    action.disabled = target === null;
+    action.disabled = true;
     action.dataset.stepAction = label.toLowerCase();
-    action.onclick = () => {
-      if (target !== null) {
+    if (target !== null)
+      jumpTo(action, () => {
         if (
           label === "Failure" &&
           step.failureView &&
@@ -351,8 +371,7 @@ for (const step of data.steps) {
           selectView();
         }
         seek(target);
-      }
-    };
+      });
     details.append(action);
   }
   if (step.reason) {
@@ -383,9 +402,9 @@ for (const event of data.heals) {
   const identity = document.createElement("p");
   identity.textContent = `Heal runtime: ${event.runtime ?? "Not recorded"} · Model: ${event.model ?? "Not recorded"} · Access: ${modelAccessLabel(event.modelAccess)}`;
   details.append(identity);
-  for (const [caption, path] of [
-    ["Before healing", event.beforeShot],
-    ["After healing", event.shot],
+  for (const [caption, path, masked] of [
+    ["Before healing", event.beforeShot, event.beforeShotMasked],
+    ["After healing", event.shot, event.shotMasked],
   ] as const) {
     if (!path || !healShots[path]) {
       const missing = document.createElement("p");
@@ -398,7 +417,8 @@ for (const event of data.heals) {
     image.src = healShots[path];
     image.style.maxWidth = "100%";
     const captionText = document.createElement("p");
-    captionText.textContent = caption;
+    captionText.textContent =
+      masked === true ? caption : caption + ". Screenshot masking unverified.";
     details.append(captionText, image);
   }
 }
@@ -429,6 +449,10 @@ function update() {
   text("time", `${seconds(time)} / ${seconds(duration)}`);
   get("report").dataset.time = String(Math.round(time));
   text("play", playing ? "Pause" : "Play");
+  if (unaligned) {
+    text("caption", unaligned);
+    return;
+  }
   text(
     "caption",
     data.steps
@@ -550,8 +574,8 @@ get("skip-recording").onclick = () => {
   if (recordingStart !== undefined) seek(recordingStart, playing);
 };
 get("go-failure").hidden = !firstFailure;
-get("go-failure").onclick = () => {
-  if (firstFailure) {
+if (firstFailure)
+  jumpTo(get<HTMLButtonElement>("go-failure"), () => {
     if (
       firstFailure.failureView &&
       [...viewSelect.options].some((o) => o.value === firstFailure.failureView)
@@ -560,8 +584,7 @@ get("go-failure").onclick = () => {
       selectView();
     }
     seek(firstFailure.failure ?? firstFailure.start);
-  }
-};
+  });
 get("play").onclick = () => seek(time >= duration ? 0 : time, !playing);
 scrubber.oninput = () => seek(Number(scrubber.value));
 viewSelect.onchange = selectView;
@@ -583,7 +606,7 @@ window.addEventListener(
   "load",
   () => {
     selectView();
-    seek(data.initialTime);
+    seek(unaligned ? 0 : data.initialTime);
   },
   { once: true }
 );

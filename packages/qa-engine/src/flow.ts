@@ -236,6 +236,7 @@ export const targetSchema = z.strictObject({
     .string()
     .regex(/^[a-f0-9]{40,64}$/)
     .optional(),
+  sensitiveSelectors: z.array(z.string().min(1).max(512)).max(64).optional(),
   url: targetUrl,
   allow: z
     .array(

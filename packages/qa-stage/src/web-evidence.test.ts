@@ -1,3 +1,5 @@
+import { ordinaryVisualCases } from "./storage-rule-cases";
+import sharp from "sharp";
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -217,7 +219,27 @@ it("compares an explicitly approved baseline and writes a failing pixel diff wit
     environment: "dev",
     device: opened.browserSettings!,
   };
+  await pages.entry("web").page.addStyleTag({
+    content:
+      "@keyframes spin {to {transform:rotate(360deg)}} #panel::before {content:' ';display:inline-block;width:10px;height:4px;background:red;animation:spin 1s infinite linear}",
+  });
+  await pages.entry("web").page.evaluate(() => {
+    document
+      .querySelector("form")!
+      .animate([{ transform: "translateX(0)" }, { transform: "translateX(100px)" }], {
+        duration: 1200,
+        iterations: Infinity,
+      });
+    document.body.insertAdjacentHTML("beforeend", "<div>row</div>".repeat(3000));
+  });
   const condition = { type: "web.visual", baseline: "form", mask: ["label"], maxDiffRatio: 0 };
+  expect(
+    await check({ ...condition, mask: ["label", "["] }, { attemptId: "invalid", key })
+  ).toMatchObject({
+    passed: false,
+    reason: "Invalid visual mask selector at index 1: [",
+    evidence: { artifactPaths: [expect.stringMatching(/\.json$/)] },
+  });
   const first = await check(condition, { attemptId: "capture", key });
   expect(first).toMatchObject({ passed: false, reason: "Visual baseline is missing" });
   const paths = first.evidence.artifactPaths as string[];
@@ -258,6 +280,108 @@ it("compares an explicitly approved baseline and writes a failing pixel diff wit
     expect.stringMatching(/\.json$/),
   ]);
 }, 15_000);
+
+it("keeps cart contents visible to web.visual while masking the decoded cookie token", async () => {
+  const opened = await pages.open(
+    {
+      actor: "alice",
+      view: "web",
+      type: "page",
+      url: origin,
+      device: { preset: "desktop", colorScheme: "dark", locale: "fr-CA" },
+      storageState: {
+        cookies: [],
+        origins: [
+          {
+            origin,
+            localStorage: [
+              {
+                name: "initialCart",
+                value: JSON.stringify({
+                  items: [{ name: "Wireless keyboard", quantity: 1 }],
+                  total: "NT$3,030.00",
+                  locale: "en",
+                  status: 200,
+                }),
+              },
+              { name: "item", value: "Wireless keyboard" },
+            ],
+          },
+        ],
+      },
+    },
+    context()
+  );
+  const evidence = "Expected 1 item. Status 200 at /en/cart http://127.0.0.1/";
+  expect(pages.redactEvidence(evidence)).toBe(evidence);
+  await step("cart");
+  const page = pages.entry("web").page;
+  async function render(product: string, total: string) {
+    await page.evaluate(
+      ({ product, total }) => {
+        localStorage.cart = JSON.stringify({ product, total });
+        localStorage.queryCache = JSON.stringify({ queryKey: ["products"] });
+        const token = "fake+cookie/credential==";
+        document.cookie = "cartId=" + encodeURIComponent(JSON.stringify({ token, product, total }));
+        document.body.style.cssText =
+          "margin:0;background:white;color:red;font:20px/32px monospace";
+        document.body.innerHTML = [product, total, token, "12 products in cart"]
+          .map((s) => "<div>" + s + "</div>")
+          .join("");
+      },
+      { product, total }
+    );
+  }
+  await render("Wireless keyboard", "NT$3,030.00");
+  const condition = { type: "web.visual", baseline: "cart", maxDiffRatio: 0 };
+  const key = {
+    caseId: "fixture",
+    caseRevision: "a".repeat(64),
+    check: "cart",
+    environment: "dev",
+    device: opened.browserSettings!,
+  };
+  const first = await check(condition, { attemptId: "before", key }, "cart");
+  const paths = first.evidence.artifactPaths as string[];
+  const png = await readFile(join(dir, paths.find((path) => path.endsWith("-actual.png"))!));
+  for (const top of [0, 32, 64]) {
+    const rgb = await sharp(png)
+      .extract({ left: 0, top, width: 400, height: 32 })
+      .removeAlpha()
+      .raw()
+      .toBuffer();
+    const ink = rgb.some((r, i) => i % 3 === 0 && r > rgb[i + 1]!);
+    expect(ink).toBe(top < 64);
+  }
+  const manifest = {
+    schemaVersion: 1 as const,
+    key,
+    sha256: createHash("sha256").update(png).digest("hex"),
+    version: 1,
+    updatedBy: "fixture",
+    reason: "cart baseline",
+    sourceAttempt: "before",
+  };
+  const baseline = { manifest, png: png.toString("base64") };
+  expect(await check(condition, { attemptId: "same", key, baseline }, "cart")).toMatchObject({
+    passed: true,
+  });
+  await page
+    .locator("body > div")
+    .last()
+    .evaluate((el) => {
+      el.textContent = "99 products in cart";
+    });
+  expect(await check(condition, { attemptId: "quantity", key, baseline }, "cart")).toMatchObject({
+    passed: false,
+    reason: "Visual difference exceeds threshold",
+  });
+  await render("Wireless trackpad", "NT$9,999.99");
+  expect(await check(condition, { attemptId: "changed", key, baseline }, "cart")).toMatchObject({
+    passed: false,
+    reason: "Visual difference exceeds threshold",
+  });
+});
 
 it("flushes redacted network and operation evidence after a selector timeout and cancellation", async () => {
   await open();
@@ -425,3 +549,51 @@ it("allows only explicitly scoped cross-origin windows and closes the child with
     )
   ).rejects.toMatchObject({ code: "unsupported_storage_state" });
 }, 15_000);
+
+it.each(ordinaryVisualCases)(
+  "detects changed $name when both storage and rendered text change",
+  async ({ name, original, changed }) => {
+    const opened = await open();
+    await step("ordinary");
+    const page = pages.entry("web").page;
+    const render = (value: string) =>
+      page.evaluate(
+        ({ name, value }) => {
+          localStorage.setItem(name, value);
+          document.body.textContent = value;
+        },
+        { name, value }
+      );
+    const condition = { type: "web.visual", baseline: "ordinary", maxDiffRatio: 0 };
+    const key = {
+      caseId: "fixture",
+      caseRevision: "a".repeat(64),
+      check: "ordinary",
+      environment: "dev",
+      device: opened.browserSettings!,
+    };
+    await render(original);
+    const first = await check(condition, { attemptId: "capture", key }, "ordinary");
+    const paths = first.evidence.artifactPaths as string[];
+    const png = await readFile(join(dir, paths.find((path) => path.endsWith("-actual.png"))!));
+    const baseline = {
+      manifest: {
+        schemaVersion: 1 as const,
+        key,
+        sha256: createHash("sha256").update(png).digest("hex"),
+        version: 1,
+        updatedBy: "fixture",
+        reason: "ordinary page content",
+        sourceAttempt: "capture",
+      },
+      png: png.toString("base64"),
+    };
+    expect(await check(condition, { attemptId: "same", key, baseline }, "ordinary")).toMatchObject({
+      passed: true,
+    });
+    await render(changed);
+    expect(
+      await check(condition, { attemptId: "changed", key, baseline }, "ordinary")
+    ).toMatchObject({ passed: false, reason: "Visual difference exceeds threshold" });
+  }
+);

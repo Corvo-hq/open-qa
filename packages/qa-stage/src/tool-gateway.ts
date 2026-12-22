@@ -107,6 +107,7 @@ const observationSchema = z.object({
     .custom<() => string | undefined>((fn) => typeof fn === "function")
     .optional(),
   shot: idSchema.max(1024),
+  shotMasked: z.boolean().optional(),
   thumbnail: z.instanceof(Uint8Array),
   fingerprint: z.string(),
   pixels: z.instanceof(Uint8Array).optional(),
@@ -153,7 +154,12 @@ export class ToolGateway {
             const observation = observationSchema.parse(await driver.observe(view, toolContext));
             if (request.screenshots) {
               const shot = this.masking.redactText(observation.shot);
-              const entry = { view, shot, phase: request.phase ?? ("after" as const) };
+              const entry = {
+                view,
+                shot,
+                ...(observation.shotMasked !== undefined && { shotMasked: observation.shotMasked }),
+                phase: request.phase ?? ("after" as const),
+              };
               try {
                 if (!observation.pixels) throw new Error("No pixels");
                 const { data, info } = await sharp(observation.pixels, {
@@ -188,6 +194,7 @@ export class ToolGateway {
               text: boundedEvidenceText(this.masking.redactText(rawText)),
               snapshot: boundedEvidenceText(this.masking.redactText(rawSnapshot)),
               shot: this.masking.redactText(observation.shot),
+              ...(observation.shotMasked !== undefined && { shotMasked: observation.shotMasked }),
               truncated: rawText.length > 16000 || rawSnapshot.length > 16000,
               unavailable: false,
             };
@@ -513,13 +520,18 @@ export class ToolGateway {
         data: output!.data,
         ms: this.options.clock.now() - started,
         ...(before && after ? { changed: this.changed(before, after) } : {}),
-        ...(after ? { shot: after.shot } : {}),
-        ...(output?.image ? { image: output.image } : {}),
+        ...(after
+          ? {
+              shot: after.shot,
+              ...(after.shotMasked !== undefined && { shotMasked: after.shotMasked }),
+            }
+          : {}),
+        ...(output?.image ? { image: output.image, imageMasked: output.data.masked === true } : {}),
       };
     } catch (error) {
       firing?.failed(error);
       result = {
-        ...(output?.image ? { image: output.image } : {}),
+        ...(output?.image ? { image: output.image, imageMasked: output.data.masked === true } : {}),
         ok: false,
         error:
           error instanceof ToolFailure ||
@@ -527,7 +539,12 @@ export class ToolGateway {
             ? { code: error.code, message: error.message }
             : { code: "tool_failed", message: "Tool execution failed" },
         ms: this.options.clock.now() - started,
-        ...(after ? { shot: after.shot } : {}),
+        ...(after
+          ? {
+              shot: after.shot,
+              ...(after.shotMasked !== undefined && { shotMasked: after.shotMasked }),
+            }
+          : {}),
       };
     }
     const { image, ...summary } = result;
@@ -550,6 +567,8 @@ export class ToolGateway {
       ...(context.step ? { step: redact(context.step) } : {}),
       ...(before ? { beforeShot: redact(before.shot) } : {}),
       ...(safeResult.shot ? { shot: safeResult.shot } : {}),
+      ...(before?.shotMasked !== undefined && { beforeShotMasked: before.shotMasked }),
+      ...(after?.shotMasked !== undefined && { shotMasked: after.shotMasked }),
       ...(safeResult.ok && safeResult.changed !== undefined ? { changed: safeResult.changed } : {}),
       ...(!safeResult.ok ? { error: safeResult.error.message } : {}),
       ...(target ? { target } : {}),
