@@ -25,11 +25,14 @@
 - Fixed focus and scroll restoration when returning to Studio Runs and preserved
   search input when results load from the cache.
 - Fixed whole-page scroll restoration when seeking or crossing replay checkpoints.
-- Aligned chapter markers with recordings in Studio and HTML reports. Playback
-  continues with time-linked controls disabled when clock calibration is unavailable.
-- Restored `:root` theme colors and font variables in Studio replay.
-- Masked sensitive Chromium screenshot regions before storage or use as model evidence.
-  Configure `sensitiveSelectors` for custom regions. Studio flags unverified screenshots.
+- Aligned Studio and HTML report chapters with recordings using stage clock calibration.
+  Playback continues with time-linked controls disabled when calibration is unavailable.
+- Restored `:root` theme colors and font variables in Studio replay, including
+  stylesheets updated during playback.
+- Masked sensitive regions in Chromium screenshots, including exploration findings.
+  Set `sensitiveSelectors` for custom regions. Studio flags unverified screenshots.
+- **Breaking:** Screenshot verification adds result trace v2 and CTRF `extra.openQa` v3.
+  Update custom readers and use `readResultTrace` for both trace versions.
 
 ## 0.1.0-alpha.5
 
