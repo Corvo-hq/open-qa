@@ -5,12 +5,14 @@ import { z } from "zod";
 import { artifactScanSchema, type ArtifactScan } from "../artifact-scan";
 import {
   withExecutionObservation,
+  withModelBudget,
   withExecutionBrowserViews,
   type CreateRun,
   ClassificationRegistryError,
   readExecutionSnapshot,
   loadClassificationRegistry,
   type FinishRun,
+  type ModelBudgetSummary,
   type ProjectClassificationRegistry,
   type RunStore,
 } from "@corvo/qa-engine";
@@ -192,6 +194,16 @@ export class FileRunStore implements RunStore {
       );
       if (attemptAudit) stored.run.metadata = { ...stored.run.metadata, attemptAudit };
       await this.save(runId, runSchema.parse({ ...stored, result: outcome, findings }));
+    });
+  }
+
+  async recordBudget(runId: string, summary: ModelBudgetSummary) {
+    await withRunLock(this.qaRoot, runId, async () => {
+      const stored = await this.requireRun(runId);
+      stored.run.metadata = { ...stored.run.metadata, modelBudget: { ...summary } };
+      if (stored.result && summary.blockedRequests > 0) stored.result.errorReason = "budget";
+      if (stored.result?.usage) stored.result.usage = withModelBudget(stored.result.usage, summary);
+      await this.save(runId, stored);
     });
   }
 

@@ -1,8 +1,12 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { spawn } from "node:child_process";
 import { mkdtemp, open, rm, type FileHandle } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ensureDirectory, noFollowWrite } from "./local-files";
+
+// Hard attempts isolate flock alongside their model child processes.
+export const leaseChildEnvironment = new AsyncLocalStorage<NodeJS.ProcessEnv>();
 
 export async function leaseTransaction<T>(
   root: string,
@@ -47,7 +51,11 @@ function lockFile(file: FileHandle, waitSeconds?: number, signal?: AbortSignal):
     const child = spawn(
       "flock",
       ["-x", "-E", "75", ...(waitSeconds === undefined ? [] : ["-w", String(waitSeconds)]), "3"],
-      { stdio: ["ignore", "ignore", "ignore", file.fd], signal }
+      {
+        stdio: ["ignore", "ignore", "ignore", file.fd],
+        signal,
+        env: leaseChildEnvironment.getStore(),
+      }
     );
     child.once("error", () =>
       reject(
