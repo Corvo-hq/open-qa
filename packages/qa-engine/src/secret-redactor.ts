@@ -4,7 +4,6 @@ import { browserCloseReasonSchema, browserIsolationSchema } from "./protocol/web
 import { findingSchema } from "./protocol/reviewer";
 import { leaseFailureSchema, runEventSchema } from "./protocol/events";
 
-const providerKeys = new RegExp(providerKeyPattern.source, "g");
 const REDACTED = "[redacted]";
 const PROTOCOL_FIELDS = new Map<string, ReadonlySet<string>>([
   ["kind", new Set(runEventSchema.options.map((event) => event.shape.kind.value))],
@@ -40,12 +39,77 @@ const PROTOCOL_FIELDS = new Map<string, ReadonlySet<string>>([
   ["layer", new Set(actionTargetSchema.options.map(({ shape }) => shape.layer.value))],
 ]);
 
+// V8 can take seconds on the first use of one large alternation (measured from roughly 50,000
+// characters, depending on the forms), which blocks the event loop past the stage's recording
+// and keep-alive deadlines. Patterns stay well below that.
+const MAX_PATTERN_LENGTH = 16_000;
+
+type Match = { index: number; length: number };
+type Search = (value: string, from: number) => Match | undefined;
+
+const searchText =
+  (form: string): Search =>
+  (value, from) => {
+    const index = value.indexOf(form, from);
+    return index < 0 ? undefined : { index, length: form.length };
+  };
+
+function searchPattern(source: string): Search {
+  const pattern = new RegExp(source, "g");
+  return (value, from) => {
+    pattern.lastIndex = from;
+    const match = pattern.exec(value);
+    return match ? { index: match.index, length: match[0].length } : undefined;
+  };
+}
+
+// Together these match as one alternation of the forms in this order would.
+function searchesForForms(forms: string[]): Search[] {
+  const searches: Search[] = [];
+  let sources: string[] = [];
+  let length = 0;
+  const flush = () => {
+    if (sources.length) searches.push(searchPattern(sources.join("|")));
+    sources = [];
+    length = 0;
+  };
+  for (const form of forms) {
+    const source = form.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (source.length > MAX_PATTERN_LENGTH) {
+      // V8 rejects a compiled pattern with an alternative above roughly 32,000 characters,
+      // so a form this long is searched as plain text. It keeps its place in the order.
+      flush();
+      searches.push(searchText(form));
+      continue;
+    }
+    if (length + source.length > MAX_PATTERN_LENGTH) flush();
+    sources.push(source);
+    length += source.length + 1;
+  }
+  flush();
+  return searches;
+}
+
+// Prefer complete registered values with punctuation, but a short registered
+// prefix such as "sk-proj-" must not truncate a longer provider key.
+function searchesFor(forms: string[]): Search[] {
+  const literals: string[] = [];
+  const keyPrefixes: string[] = [];
+  for (const form of forms)
+    (/^s(?:k(?:-[A-Za-z0-9_-]*)?)?$/.test(form) ? keyPrefixes : literals).push(form);
+  return [
+    ...searchesForForms(literals),
+    searchPattern(providerKeyPattern.source),
+    ...searchesForForms(keyPrefixes),
+  ];
+}
+
 // Replaces known secret values in everything the conductor persists. Adapters keep their own
 // masking; this is the last boundary before the run store.
 export class SecretRedactor {
   private secrets: string[] = [];
   private forms: string[] = [];
-  private pattern = providerKeys;
+  private searches = searchesFor([]);
   constructor(private readonly replacement = REDACTED) {}
 
   add(values: Iterable<string>): void {
@@ -65,18 +129,7 @@ export class SecretRedactor {
     this.forms = [...new Set(this.secrets.flatMap(secretForms))].sort(
       (a, b) => b.length - a.length
     );
-    // Prefer complete registered values with punctuation, but a short registered
-    // prefix such as "sk-proj-" must not truncate a longer provider key.
-    const literals: string[] = [];
-    const keyPrefixes: string[] = [];
-    for (const form of this.forms) {
-      const group = /^s(?:k(?:-[A-Za-z0-9_-]*)?)?$/.test(form) ? keyPrefixes : literals;
-      group.push(form.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-    }
-    this.pattern = new RegExp(
-      [...literals, providerKeyPattern.source, ...keyPrefixes].join("|"),
-      "g"
-    );
+    this.searches = searchesFor(this.forms);
   }
   values(): readonly string[] {
     return this.secrets;
@@ -85,7 +138,31 @@ export class SecretRedactor {
     return providerKeyPattern.test(value) || this.forms.some((form) => value.includes(form));
   }
   text(value: string): string {
-    return value.replace(this.pattern, () => this.replacement);
+    let result = "";
+    let end = 0;
+    for (const match of this.matches(value)) {
+      result += value.slice(end, match.index) + this.replacement;
+      end = match.index + match.length;
+    }
+    return end ? result + value.slice(end) : value;
+  }
+  // Matches as one alternation of every form would: leftmost first, then the longest form.
+  private *matches(value: string): Generator<Match> {
+    const next: (Match | null | undefined)[] = this.searches.map(() => undefined);
+    let from = 0;
+    for (;;) {
+      let best: Match | undefined;
+      for (const [i, search] of this.searches.entries()) {
+        let match = next[i];
+        if (match === undefined || (match && match.index < from))
+          match = next[i] = search(value, from) ?? null;
+        // Strictly earlier only: on a tie the earlier search wins, and it holds the longer forms.
+        if (match && (!best || match.index < best.index)) best = match;
+      }
+      if (!best) return;
+      yield best;
+      from = best.index + best.length;
+    }
   }
   /** Additional masking for free text shared outside a run. */
   shareableText(value: string): string {
@@ -161,7 +238,7 @@ export class SecretRedactor {
   }
   private replace(value: string): { text: string; pending: string } {
     // Only a proper prefix at the tail can continue in the next chunk. The body
-    // uses the same bulk regex as text(), rather than checking every form per byte.
+    // uses the same bulk matching as text(), rather than checking every form per byte.
     const tailStart = (start: number): number => {
       // Hold a trailing raw escape until we know whether a key follows it.
       const keyTail = /(?:(?:\b|(?<=\\[nrt]))s(?:k(?:-[A-Za-z0-9_-]*)?)?|\\[nrt]?)$/.exec(value);
@@ -181,10 +258,10 @@ export class SecretRedactor {
     let end = tailStart(0);
     // A suffix of an already complete match must not split that match. A match
     // starting at end stays buffered (e.g. base64 awaiting its padding).
-    if (end < value.length && this.pattern)
-      for (const match of value.matchAll(this.pattern)) {
+    if (end < value.length)
+      for (const match of this.matches(value)) {
         if (match.index >= end) break;
-        if (match.index + match[0].length > end) end = tailStart(match.index + match[0].length);
+        if (match.index + match.length > end) end = tailStart(match.index + match.length);
       }
     return { text: this.text(value.slice(0, end)), pending: value.slice(end) };
   }
