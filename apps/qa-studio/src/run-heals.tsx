@@ -1,13 +1,27 @@
 "use client";
 import { useState } from "react";
 import { modelAccessLabel } from "@corvo/qa-inspect";
+import { ScreenshotMaskWarning } from "./screenshot-mask-warning";
 import { QA_STATUS } from "@corvo/qa-inspect/vocabulary";
 import type { RunDetail } from "./run-types";
-function Shot({ src, label, recorded }: { src: string; label: string; recorded: boolean }) {
+export function Shot({
+  src,
+  label,
+  recorded,
+  masked,
+}: {
+  src: string;
+  label: string;
+  recorded: boolean;
+  masked?: boolean;
+}) {
   const [failed, setFailed] = useState(false);
   return (
     <figure className="min-w-0 space-y-2">
-      <figcaption className="text-small text-fg-2">{label}</figcaption>
+      <figcaption className="text-small text-fg-2">
+        {label}
+        <ScreenshotMaskWarning recorded={recorded} masked={masked} />
+      </figcaption>
       {!recorded || failed ? (
         <p className="text-small text-fg-2 border-hairline rounded-lg border p-4">
           {recorded ? "Screenshot unavailable." : "Not recorded"}
@@ -73,11 +87,13 @@ export function RunHeals({ heals, base }: { heals: RunDetail["heals"]; base: str
             <Shot
               src={`${base}/shot?seq=${heal.seq}&side=before`}
               label={`Before healing: ${heal.step}`}
+              masked={heal.beforeShotMasked}
               recorded={heal.before}
             />
             <Shot
               src={`${base}/shot?seq=${heal.seq}&side=after`}
               label={`After healing: ${heal.step}`}
+              masked={heal.shotMasked}
               recorded={heal.after}
             />
           </div>

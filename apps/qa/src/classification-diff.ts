@@ -1,3 +1,4 @@
+import { gitEnvironment } from "./git-environment";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { SecretRedactor } from "@corvo/qa-engine";
@@ -28,6 +29,7 @@ export async function scopedClassificationDiff(options: {
   root: string;
   baseline: string;
   current: string;
+  modelKeys?: readonly string[];
   sourceFiles?: readonly string[];
   redactor: SecretRedactor;
 }): Promise<string | null> {
@@ -35,7 +37,14 @@ export async function scopedClassificationDiff(options: {
   if (!files?.length || files.length > 64 || !files.every(safeClassificationSource)) return null;
   const paths = [...new Set(files)].map((file) => `:(top,literal)${file}`);
   const git = async (args: string[]) =>
-    (await execute("git", args, { cwd: options.root, timeout: 5000, maxBuffer: 128_000 })).stdout;
+    (
+      await execute("git", args, {
+        cwd: options.root,
+        env: gitEnvironment(options.modelKeys),
+        timeout: 5000,
+        maxBuffer: 128_000,
+      })
+    ).stdout;
   try {
     for (const revision of [options.baseline, options.current]) {
       const entries = (await git(["ls-tree", "-rz", revision, "--", ...paths]))

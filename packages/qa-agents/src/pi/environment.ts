@@ -1,3 +1,4 @@
+import { gatewayModelSchema, validateModel } from "@corvo/qa-engine/model-settings";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
@@ -18,7 +19,10 @@ export async function preparePiEnvironment(start: AgentStartOptions, host: NodeJ
   const key = access.env.OPENAI_API_KEY ? "OPENAI_API_KEY" : "ANTHROPIC_API_KEY";
   if (!access.env[key]) throw new Error("Pi requires OPENAI_API_KEY or ANTHROPIC_API_KEY");
   if (!start.model?.trim()) throw new Error("Pi requires an explicit model (heal.model)");
-  const baseUrl = access.env.OPENAI_BASE_URL;
+  if (key === "OPENAI_API_KEY" && access.env.OPENAI_BASE_URL) gatewayModelSchema.parse(start.model);
+  else validateModel(key === "OPENAI_API_KEY" ? "openai" : "anthropic", start.model);
+  const baseUrl =
+    key === "OPENAI_API_KEY" ? access.env.OPENAI_BASE_URL : access.env.QA_BUDGET_PROXY_URL;
   if (baseUrl) {
     const url = new URL(baseUrl);
     if (
@@ -52,17 +56,17 @@ export async function preparePiEnvironment(start: AgentStartOptions, host: NodeJ
       }),
       { mode: 0o600 }
     );
-    const provider = key === "OPENAI_API_KEY" ? "qa" : "anthropic";
-    if (key === "OPENAI_API_KEY")
+    const provider = key === "OPENAI_API_KEY" || baseUrl ? "qa" : "anthropic";
+    if (provider === "qa")
       await writeFile(
         join(agent, "models.json"),
         JSON.stringify({
           providers: {
             qa: {
               baseUrl: baseUrl ?? "https://api.openai.com/v1",
-              api: "openai-completions",
-              apiKey: "$OPENAI_API_KEY",
-              authHeader: true,
+              api: key === "OPENAI_API_KEY" ? "openai-completions" : "anthropic-messages",
+              apiKey: "$" + key,
+              authHeader: key === "OPENAI_API_KEY",
               compat: { supportsDeveloperRole: false, supportsReasoningEffort: false },
               models: [{ id: start.model, input: ["text", "image"] }],
             },

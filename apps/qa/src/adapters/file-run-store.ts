@@ -5,12 +5,14 @@ import { z } from "zod";
 import { artifactScanSchema, type ArtifactScan } from "../artifact-scan";
 import {
   withExecutionObservation,
+  withModelBudget,
   withExecutionBrowserViews,
   type CreateRun,
   ClassificationRegistryError,
   readExecutionSnapshot,
   loadClassificationRegistry,
   type FinishRun,
+  type ModelBudgetSummary,
   type ProjectClassificationRegistry,
   type RunStore,
 } from "@corvo/qa-engine";
@@ -21,6 +23,8 @@ import {
   type Classification,
   type ClassificationCorrection,
   findingSchema,
+  explorationSchema,
+  type Exploration,
   jsonObjectSchema,
   millisecondsSchema,
   runEventSchema,
@@ -46,6 +50,7 @@ import { classificationCorrection, validateClassificationWrite } from "./classif
 const runSchema = z.strictObject({
   classification: classificationSchema.nullable().default(null),
   classificationLabels: z.array(classificationLabelSchema).default([]),
+  exploration: explorationSchema.optional(),
   findings: z.array(findingSchema).default([]),
   run: z.strictObject({
     id: z.string(),
@@ -102,7 +107,7 @@ export class FileRunStore implements RunStore {
   async appendEvents(runId: string, events: readonly RunEvent[]): Promise<void> {
     await withRunLock(this.qaRoot, runId, async () => {
       const stored = await this.requireRun(runId);
-      if (stored.result) throw new Error(`Run is finished: ${runId}`);
+      if (stored.result || stored.exploration) throw new Error(`Run is finished: ${runId}`);
       let { lastSeq, lastT } = stored.eventIndex;
       const validated = events.map((event) => runEventSchema.parse(event));
       for (const event of validated) {
@@ -148,10 +153,22 @@ export class FileRunStore implements RunStore {
     });
   }
 
+  async finishExploration(runId: string, exploration: Exploration, findings: FileRun["findings"]) {
+    await withRunLock(this.qaRoot, runId, async () => {
+      const stored = await this.requireRun(runId);
+      if (stored.result || stored.exploration) throw new Error(`Run is finished: ${runId}`);
+      await this.save(runId, {
+        ...stored,
+        exploration: explorationSchema.parse(exploration),
+        findings: z.array(findingSchema).parse(findings),
+      });
+    });
+  }
+
   async finishRun(runId: string, result: FinishRun): Promise<void> {
     await withRunLock(this.qaRoot, runId, async () => {
       const stored = await this.requireRun(runId);
-      if (stored.result) throw new Error(`Run is finished: ${runId}`);
+      if (stored.result || stored.exploration) throw new Error(`Run is finished: ${runId}`);
       const {
         executionObservation,
         browserViews,
@@ -177,6 +194,16 @@ export class FileRunStore implements RunStore {
       );
       if (attemptAudit) stored.run.metadata = { ...stored.run.metadata, attemptAudit };
       await this.save(runId, runSchema.parse({ ...stored, result: outcome, findings }));
+    });
+  }
+
+  async recordBudget(runId: string, summary: ModelBudgetSummary) {
+    await withRunLock(this.qaRoot, runId, async () => {
+      const stored = await this.requireRun(runId);
+      stored.run.metadata = { ...stored.run.metadata, modelBudget: { ...summary } };
+      if (stored.result && summary.blockedRequests > 0) stored.result.errorReason = "budget";
+      if (stored.result?.usage) stored.result.usage = withModelBudget(stored.result.usage, summary);
+      await this.save(runId, stored);
     });
   }
 

@@ -28,6 +28,7 @@ import {
   type EventObjects,
 } from "../db/event-chunks";
 import { PgQueries, type RunRow } from "../db/queries";
+import type { LeaseWait } from "../db/schema";
 import { assertNewRunMetadata } from "./run-metadata";
 
 const createSchema = z.strictObject({
@@ -168,8 +169,8 @@ export class PgRunStore implements RunStore {
       this.writable(run);
       for (const [index, finding] of findings.entries()) {
         await client.query(
-          `INSERT INTO qa.findings (project_id,run_id,ordinal,actor,step,category,severity,description,event_seqs,shots)
-          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10::jsonb)`,
+          `INSERT INTO qa.findings (project_id,run_id,ordinal,actor,step,category,severity,description,event_seqs,shots,details)
+          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10::jsonb,$11::jsonb)`,
           [
             this.project,
             runId,
@@ -181,6 +182,13 @@ export class PgRunStore implements RunStore {
             finding.description,
             JSON.stringify(finding.eventSeqs),
             JSON.stringify(finding.shots),
+            JSON.stringify({
+              title: finding.title,
+              expected: finding.expected,
+              reproductionSteps: finding.reproductionSteps,
+              replay: finding.replay,
+              fingerprint: finding.fingerprint,
+            }),
           ]
         );
       }
@@ -202,7 +210,7 @@ export class PgRunStore implements RunStore {
       const updatedMetadata = attemptAudit ? { ...metadata, attemptAudit } : metadata;
       assertPostgresText(updatedMetadata);
       await client.query(
-        `UPDATE qa.runs SET verdict=$3,finished_at=$4,reason=$5,metadata=$6,usage=$7,error_reason=$8,cost_usd=COALESCE(($7::jsonb->>'costUsd')::double precision,cost_usd),phase='finished',heartbeat_at=clock_timestamp()
+        `UPDATE qa.runs SET verdict=$3,finished_at=$4,reason=$5,metadata=$6,usage=$7,error_reason=$8,cost_usd=COALESCE(($7::jsonb->>'costUsd')::double precision,cost_usd),phase='finished',lease_wait=NULL,heartbeat_at=clock_timestamp()
         WHERE project_id=$1 AND id=$2`,
         [
           this.project,
@@ -271,11 +279,11 @@ export class PgRunStore implements RunStore {
   async readFindings(runId: string) {
     publicId.parse(runId);
     const { rows } = await this.db.pool.query(
-      `SELECT actor,step,category,severity,description,event_seqs AS "eventSeqs",shots
+      `SELECT jsonb_strip_nulls(jsonb_build_object('actor',actor,'step',step,'category',category,'severity',severity,'description',description,'eventSeqs',event_seqs,'shots',shots)) || details AS finding
       FROM qa.findings WHERE project_id=$1 AND run_id=$2 ORDER BY ordinal`,
       [this.project, runId]
     );
-    return z.array(findingSchema).parse(rows);
+    return rows.map((row) => findingSchema.parse(row.finding));
   }
   /** Attach all subsequent writes to this lease's owner/epoch; unfenced writers then fail. */
   async claimRun(runId: string, token: LeaseFence): Promise<PgRunStore> {
@@ -457,6 +465,12 @@ export class PgRunStore implements RunStore {
           runId,
           e.phase,
         ]);
+      const wait = leaseWait(e);
+      if (wait !== undefined)
+        await client.query(
+          "UPDATE qa.runs SET lease_wait=$3::jsonb WHERE project_id=$1 AND id=$2",
+          [this.project, runId, wait && JSON.stringify(wait)]
+        );
       if (e.kind === "usage" && e.costUsd !== undefined)
         await client.query(
           "UPDATE qa.runs SET cost_usd=cost_usd+$3 WHERE project_id=$1 AND id=$2",
@@ -480,6 +494,23 @@ export class PgRunStore implements RunStore {
         );
     }
   }
+}
+/** The wait an event starts (a value) or ends (null); undefined when it changes neither. */
+function leaseWait(e: RunEvent): LeaseWait | null | undefined {
+  if (e.kind === "run_phase") return e.phase === "leasing" ? { t: e.t, resources: null } : null;
+  if (e.kind === "lease_requested")
+    return {
+      t: e.t,
+      resources: e.resources.map(({ actor, kind, count, resource, step }) => ({
+        actor,
+        kind,
+        count,
+        ...(resource !== undefined && { resource }),
+        ...(step !== undefined && { step }),
+      })),
+    };
+  if (e.kind === "lease_acquired" || e.kind === "lease_failed") return null;
+  return undefined;
 }
 function encodeEventsForHistory(events: RunEvent[]) {
   let seq = 0,

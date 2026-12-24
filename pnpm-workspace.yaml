@@ -23,6 +23,7 @@ overrides:
   "@earendil-works/pi-telemetry": 1.0.4
   "@earendil-works/pi-tui": 1.0.4
 packages:
+  - testing/model-cli
   - apps/qa-studio
   - apps/qa
   - packages/eslint-config

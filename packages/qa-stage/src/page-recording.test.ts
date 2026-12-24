@@ -80,7 +80,7 @@ beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "page-recording-"));
   const clock = createStageClock();
   log = new EventLog(join(dir, "events.ndjson"), clock);
-  recording = new PageRecording(dir, clock, ["stage-token-fixture"]);
+  recording = new PageRecording(dir, clock, ["stage-token-fixture"], [".private-fixture"]);
   pages = new PageViews(
     pageConfigSchema.parse({ target: "dev", allowedOrigins: [origin], timeoutMs: 5000 }),
     dir,
@@ -247,6 +247,12 @@ it("records navigation, cursor paths, input and diagnostics without serializing 
   });
   await page.mouse.move(10, 10);
   await page.mouse.move(200, 100, { steps: 8 });
+  await page.evaluate(() => {
+    const el = document.createElement("aside");
+    el.className = "private-fixture";
+    el.textContent = "blocked fixture text";
+    document.body.append(el);
+  });
   await page.locator("input").fill("visible fixture input");
   await page.getByRole("button").click();
   await page.evaluate(() => console.log(document.cookie, localStorage.getItem("session")));
@@ -255,11 +261,12 @@ it("records navigation, cursor paths, input and diagnostics without serializing 
   await page.locator("input").fill("after navigation");
   await recording.drivers.recordStop({ views: "all" }, context());
   const { index, events } = await rows();
+  expect(JSON.stringify(events)).not.toContain("blocked fixture text");
   expect(index.calibrations).toHaveLength(2);
   expect(events.filter((row) => row.event.type === 2).length).toBeGreaterThanOrEqual(2);
   expect(
     events.some((row) => JSON.stringify(row.event.data).includes("visible fixture input"))
-  ).toBe(true);
+  ).toBe(false);
   expect(
     events.some(
       (row) => row.event.type === 3 && JSON.stringify(row.event.data).includes('"source":1')
@@ -290,7 +297,7 @@ it("records navigation, cursor paths, input and diagnostics without serializing 
   try {
     const frame = replay.page.frameLocator("iframe").first();
     expect(await frame.locator("output").textContent()).toBe("/next");
-    expect(await frame.locator("input").inputValue()).toBe("after navigation");
+    expect(await frame.locator("input").inputValue()).toMatch(/^\*+$/);
     expect(replay.misses).toEqual([]);
   } finally {
     await replay.browser.close();
@@ -615,6 +622,28 @@ it("drops an oversized message without permanently stopping the view", async () 
   await recording.drivers.recordStart({ views: "all" }, context());
   await recording.drivers.recordStop({ views: "all" }, context());
 });
+it("does not emit a recording stop when the page closes during start", async () => {
+  await pages.open({ view: "alice.web", actor: "alice", type: "page", url: origin }, context());
+  const page = pages.entry("alice.web").page;
+  vi.spyOn(page, "evaluate").mockImplementationOnce(async () => {
+    await page.close();
+    throw new Error("Page closed during start");
+  });
+  await expect(
+    recording.drivers.recordStart({ views: ["alice.web"] }, context())
+  ).rejects.toMatchObject({
+    code: "record_start_failed",
+  });
+  expect(
+    log.after(0).filter((e) => e.kind === "record_started" || e.kind === "record_stopped")
+  ).toEqual([]);
+  await expect(
+    recording.drivers.recordStop({ views: ["alice.web"] }, context())
+  ).rejects.toMatchObject({
+    code: "not_recording",
+  });
+});
+
 it("keeps the browser usable after a recording start deadline", async () => {
   await pages.open({ view: "alice.web", actor: "alice", type: "page", url: origin }, context());
   const page = pages.entry("alice.web").page;

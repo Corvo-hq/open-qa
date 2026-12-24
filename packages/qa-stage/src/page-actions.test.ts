@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { inject, afterEach, beforeEach, expect, it, vi } from "vitest";
 import { FakeClock, FakeStage } from "@corvo/qa-engine/testing";
 import type { JsonObject } from "@corvo/qa-engine/protocol";
 import { PageViews } from "./page-views";
@@ -43,7 +43,12 @@ beforeEach(async () => {
   origin = `http://127.0.0.1:${(fixture.address() as AddressInfo).port}`;
   dir = await mkdtemp(join(tmpdir(), "page-actions-"));
   pages = new PageViews(
-    pageConfigSchema.parse({ target: "dev", allowedOrigins: [origin], timeoutMs: 5000 }),
+    pageConfigSchema.parse({
+      isolation: inject("isolation"),
+      target: "dev",
+      allowedOrigins: [origin],
+      timeoutMs: 5000,
+    }),
     dir,
     ["alice"],
     fallback
@@ -218,4 +223,23 @@ it("classifies a browser closed during a locator wait without raw error content"
     ok: false,
     error: { code: "browser_closed", message: "Browser view closed" },
   });
+});
+
+it.each([
+  "[",
+  ".x::before",
+  ":is(.acct::before)",
+  ".a\\",
+  "a:first-letter",
+  '[data-testid="balance',
+  "[data-testid=balance] /* balance",
+  ":not(:not([data-testid=balance])",
+])("rejects invalid target selector %s before navigation", async (selector) => {
+  pages.config.sensitiveSelectors = [selector, ".acct"];
+  await expect(
+    pages.open(
+      { actor: "alice", view: "invalid", type: "page", url: origin },
+      { emit: new FakeStage().append, signal: actionController.signal }
+    )
+  ).rejects.toThrow("Invalid sensitiveSelectors entry at index 0");
 });

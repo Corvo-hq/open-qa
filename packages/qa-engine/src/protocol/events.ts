@@ -12,6 +12,7 @@ import {
   verdictSchema,
 } from "./common";
 
+import { browserCloseReasonSchema, browserIsolationSchema } from "./web";
 import { reviewerResultSchema } from "./reviewer";
 
 const context = {
@@ -22,7 +23,22 @@ const context = {
   step: idSchema.optional(),
   by: z.enum(["agent", "program", "replay", "hook", "conductor", "system"]),
 };
+/**
+ * The stage's clock on the run's: run time = stage time + `offset`, wrong by `error` at most.
+ * Recordings and the stage's own event log are in stage time; the run log is in run time. When
+ * `unavailable`, nobody knows the offset: the stage did not answer in time, or too slowly to tell,
+ * or the run is still `measuring` it.
+ */
+export const stageClockSchema = z.union([
+  z.strictObject({ offset: z.number().finite(), error: millisecondsSchema }),
+  z.strictObject({ unavailable: z.enum(["measuring", "unanswered", "imprecise"]) }),
+]);
+export type StageClock = z.infer<typeof stageClockSchema>;
 const recording = { view: idSchema, format: z.literal("rrweb"), index: idSchema };
+
+/** Why a wait for resources ended without a lease. */
+export const leaseFailureSchema = z.enum(["timeout", "budget", "canceled", "error"]);
+export type LeaseFailure = z.infer<typeof leaseFailureSchema>;
 
 export const runEventSchema = z.discriminatedUnion("kind", [
   z.strictObject({
@@ -50,6 +66,8 @@ export const runEventSchema = z.discriminatedUnion("kind", [
     mode: z.enum(["auto", "review"]),
     outcome: z.enum(["passed", "failed"]),
     cache: z.enum(["saved", "pending", "unavailable"]),
+    beforeShotMasked: z.boolean().optional(),
+    shotMasked: z.boolean().optional(),
     beforeShot: idSchema.optional(),
     shot: idSchema.optional(),
   }),
@@ -70,6 +88,7 @@ export const runEventSchema = z.discriminatedUnion("kind", [
         actor: idSchema,
         step: idSchema,
         tool: idSchema,
+        /** In stage time: the actions of one barrier compare only with each other. */
         startedAt: millisecondsSchema.optional(),
         ok: z.boolean(),
       })
@@ -97,6 +116,34 @@ export const runEventSchema = z.discriminatedUnion("kind", [
     agentAt: z.enum(["host", "stage"]).optional(),
     marker: idSchema.optional(),
   }),
+  // What a run that records knows about the stage's clock: `measuring` once it starts to find out,
+  // then the result as soon as there is one. The last one counts. A log without any is of a run
+  // that recorded nothing, or from before runs measured this, mixing run time with stage time.
+  z.strictObject({ ...context, kind: z.literal("stage_clock"), clock: stageClockSchema }),
+  // The run starts waiting for resources: names and counts only, never a resource value.
+  // The wait ends with lease_acquired or lease_failed; older logs have no request.
+  z.strictObject({
+    ...context,
+    kind: z.literal("lease_requested"),
+    resources: z
+      .array(
+        z.strictObject({
+          actor: idSchema,
+          kind: idSchema,
+          count: z.number().int().positive(),
+          /** Named (`kind: "named"`) leases only: the exclusive resource asked for. */
+          resource: idSchema.optional(),
+          /** The actor's first step, which cannot start until the lease is granted. */
+          step: idSchema.optional(),
+        })
+      )
+      .min(1),
+  }),
+  z.strictObject({
+    ...context,
+    kind: z.literal("lease_failed"),
+    reason: leaseFailureSchema,
+  }),
   z.strictObject({
     ...context,
     kind: z.literal("lease_acquired"),
@@ -107,12 +154,22 @@ export const runEventSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     ...context,
     kind: z.literal("view_opened"),
+    pagePathHash: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
+    isolation: browserIsolationSchema.optional(),
     actor: idSchema,
     view: idSchema,
     type: z.enum(["page", "rendered"]),
     url: z.url(),
   }),
-  z.strictObject({ ...context, kind: z.literal("view_closed"), view: idSchema }),
+  z.strictObject({
+    ...context,
+    kind: z.literal("view_closed"),
+    view: idSchema,
+    reason: browserCloseReasonSchema.optional(),
+  }),
   z.strictObject({
     ...context,
     kind: z.literal("step_phase"),
@@ -130,6 +187,8 @@ export const runEventSchema = z.discriminatedUnion("kind", [
     ok: z.boolean(),
     ms: millisecondsSchema,
     changed: z.boolean().optional(),
+    beforeShotMasked: z.boolean().optional(),
+    shotMasked: z.boolean().optional(),
     beforeShot: idSchema.optional(),
     shot: idSchema.optional(),
     target: actionTargetSchema.optional(),

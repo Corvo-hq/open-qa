@@ -2,7 +2,7 @@ import { z } from "zod";
 import { acceptanceCriterionSchema } from "./acceptance";
 import { idSchema, jsonObjectSchema } from "./common";
 
-// Pixels are intentionally unmasked. Keep them out of persisted calibration JSON.
+// Stage captures carry optional mask provenance. Keep them out of persisted calibration JSON.
 export const MAX_ASSESSMENT_IMAGES = 16;
 export const MAX_ASSESSMENT_IMAGE_BYTES = 128 * 1024;
 export const evidenceImageSchema = z.strictObject({
@@ -14,6 +14,7 @@ export const evidenceImageSchema = z.strictObject({
 export const evidenceScreenshotSchema = z.strictObject({
   view: idSchema,
   shot: idSchema.max(1024).optional(),
+  shotMasked: z.boolean().optional(),
   phase: z.enum(["before", "after"]),
   image: evidenceImageSchema.optional(),
   omitted: z.string().max(1024).optional(),
@@ -23,6 +24,7 @@ export const evidenceViewSchema = z.strictObject({
   text: z.string().max(16000).optional(),
   snapshot: z.string().max(16000).optional(),
   shot: idSchema.max(1024).optional(),
+  shotMasked: z.boolean().optional(),
   truncated: z.boolean(),
   unavailable: z.boolean(),
 });
@@ -60,3 +62,16 @@ export const evidenceBundleSchema = z.strictObject({
 export type EvidenceBundle = z.infer<typeof evidenceBundleSchema>;
 export type CaptureEvidenceRequest = z.infer<typeof captureEvidenceRequestSchema>;
 export type CaptureEvidenceResponse = z.infer<typeof captureEvidenceResponseSchema>;
+
+export const artifactScanSchema = z.object({
+  findingsSha256: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
+  status: z.enum(["passed", "secret-leak"]),
+  files: z.record(z.string(), z.string()),
+  findings: z.array(
+    z.object({ file: z.string(), reason: z.enum(["known-secret", "unscannable"]) })
+  ),
+});
+export type ArtifactScan = z.infer<typeof artifactScanSchema>;

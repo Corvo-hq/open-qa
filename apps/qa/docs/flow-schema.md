@@ -110,9 +110,9 @@ before loading flows. Each configuration layer is validated before merging. Late
 recursively and arrays replace completely (including `[]`). A flow with
 `budget: { minutes: 6 }` gets `{ actions: 40, minutes: 6, usd: 1 }` in this example.
 
-`config.yaml` also accepts top-level `judge: { confidenceThreshold, timeoutMs, model }`: threshold 0–1 (default 0.7), timeout 1–300000 ms (default 60000), and an optional team LiteLLM deployment alias (required for team calls). Local tool-free runtime sessions use their runtime default model. See [independent judge](manual.md#獨立-judge).
+`config.yaml` also accepts top-level `judge: { confidenceThreshold, timeoutMs, model }`: threshold 0–1 (default 0.7), timeout 1–300000 ms (default 60000), and an optional team LiteLLM deployment alias (required for team calls). Local tool-free sessions use the role’s optional provider-specific override (for example, `localModel: { anthropic: opus, openai: gpt-5.6-sol }`) or the effective flow model. See [independent judge](manual.md#獨立-judge).
 
-`config.yaml` also accepts top-level `budgets` keyed by `T1`–`T4`, and `confirmAbove`. Resolve the effective tier from defaults → suite → flow first, then merge each budget field in ascending precedence: `budgets[resolvedTier]` → `defaults.budget` → suite `budget` → flow `budget`. An omitted limit is unrestricted. Every actions limit is a positive integer; minutes and usd are positive finite numbers. Subscription runs have no dollar amount and do not apply usd limits. USD limits stop work once reported spend reaches the limit. Overshoot depends on runtime reporting frequency; there is no 110% guarantee (H96=A). Pre-call hard limits are tracked separately in [#1266](../../../ARCHITECTURE.md).
+`config.yaml` also accepts top-level `budgets` keyed by `T1`–`T4`, and `confirmAbove`. Resolve the effective tier from defaults → suite → flow first, then merge each budget field in ascending precedence: `budgets[resolvedTier]` → `defaults.budget` → suite `budget` → flow `budget`. An omitted limit is unrestricted. Every actions limit is a positive integer; minutes and usd are positive finite numbers. Subscription runs have no dollar amount and do not apply usd limits. By default, USD limits stop work once reported spend reaches the limit. Overshoot depends on runtime reporting frequency. For local API keys, see [per-attempt pre-call enforcement](#per-attempt-usd-hard-limit-local-api-keys).
 
 `confirmAbove` uses the same positive field constraints, with omitted fields defaulting to 500 actions, 30 minutes and USD 5. It controls CLI estimate confirmation, separately from run limits. Both local and remote CLI read it from `--root` (default `.qa`); remote still executes published flows. Estimates exclude budget-interrupted attempts.
 
@@ -247,6 +247,7 @@ views:
   web:
     surface: web
     start: /sign-in
+    isolation: context
     device:
       browser: chromium
       preset: mobile
@@ -260,6 +261,8 @@ steps:
       - web.visual: { baseline: sign-in, maxDiffRatio: 0.001, mask: ["#clock"] }
       - web.a11y: {}
 ```
+
+`isolation` selects a separate Chromium process (`process`) or a private BrowserContext in a browser shared by the same actor’s views (`context`) for a stage-managed page or rendered view. Omitting it inherits the stage's `page.isolation`, which defaults to `context` for headless runs and `process` for headed runs. A managed child window inherits the owner’s selection. Headless actors use separate browsers and clipboards; the views sharing a browser also share its clipboard. Headed browsers on the same desktop may share the system clipboard in either mode. The effective mode appears in the `view_opened` event and rrweb manifest. With two actors and six views on 2 vCPU / 4 GiB, cgroup peak memory fell by 27% and median view-open time by 45%. On 8 vCPU the screenshot medians were within 0.1 ms. Select `process` for the strongest isolation. A browser crash affects every view hosted by that process. See the [stage measurements and resource limits](../../../packages/qa-stage/README.md#isolation-measurements).
 
 `device` is optional and applies to Web views. Chromium is the supported browser.
 Firefox and WebKit declarations fail validation. The standard desktop viewport is
@@ -299,7 +302,7 @@ imports of IndexedDB or sessionStorage are blocked.
    A missing baseline fails the check and publishes an actual PNG and JSON
    candidate. The JSON records the exact `repositoryPath`, `key`, `actualSha256`,
    `attemptId`, masks and threshold.
-2. Review the candidate and its contents. In the consumer repository's QA
+2. Check the candidate JSON’s `shotMasked` before approval. If false or missing, inspect the image locally for visible secrets before committing it. In the consumer repository's QA
    directory (typically `.qa`), copy the actual PNG to
    `<repositoryPath>.png`. Add a sibling `<repositoryPath>.json` with
    `schemaVersion: 1`, the candidate's `key`, a positive integer `version`,
@@ -513,3 +516,96 @@ notifications use the operator-controlled process environment
 `heal.discordChannelId` is rejected. See the
 [self-heal manual](manual.md#自我修正與-t1-審核). They are distinct from the
 flow's `heal` policy and cannot be placed under `defaults`.
+
+## Local model and authentication settings
+
+With no model settings, a local run uses Claude Code with subscription login. Open **Settings → Configuration → Local model defaults** in `open-qa studio --allow-run --root .qa` to select Anthropic (Claude Code) or OpenAI (Codex), choose subscription or API key, and pick a suggested model or enter a model ID. Leave the password field blank to keep the saved key. Studio stores its selections and keys in `.qa/.env` with mode 0600. The settings page shows the last four characters of a saved key. The normal read-only Studio can display these defaults.
+
+In `config.yaml`, put project-wide settings under `defaults.modelSettings`:
+
+```yaml
+defaults:
+  modelSettings:
+    provider: openai
+    auth: api-key
+    model: gpt-5.6-sol
+    keyEnv: QA_OPENAI_KEY
+```
+
+Set the value of `QA_OPENAI_KEY` in the QA root's `.env` or in the CLI environment. Without `keyEnv`, the runner looks for `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`. Inline credentials in flow and config files are rejected. Subscription mode uses the selected CLI's existing subscription login. Codex runs on the host.
+
+Each field resolves in ascending priority: built-in defaults, Studio defaults (`QA_MODEL_PROVIDER`, `QA_MODEL_AUTH`, `QA_MODEL_ID`), project `defaults.modelSettings`, nearest `_suite.yaml`'s `modelSettings`, flow `modelSettings`, then explicit CLI `--runtime`, `--model` and `--model-access` flags. For example, a flow can specify `modelSettings: {provider: anthropic, auth: subscription, model: sonnet}`. Process variables override matching `.env` names. When changing providers, select a compatible model and key variable. Known model families are checked locally. Availability of a custom model depends on the provider account.
+
+| Local caller                        | Model selection                                                                                                                                                                                                                                                       |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| QA actor                            | Effective flow model, otherwise the selected CLI adapter's default.                                                                                                                                                                                                   |
+| Heal                                | Project `heal.model` when compatible. When healing uses the actor runtime, a missing or other-provider model inherits that flow’s model. Explicit Pi healing requires a model and API credentials.                                                                    |
+| Judge, reviewer, failure classifier | Project `judge.localModel`, `reviewer.localModel`, or `classifier.localModel`, respectively. Each is an optional map keyed by `anthropic` and `openai`. A missing provider entry inherits the effective model of that flow. Each starts a separate tool-free session. |
+| Issue draft generation and repair   | Project or Studio model defaults, with `draft --model` taking priority. Without configured defaults, draft uses its existing Pi team-key path and requires an explicit model.                                                                                         |
+
+Set permissions with `chmod 600 .qa/.env`. In consumer projects, ignore `.qa/.env` and `.qa/.env.*` in Git. Model configuration uses `.qa/.env`; resource leases and target credentials use `.qa/.env.local`. Studio serializes writes with Linux `flock` and recovers an interrupted temporary file on the next write.
+
+Gateway deployment aliases remain in `judge.model`, `reviewer.model`, and `classifier.model`. Explicit Pi healing uses its own credentials: `OPENAI_API_KEY` with `OPENAI_BASE_URL` when supplied, otherwise `ANTHROPIC_API_KEY` if there is no OpenAI key. OpenAI-compatible gateways may route arbitrary model families. Codex API-key sessions use OpenAI’s Responses endpoint directly. Codex subscription sessions use models in the installed catalog.
+
+Local defaults apply to CLI and Studio runs. Queued server runs use the operator's credential resolver and team gateway configuration.
+
+Inline credential detection recognizes provider prefixes and opaque legacy `sk-` keys with at least 32 payload characters. Short gateway credentials must also come from the environment. Their registered values are masked during runs.
+
+### Per-attempt USD hard limit (local API keys)
+
+Set `budget: { usd: 2, enforcement: hard }` to reserve funds before sending model requests. Omit
+`enforcement` or select `reported` for the existing stop-on-reported-spend behavior. A retry starts
+a new attempt with its own limit. Actor lanes, judge, reviewer batches, classifier (including
+post-retry classification) and heal share the original attempt's allowance. Use API key authentication
+and local host placement. Hard mode rejects subscription runs before model execution. Subscription
+usage has no per-call USD charge.
+
+Set `QA_BUDGET_PRICES` in the process environment or the private project `.env`. It is a JSON array.
+Use the exact model ID sent over HTTP in the flow and in the price table. Set a concrete
+Claude model in place of a CLI alias such as `sonnet`. All selected flows and role prices are
+checked before the first stage starts. The following standard text rates were checked on
+2026-12-22 against the [Anthropic pricing table](https://platform.claude.com/docs/en/about-claude/pricing)
+and the [GPT-5.4 model page](https://developers.openai.com/api/docs/models/gpt-5.4).
+Divide each per-million-token price by 1,000,000. For example, Sonnet input at $3 per million
+is $0.000003 per token. Verify the prices for your account and gateway before using them.
+
+```dotenv
+QA_BUDGET_PRICES='[{"provider":"anthropic","model":"claude-sonnet-4-6","max_image_tokens":1568,"max_input_tokens":200000,"max_output_tokens":64000,"input_cost_per_token":0.000003,"output_cost_per_token":0.000015,"cache_read_input_token_cost":0.0000003,"cache_creation_input_token_cost":0.00000375},{"provider":"openai","model":"gpt-5.4","max_image_tokens":3001,"max_input_tokens":200000,"max_output_tokens":8192,"input_cost_per_token":0.0000025,"output_cost_per_token":0.000015,"cache_read_input_token_cost":0.00000025,"cache_creation_input_token_cost":0}]'
+```
+
+These examples restrict the accepted input to 200,000 tokens and exclude long-context
+premiums, one-hour cache writes and non-standard service tiers. For image requests, also
+configure `max_image_tokens` to a verified upper bound per image at every supported detail
+level on that deployment. Claude 4.7 and later use up to 4,784 visual tokens per image; earlier models use up to 1,568. [Anthropic vision limits](https://platform.claude.com/docs/en/build-with-claude/vision). The GPT-5.4 example reserves 3,001 tokens per screenshot at the default `high` detail (2,500 patches × 1.2 plus one token for rounding). Use 12,001 only for screenshots sent at `original` detail. [OpenAI image token calculation](https://developers.openai.com/api/docs/guides/images-vision).
+
+For an OpenAI-compatible gateway with `model/info`, replace the four
+rates with `"pricing":"gateway"`. The plan snapshots the gateway prices before execution and
+reuses them on retries. The exact alias must have unambiguous flat prices including cache rates.
+
+For each request, the proxy bounds text and tool history by UTF-8 bytes, adds the per-image
+ceiling and allows 1,024 framing tokens plus 32 per JSON container, with a minimum estimate of
+2,000 input tokens. The flat-token contract requires a byte-based tokenizer and provider overhead
+within these allowances. Opaque provider-side input references cannot be bounded locally.
+When the bound exceeds `max_input_tokens`, the request is rejected. The proxy reserves that
+request's bound at the most expensive input rate and caps generation at the affordable output
+limit. Per-request output reservations normally use at most one quarter of the attempt limit. A larger explicit thinking minimum can use more. Lowering `max_output_tokens` reduces funds tied up in long or failed requests; it must fit at least one output token beyond any explicit thinking budget. If another
+in-flight request could release enough funds, the proxy waits for settlement, client disconnect or proxy shutdown. Waiters hold no reservation. Confirmed exhaustion returns HTTP 402 and interrupts
+the attempt with `errorReason: "budget"`. Completed failed steps retain their failure verdict.
+
+Use a trusted deployment with a single execution per request, enforced output limits, and rates
+that bound every accepted input, including cached tokens. Extra system prompts at a gateway,
+variable surcharges, server-side tools and undocumented token expansion fall outside this contract.
+Update the configuration when models, pricing, image handling or routing change. The actual
+provider invoice can exceed the configured limit if those conditions do not hold.
+
+The host routes Messages, Responses and Chat Completions over HTTP or SSE. The private upstream key
+stays with the host. Children receive an attempt-scoped loopback URL and credential. Set
+`ANTHROPIC_BASE_URL` (base before `/v1/messages`) or `OPENAI_BASE_URL` (usually ending in `/v1`)
+for a trusted gateway. Unknown models and unsupported request parameters fail closed. The credential expires after one hour or when the host closes the proxy, whichever comes first. This limit covers framework model traffic on the trusted host;
+consumer hook code and external tools with independent credentials have their own billing.
+
+The CLI and `run.json` (`run.metadata.modelBudget`) show the limit, settled spend, outstanding
+reservations and number of denials for insufficient funds. Settled spend uses a final gateway charge
+or the cost of terminal tokens at the configured rates, whichever is higher. A cost-only response must report the full charge including upstream BYOK costs; a partial platform fee alone cannot enforce the guarantee. HTTP 400, 401, 404, 429 and 529 denote pre-generation rejection and release the reservation. Other provider failures, disconnects and streams without complete usage can leave
+funds reserved. Later requests may use the remaining balance. Without authoritative usage a 5xx reservation cannot safely be released, even if this prevents further requests. A cancellation may still incur charges. Compare unresolved reservations with the
+provider invoice. If the host dies before saving its final report, the final figures may be missing.

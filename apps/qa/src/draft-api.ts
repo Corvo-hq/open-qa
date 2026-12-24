@@ -50,8 +50,10 @@ export interface DraftRequest {
 export interface DraftScreenshot {
   url: string;
   image: AgentImage;
+  shotMasked?: boolean;
 }
 export interface DraftDependencies {
+  localModel?: boolean;
   onUsage?: (usage: Usage) => void;
   runtime: AgentRuntime;
   credentials: CredentialResolver;
@@ -179,7 +181,7 @@ async function createDraft(request: DraftRequest, dependencies: DraftDependencie
     actor: "draft",
     purpose: "draft",
   });
-  assertDraftCredentials(access);
+  assertDraftCredentials(access, dependencies.localModel ? dependencies.runtime.id : undefined);
   const redactor = new SecretRedactor();
   if (access.mode === "env")
     redactor.add(
@@ -197,8 +199,10 @@ async function createDraft(request: DraftRequest, dependencies: DraftDependencie
   const effectiveDefaults = suiteSchema.parse(resolveFlowDefaults({}, config, defaults));
   const result = await generateDraft(input, {
     runtime: dependencies.runtime,
+    localModel: dependencies.localModel,
     credentials: { resolve: async () => access },
     model: request.model,
+    screenshotMasking: screenshots.map((item) => item.shotMasked === true),
     images: screenshots.map((item) => item.image),
     timeoutMs,
     requiresBudget:
@@ -212,7 +216,9 @@ async function createDraft(request: DraftRequest, dependencies: DraftDependencie
       const source = parseYamlSource("draft.flow.yaml", yaml).value;
       if (!source || typeof source !== "object" || Array.isArray(source))
         throw new Error("Expected a flow object");
-      if (["setup", "teardown", "run"].some((field) => Object.hasOwn(source, field)))
+      if (
+        ["setup", "teardown", "run", "modelSettings"].some((field) => Object.hasOwn(source, field))
+      )
         throw new Error("Model-authored hooks and run are not allowed in drafts");
       const flow = parseFlow(
         { ...source, key, status: "draft", prod: "never" },
@@ -385,3 +391,5 @@ function draftReview(input: DraftInput, result: DraftResult) {
       .replace(/\r?\n/g, "<br>");
   return `# Draft: ${cell(input.issue.title)}\n\nIssue #${input.issue.number}. Human review required; this draft is excluded from suite runs.\n\n## Journeys\n\n${result.plan.journeys.map((journey) => `- ${cell(journey.actor)} wants ${cell(journey.goal)}; success: ${cell(journey.success)} (${journey.ac.join(", ")}).`).join("\n")}\n\n## AC coverage\n\n| AC | Requirement | Checks / human decision |\n| --- | --- | --- |\n${result.coverage.map((row) => `| ${row.ac} | ${cell(input.acceptanceCriteria.find((ac) => ac.id === row.ac)!.text)} | ${row.checks.length ? row.checks.map((check) => `${cell(check.step)}.${check.kind}${check.index === undefined ? "" : `[${check.index}]`}`).join(", ") : `UNMAPPED: ${cell(row.reason!)}`} |`).join("\n")}\n`;
 }
+
+export { findingCommand, githubProvider, type IssueProvider } from "./finding-command";

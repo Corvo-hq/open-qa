@@ -5,6 +5,7 @@ import type { remoteRunCommand, authCommand } from "./remote-command.ts";
 
 export function createCli(
   overrides: {
+    explore?: typeof import("./explore.ts").explore;
     draft?: typeof import("./draft-command.ts").draftCommand;
     run?: typeof runCommand;
     remoteRun?: typeof remoteRunCommand;
@@ -50,10 +51,78 @@ export function createCli(
     });
   }
   cli
+    .command("explore [charter]")
+    .option("--charter <mission>", "Inline exploration mission")
+    .option("--usd <amount>", "Metered dollar budget", Number)
+    .option("--model <id>", "Model identifier")
+    .option("--model-access <mode>", "login or env")
+    .description("Explore a web target using a YAML charter and save findings")
+    .option("--root <directory>", "QA configuration directory")
+    .option("--target <name>", "Configured target")
+    .option("--persona <name>", "Built-in or project persona")
+    .option("--minutes <n>", "Wall-clock budget in minutes", Number)
+    .option("--steps <n>", "Maximum agent tool calls", Number)
+    .action(async (file, options) => {
+      const controller = new AbortController();
+      const cancel = () => controller.abort();
+      process.on("SIGINT", cancel);
+      process.on("SIGTERM", cancel);
+      process.on("SIGHUP", cancel);
+      try {
+        const explore = overrides.explore ?? (await commands()).explore;
+        const report = await explore(file, { ...options, signal: controller.signal });
+        console.log(JSON.stringify(report));
+        if (report.stop === "canceled") process.exitCode = 1;
+      } finally {
+        process.off("SIGINT", cancel);
+        process.off("SIGTERM", cancel);
+        process.off("SIGHUP", cancel);
+      }
+    });
+  cli
+    .command("finding <run>")
+    .description("Draft a local issue, regression flow or PR description from run evidence")
+    .option("--root <directory>", "QA directory containing runs", ".qa")
+    .option("--finding <index>", "One-based finding index from the run's CTRF report")
+    .option("--step <id>", "Failed step ID")
+    .option("--actor <name>", "Actor for the failed step")
+    .option(
+      "--reproduce <instructions...>",
+      "Override reproduction with one quoted argument per step"
+    )
+    .option("--expected <text>", "Override the expected result")
+    .addOption(
+      new Option("--format <format>", "Draft format")
+        .choices(["issue", "flow", "pr"])
+        .default("issue")
+    )
+    .option("--screenshots", "Include reviewed local screenshot references (unmasked pixels)")
+    .option("--issue-url <url>", "Link a previously opened issue in this draft")
+    .option("--artifact-base <url>", "HTTPS base for already shared QA artifacts")
+    .option("--github <owner/repository>", "Preview, then confirm opening a GitHub issue")
+    .action(async (run, options) => {
+      const { tsImport } = await import("tsx/esm/api");
+      const { findingCommand } = (await tsImport(
+        "./finding-command.ts",
+        import.meta.url
+      )) as typeof import("./finding-command.ts");
+      await findingCommand(run, options);
+    });
+  cli
     .command("draft")
-    .description("Generate a reviewed-later flow draft from issue acceptance criteria")
-    .requiredOption("--issue <number>", "GitHub issue number")
-    .requiredOption("--model <model>", "Team Pi model identifier")
+    .description("Generate a flow draft from a QA finding or issue acceptance criteria")
+    .addOption(
+      new Option("--finding <id>", "Export regression YAML for finding:<run>:<index>").conflicts([
+        "issue",
+        "model",
+        "repo",
+        "suite",
+        "timeout",
+        "screenshots",
+      ])
+    )
+    .option("--issue <number>", "GitHub issue number")
+    .option("--model <model>", "Draft model identifier (overrides project defaults)")
     .option("--root <directory>", "QA directory containing qa.md", ".qa")
     .option("--suite <directory>", "Existing suite path relative to root", ".")
     .option("--repo <owner/name>", "GitHub repository (gh defaults to current repository)")
@@ -65,6 +134,19 @@ export function createCli(
     )
     .action(async (options) => {
       const { tsImport } = await import("tsx/esm/api");
+      if (options.finding) {
+        const match = /^finding:([a-zA-Z0-9][a-zA-Z0-9_-]{0,127}):([1-9]\d*)$/.exec(
+          options.finding
+        );
+        if (!match) throw new Error("Expected finding:<run>:<index>");
+        const { findingCommand } = (await tsImport(
+          "./finding-command.ts",
+          import.meta.url
+        )) as typeof import("./finding-command.ts");
+        await findingCommand(match[1], { root: options.root, finding: match[2], format: "flow" });
+        return;
+      }
+      if (!options.issue) throw new Error("Issue drafts require --issue");
       const command =
         overrides.draft ??
         (
@@ -82,7 +164,8 @@ export function createCli(
     .description("Run a flow or suite directory")
     .option("--root <directory>", ".qa configuration directory")
     .option("--target <name>", "Target from config.yaml", "local")
-    .option("--runtime <runtime>", "Agent runtime (claude-code|codex)", "claude-code")
+    .option("--model <model>", "Local QA model identifier")
+    .option("--runtime <runtime>", "Agent runtime (claude-code|codex)")
     .option("--model-access <mode>", "Local login/env (default login) or remote personal/team")
     .option("--agent-at <placement>", "Agent placement (host|stage); CLI defaults to host")
     .option("--remote", "Queue a published flow ID on qa-server")
@@ -103,6 +186,7 @@ export function createCli(
     .option("--dependent-trials", "Record shared conditions that make repeat trials dependent")
     .action(async (path, options) => {
       if (options.remote) {
+        if (options.model) throw new Error("--model requires local execution");
         if (options.repeat !== undefined)
           throw new Error("--repeat requires local execution; --remote only queues a batch");
         if (options.executor !== "local-host")

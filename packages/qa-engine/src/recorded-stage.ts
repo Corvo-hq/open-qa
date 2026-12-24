@@ -28,7 +28,8 @@ export class StageRecorder {
   private readonly echoedFirst = new Map<string, number>();
   constructor(
     private readonly log: (event: UnsequencedRunEvent) => void,
-    private readonly forward: (event: RunEvent) => void
+    private readonly forward: (event: RunEvent) => void,
+    private readonly onRecord: () => void = () => {}
   ) {}
 
   // Receives the stage's own by: "conductor" events.
@@ -86,6 +87,7 @@ export class StageRecorder {
         const view = await stage.openView(request, signal);
         this.record({
           kind: "view_opened",
+          ...(view.isolation && { isolation: view.isolation }),
           by,
           actor: view.actor,
           view: view.view,
@@ -102,7 +104,12 @@ export class StageRecorder {
           this.recording.delete(closed.view);
           this.record({ kind: "record_stopped", by, view: closed.view, format: "rrweb", index });
         }
-        this.record({ kind: "view_closed", by, view: closed.view });
+        this.record({
+          kind: "view_closed",
+          by,
+          view: closed.view,
+          ...(closed.reason && { reason: closed.reason }),
+        });
         return closed;
       },
       expect: async (request, signal) => {
@@ -119,6 +126,7 @@ export class StageRecorder {
         return result;
       },
       recordStart: async (request, signal) => {
+        this.onRecord();
         const response = await stage.recordStart(request, signal);
         recordings("record_started", response);
         return response;

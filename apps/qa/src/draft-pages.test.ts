@@ -18,12 +18,15 @@ it("uses stage screenshots only, drops DOM text, and disposes on failure", async
     openView: vi.fn(async () => ({ view: "page" })),
     captureEvidence: vi.fn(async () => ({
       views: [{ text: "DOM_SOURCE_SENTINEL" }],
-      screenshots: [{ view: "page", image: { data: "aW1hZ2U=", mimeType: "image/jpeg" } }],
+      screenshots: [
+        { view: "page", shotMasked: true, image: { data: "aW1hZ2U=", mimeType: "image/jpeg" } },
+      ],
     })),
   } as unknown as StageClient;
   const create = vi.fn(async () => ({ stage, close }));
   const result = await captureDraftPages(input, target, AbortSignal.timeout(1000), create);
   expect(result).toHaveLength(1);
+  expect(result[0]?.shotMasked).toBe(true);
   expect(JSON.stringify(result)).not.toContain("DOM_SOURCE_SENTINEL");
   expect(close).toHaveBeenCalledOnce();
   vi.mocked(stage.openView).mockRejectedValueOnce(new Error("navigation failed"));
@@ -63,6 +66,7 @@ it("closes each view before opening the next related page", async () => {
     })
   );
   expect(screenshots).toHaveLength(2);
+  expect(screenshots.map((shot) => shot.shotMasked)).toEqual([false, false]);
   expect(closeView.mock.invocationCallOrder[0]).toBeLessThan(openView.mock.invocationCallOrder[1]!);
 });
 it("matches whole words rather than in/up substrings", () => {

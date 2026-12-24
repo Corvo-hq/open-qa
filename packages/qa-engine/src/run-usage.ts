@@ -1,5 +1,16 @@
 import type { RunUsage, BatchUsage } from "./protocol";
 
+import type { ModelBudgetSummary } from "./ports/stores";
+
+export function withModelBudget(usage: RunUsage, summary: ModelBudgetSummary): RunUsage {
+  const { costUnknown: _estimated, ...measured } = usage;
+  return {
+    ...measured,
+    costUsd: summary.spentUsd,
+    ...(summary.reservedUsd > 0 && { costUnknown: true }),
+  };
+}
+
 const fields = [
   "inputTokens",
   "outputTokens",

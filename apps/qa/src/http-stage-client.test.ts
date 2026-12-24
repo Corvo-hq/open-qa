@@ -395,3 +395,17 @@ it("does not reset the retry budget for heartbeat comments or duplicate events",
   );
   expect(requests).toBe(3);
 });
+
+it("reports a denied initial navigation without echoing stage error text", async () => {
+  const endpoint = await serve((_req, res) => {
+    res
+      .writeHead(403)
+      .end(
+        JSON.stringify({ error: { code: "url_forbidden", message: "synthetic private detail" } })
+      );
+  });
+  const client = new HttpStageClient({ endpoint, conductorToken: "fake-token" });
+  await expect(
+    client.openView({ view: "page", actor: "alice", type: "page", url: "https://example.test/" })
+  ).rejects.toThrow(/^POST \/views failed with 403: url_forbidden \(QA navigation policy\)$/);
+});

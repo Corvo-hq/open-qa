@@ -4,10 +4,12 @@ import { join } from "node:path";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import sharp from "sharp";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { inject, afterEach, beforeEach, expect, it, vi } from "vitest";
 import { FakeClock, FakeStage } from "@corvo/qa-engine/testing";
 import type { JsonObject, RunEvent } from "@corvo/qa-engine/protocol";
 import { PageViews } from "./page-views";
+import { maskedScreenshot } from "./screenshot-mask";
+import { pixelTarget, saveTargetCrop } from "./page-pixels";
 import { pageConfigSchema } from "./page-policy";
 import { ToolGateway } from "./tool-gateway";
 
@@ -34,9 +36,15 @@ beforeEach(async () => {
   await new Promise<void>((resolve) => fixture.listen(0, "127.0.0.1", resolve));
   const origin = `http://127.0.0.1:${(fixture.address() as AddressInfo).port}`;
   dir = await mkdtemp(join(tmpdir(), "screen-tools-"));
-  pages = new PageViews(pageConfigSchema.parse({ target: "dev", allowedOrigins: [origin] }), dir, [
-    "alice",
-  ]);
+  pages = new PageViews(
+    pageConfigSchema.parse({
+      isolation: inject("isolation"),
+      target: "dev",
+      allowedOrigins: [origin],
+    }),
+    dir,
+    ["alice"]
+  );
   const log = new FakeStage();
   const emit = log.append.bind(log);
   await pages.open(
@@ -78,6 +86,111 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
+it("refreshes browser state for captures and downgrades coverage when the read fails", async () => {
+  const page = pages.entry("web").page;
+  await page.setViewportSize({ width: 400, height: 160 });
+  await page.evaluate(() => {
+    localStorage.setItem("session", "synthetic-late-storage");
+    document.cookie = "session=synthetic-late-cookie";
+    document.body.style.cssText = "margin:0;font:18px/30px monospace;color:red;background:white";
+    document.body.innerHTML = "<div>synthetic-late-storage</div><div>synthetic-late-cookie</div>";
+  });
+  const capture = vi.spyOn(page, "screenshot");
+  const first = await pages.screenshot("web", { actor: "alice" });
+  expect(capture).toHaveBeenCalledTimes(1);
+  expect(first.masked).toBe(true);
+  for (const top of [5, 35]) {
+    const pixels = await sharp(Buffer.from(first.data, "base64"))
+      .extract({ left: 0, top, width: 120, height: 12 })
+      .removeAlpha()
+      .raw()
+      .toBuffer();
+    expect(pixels.every((channel) => channel === 0)).toBe(true);
+  }
+  await page.evaluate(() => {
+    localStorage.setItem("session", "synthetic-rotated-storage");
+    document.body.textContent = "synthetic-rotated-storage";
+  });
+  const crop = await saveTargetCrop(page, pixelTarget(page, 15, 15), dir, { actor: "alice" });
+  expect(crop.cropMasked).toBe(true);
+  const sample = await sharp(await readFile(join(dir, crop.crop)))
+    .extract({ left: 0, top: 5, width: 80, height: 12 })
+    .removeAlpha()
+    .raw()
+    .toBuffer();
+  expect(sample.every((channel) => channel === 0)).toBe(true);
+  await page.evaluate(() => localStorage.setItem("cart", "Wireless keyboard"));
+  await maskedScreenshot(page);
+  await page.evaluate(() => localStorage.removeItem("cart"));
+  expect(pages.redactEvidence("Wireless keyboard")).toBe("Wireless keyboard");
+  vi.spyOn(page.context(), "cookies").mockRejectedValue(new Error("synthetic read failure"));
+  expect(await maskedScreenshot(page, { verifyPoint: { x: 300, y: 100 } })).toMatchObject({
+    masked: false,
+    pointVerified: false,
+  });
+});
+it.each([true, false])(
+  "only retries a capture when a newly stored token is visible (%s)",
+  async (visible) => {
+    const page = pages.entry("web").page;
+    await page.setViewportSize({ width: 400, height: 160 });
+    await page.setContent(
+      '<body style="margin:0;background:white;font:20px monospace;color:red">' +
+        (visible ? "synthetic-mid-capture" : "Cart total") +
+        "</body>"
+    );
+    const screenshot = page.screenshot.bind(page);
+    const capture = vi.spyOn(page, "screenshot").mockImplementationOnce(async (options) => {
+      const png = await screenshot(options);
+      await page.evaluate(() => localStorage.setItem("accessToken", "synthetic-mid-capture"));
+      return png;
+    });
+    const shot = await maskedScreenshot(page);
+    expect(capture).toHaveBeenCalledTimes(visible ? 2 : 1);
+    expect(shot.masked).toBe(true);
+    if (visible) {
+      const pixels = await sharp(shot.buffer)
+        .extract({ left: 0, top: 0, width: 100, height: 18 })
+        .removeAlpha()
+        .raw()
+        .toBuffer();
+      expect(pixels.every((channel) => channel === 0)).toBe(true);
+    }
+  }
+);
+
+it("uses the masked raster for persisted action evidence, the pixel tool and assessment images", async () => {
+  const page = pages.entry("web").page;
+  await page.setViewportSize({ width: 400, height: 300 });
+  await page.setContent(
+    '<body style="margin:0;background:white"><input type="text" value="synthetic passcode" style="width:200px;height:60px;background:lime"></body>'
+  );
+  gateway.setStep({ actor: "alice", step: "login", level: "pixel" });
+  const result = await call("view_screenshot");
+  const event = events.at(-1)!;
+  if (event.kind !== "action") throw new Error("Missing action event");
+  expect(event).toMatchObject({ beforeShotMasked: true, shotMasked: true });
+  const { screenshots } = await gateway.captureEvidence(
+    { actor: "alice", step: "login", screenshots: true },
+    {
+      signal: new AbortController().signal,
+      emit: (event) => ({ ...event, seq: 1, t: 0 }) as RunEvent,
+    }
+  );
+  expect(screenshots?.[0]).toMatchObject({ shotMasked: true, image: { mimeType: "image/jpeg" } });
+  for (const image of [
+    Buffer.from(result.image!.data, "base64"),
+    await readFile(join(dir, event.beforeShot!)),
+    await readFile(join(dir, event.shot!)),
+    Buffer.from(screenshots![0]!.image!.data, "base64"),
+  ]) {
+    const sample = (left: number, top: number) =>
+      sharp(image).extract({ left, top, width: 1, height: 1 }).removeAlpha().raw().toBuffer();
+    // Assessment evidence uses lossy JPEG compression.
+    expect(Math.max(...(await sample(100, 30)))).toBeLessThanOrEqual(2);
+    expect(Math.min(...(await sample(300, 200)))).toBeGreaterThanOrEqual(253);
+  }
+});
 it("clicks a canvas in image coordinates, records the mapping and saves a target crop", async () => {
   const page = pages.entry("web").page;
   await page.setContent(`<style>body{margin:0}</style><canvas width=1000 height=800></canvas><script>
@@ -86,6 +199,7 @@ it("clicks a canvas in image coordinates, records the mapping and saves a target
     c.onclick=e=>{if(e.clientX>=600&&e.clientX<700&&e.clientY>=400&&e.clientY<480)window.hits++};
   </script>`);
   const shot = await call("view_screenshot");
+  expect(events.at(-1)).toMatchObject({ beforeShotMasked: false, shotMasked: false });
   expect(shot).toMatchObject({
     ok: true,
     data: {
@@ -299,14 +413,22 @@ it("keeps a completed click successful if crop writing fails and never repeats i
   expect(await page.evaluate("window.hits")).toBe(1);
 });
 
-it("hands semantic verification failures to screenshot-based pixel tools without guessing a click", async () => {
-  await pages.entry("web").page.setContent("<body style='margin:0'>No scrolling</body>");
-  const result = await call("web_scroll", { deltaY: 200 });
-  expect(result).toMatchObject({ ok: false, error: { code: "pixel_fallback_required" } });
-  expect(result.image).toBeDefined();
-  expect(events.at(-1)).not.toMatchObject({ target: { layer: "pixel" } });
-  expect(await call("screen_click", { x: 10, y: 10 })).toMatchObject({ ok: true });
-});
+it.each([true, false])(
+  "returns the fallback image verification (%s) without guessing a click",
+  async (verified) => {
+    await pages
+      .entry("web")
+      .page.setContent(
+        `<body style='margin:0'>No scrolling${verified ? "" : "<canvas width=20 height=20></canvas>"}</body>`
+      );
+    const result = await call("web_scroll", { deltaY: 200 });
+    expect(result).toMatchObject({ ok: false, error: { code: "pixel_fallback_required" } });
+    expect(result.image).toBeDefined();
+    expect(result.imageMasked).toBe(verified);
+    expect(events.at(-1)).not.toMatchObject({ target: { layer: "pixel" } });
+    expect(await call("screen_click", { x: 10, y: 10 })).toMatchObject({ ok: true });
+  }
+);
 
 it("reports semantic-only verification failure without a pixel handoff or extra screenshot", async () => {
   const page = pages.entry("web").page;
@@ -324,4 +446,11 @@ it("reports semantic-only verification failure without a pixel handoff or extra 
   expect(result.image).toBeUndefined();
   expect(events.at(-1)).toMatchObject({ step: "semantic-scroll", ok: false });
   expect(screenshot.mock.calls.some(([options]) => options?.scale === "css")).toBe(false);
+});
+
+it("rejects an off-screen drag endpoint while preparing the arm", async () => {
+  const drag = pages.surface.tools.find((command) => command.name === "screen_drag")!;
+  await expect(
+    drag.captureTarget!({ from: [10, 10], to: [5000, 10] }, { actor: "alice", view: "web" })
+  ).rejects.toThrow("Coordinates are outside the screenshot");
 });

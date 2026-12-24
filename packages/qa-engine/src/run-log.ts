@@ -1,5 +1,5 @@
 import type { Clock, RunStore, StageClient } from "./ports";
-import { parseRunEvent, type RunEvent } from "./protocol";
+import { parseRunEvent, type RunEvent, type StageClock } from "./protocol";
 import { SecretRedactor } from "./secret-redactor";
 
 export { SecretRedactor } from "./secret-redactor";
@@ -8,12 +8,15 @@ type Unsequenced<E> = E extends RunEvent ? Omit<E, "seq" | "t"> : never;
 export type UnsequencedRunEvent = Unsequenced<RunEvent>;
 
 // The conductor is the run's only writer: it merges its own events with the stage's
-// into one log, assigning run sequence numbers and keeping time nondecreasing.
+// into one log, assigning run sequence numbers, putting the stage's times on the run's clock and
+// keeping time nondecreasing.
 export class RunLog {
   private seq = 0;
   private t = 0;
   private writes: Promise<void> = Promise.resolve();
   private failure: { error: unknown } | undefined;
+  /** Run time minus stage time. Until it is known, a stage event counts from its arrival. */
+  private stageOffset: number | undefined;
   constructor(
     private readonly store: RunStore,
     private readonly runId: string,
@@ -23,12 +26,26 @@ export class RunLog {
     private readonly onEvent?: (event: RunEvent) => void
   ) {}
 
+  /** Whole milliseconds since the run started. */
+  now(): number {
+    return Math.floor(this.clock.now() - this.startedAt);
+  }
   conductor(event: UnsequencedRunEvent): void {
-    this.write({ ...event, t: this.clock.now() - this.startedAt } as Omit<RunEvent, "seq">);
+    this.write({ ...event, t: this.now() } as Omit<RunEvent, "seq">);
   }
   stage(event: RunEvent): void {
     const { seq: _stageSeq, ...rest } = event;
-    this.write(rest as Omit<RunEvent, "seq">);
+    const t = this.stageOffset === undefined ? this.now() : event.t + this.stageOffset;
+    this.write({ ...rest, t } as Omit<RunEvent, "seq">);
+  }
+  /**
+   * Logs what the run knows about the stage's clock, and uses the offset from here on. It is about
+   * the log, not a moment in it, so it takes the last event's time: one of its own would hold up a
+   * stage event that happened earlier and is still on its way.
+   */
+  stageClock(clock: StageClock): void {
+    this.write({ kind: "stage_clock", by: "conductor", clock, t: this.t } as Omit<RunEvent, "seq">);
+    if ("offset" in clock) this.stageOffset = clock.offset;
   }
   // Rejects with the first failed write; later writes are dropped after a failure.
   async flush(): Promise<void> {
@@ -38,7 +55,7 @@ export class RunLog {
 
   private write(event: Omit<RunEvent, "seq">): void {
     const entry = parseRunEvent(
-      this.redactor.json({ ...event, seq: this.seq + 1, t: Math.max(this.t, event.t) }),
+      this.redactor.event({ ...event, seq: this.seq + 1, t: Math.max(this.t, event.t) }),
       "Run log"
     );
     // Reject invalid input before enqueuing it so cleanup can still persist a failed verdict.

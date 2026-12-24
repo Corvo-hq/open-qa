@@ -37,7 +37,14 @@ export interface RunHistory {
     limit: number
   ): Promise<readonly { run: CreateRun; result?: Pick<FinishRun, "verdict"> }[]>;
 }
+export interface ModelBudgetSummary {
+  limitUsd: number;
+  spentUsd: number;
+  reservedUsd: number;
+  blockedRequests: number;
+}
 export interface RunStore {
+  recordBudget?(runId: string, summary: ModelBudgetSummary): Promise<void>;
   recentUsage?(flow: string): Promise<readonly RunUsage[]>;
   // Optional on write-only stores; assembly may instead inject a separate RunHistory.
   listRuns?: RunHistory["listRuns"];

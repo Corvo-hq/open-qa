@@ -1,3 +1,4 @@
+import { maskedScreenshot } from "./screenshot-mask";
 import { registerWatch } from "./watch";
 import { GmailInbox } from "./vendor/gmail";
 import { emailSurface } from "./email-surface";
@@ -60,7 +61,7 @@ export interface StageExtensions {
   redactions?: readonly string[];
   watch?: {
     token: string;
-    frames: (signal: AbortSignal) => Promise<{ view: string; png: string }[]>;
+    frames: (signal: AbortSignal) => Promise<{ view: string; png: string; masked?: boolean }[]>;
   };
   onRedactions?: (values: readonly string[]) => void;
 }
@@ -418,6 +419,7 @@ export async function startStageServer(
   const log = new EventLog(join(config.dir, "events.ndjson"), clock);
   const systemSecrets = config.systems?.secrets ?? {};
   const redactions = [
+    ...(config.watchToken ? [config.watchToken] : []),
     ...(config.redactions ?? []),
     ...(extensions.redactions ?? []),
     ...Object.values(systemSecrets),
@@ -430,12 +432,17 @@ export async function startStageServer(
     ...Object.values(config.page?.accessHeaders?.headers ?? {}),
   ];
   const recording = config.page
-    ? new PageRecording(config.dir, clock, [
-        ...redactions,
-        config.conductorToken,
-        ...Object.values(config.actorTokens),
-        ...Object.values(extensions.gateway?.secrets ?? {}),
-      ])
+    ? new PageRecording(
+        config.dir,
+        clock,
+        [
+          ...redactions,
+          config.conductorToken,
+          ...Object.values(config.actorTokens),
+          ...Object.values(extensions.gateway?.secrets ?? {}),
+        ],
+        config.page.sensitiveSelectors
+      )
     : undefined;
   const pages = config.page
     ? new PageViews(
@@ -446,12 +453,14 @@ export async function startStageServer(
         recording
       )
     : undefined;
-  pages?.addRedactions([
+  const configuredSecrets = [
     ...redactions,
     config.conductorToken,
     ...Object.values(config.actorTokens),
     ...Object.values(extensions.gateway?.secrets ?? {}),
-  ]);
+  ];
+  pages?.addRedactions(configuredSecrets);
+  pages?.addPixelSecrets(configuredSecrets);
   const telegram = pages
     ? new TelegramSurface(pages, pages.drivers.renderView, pages.drivers.openView, {
         ...extensions.telegram,
@@ -483,6 +492,7 @@ export async function startStageServer(
             const fresh = values.filter((value) => value && !redactions.includes(value));
             redactions.push(...fresh);
             pages.addRedactions(fresh);
+            pages.addPixelSecrets(fresh);
             recording?.addRedactions(fresh);
             stage.addRedactions(fresh);
           }
@@ -538,12 +548,12 @@ export async function startStageServer(
       ? {
           token: config.watchToken,
           frames: async (signal) => {
-            const frames: { view: string; png: string }[] = [];
+            const frames: { view: string; png: string; masked?: boolean }[] = [];
             for (const entry of pages?.list() ?? []) {
               const page = pages!.entry(entry.view, entry.actor).page;
-              const png = await page.screenshot({ type: "png", signal });
+              const { buffer: png, masked } = await maskedScreenshot(page, { type: "png", signal });
               if (png.length > 4 * 1_048_576) throw new Error("Screen too large");
-              frames.push({ view: entry.view, png: png.toString("base64") });
+              frames.push({ view: entry.view, masked, png: png.toString("base64") });
             }
             return frames;
           },
@@ -632,6 +642,7 @@ export async function startStageServer(
                   );
                 if (request.telegram) {
                   redactions.push(request.telegram.token);
+                  pages.addPixelSecrets([request.telegram.token]);
                   recording?.addRedactions([request.telegram.token]);
                 }
                 return telegram.open(request, context);
@@ -694,6 +705,7 @@ export async function startStageServer(
     },
     gateway: {
       permissions: config.page?.permissions,
+      exploreSteps: config.page?.exploreSteps,
       secrets: systemSecrets,
       ...extensions.gateway,
       surfaces,

@@ -1,8 +1,18 @@
 "use client";
 import { modelAccessLabel } from "@corvo/qa-inspect";
+import { ExploreFindings } from "./explore-findings";
 import { RunUsage } from "./run-usage";
 import { RunHeals } from "./run-heals";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import {
   CircleCheck,
   CircleHelp,
@@ -30,11 +40,28 @@ import { PageHeader } from "@/ui/kit/page-header";
 import { StatusPill } from "@/ui/kit/status-pill";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/ui/kit/tabs";
 import { formatZoned } from "@/ui/lib/format-time";
-import { actorRows } from "@corvo/qa-replay";
-import { PlayerSurface } from "./player-surface";
+import {
+  actionCaption,
+  actionMoment,
+  actorRows,
+  IDLE_DISPLAY_MS,
+  ownClockReason,
+  playbackTimeline,
+  type ReplayAction,
+} from "@corvo/qa-replay";
+import { Playhead, timeOn } from "./playhead";
+import { PlayerSurface, type PlaybackPrefs } from "./player-surface";
+import { ActionEvidence, ShotThumbnail } from "./action-evidence";
 import { readableStepText, RunStepsPanel } from "./run-steps-panel";
 import { ReplayViewPanel, readJson } from "./replay-view";
-import { parseTime, timeLabel, stepAt } from "./run-time";
+import {
+  linkedSelection,
+  narrationAt,
+  parseTime,
+  stepAt,
+  timeLabel,
+  viewForStep,
+} from "./run-time";
 import { studioUrl, validId, type LinkQuery } from "./urls";
 import type { RunDetail } from "./run-types";
 
@@ -152,6 +179,68 @@ function RunAcceptance({ suites }: { suites: NonNullable<RunDetail["acceptance"]
   ));
 }
 
+const PREFS_KEY = "open-qa.replay.prefs";
+const DEFAULT_PREFS: PlaybackPrefs = { compress: true, camera: true, effects: true, follow: true };
+let prefsCache: { raw: string | null; prefs: PlaybackPrefs } = { raw: null, prefs: DEFAULT_PREFS };
+const prefsListeners = new Set<() => void>();
+function readPrefs(): PlaybackPrefs {
+  let raw: string | null = null;
+  try {
+    raw = localStorage.getItem(PREFS_KEY);
+  } catch {
+    return prefsCache.prefs;
+  }
+  if (raw === prefsCache.raw) return prefsCache.prefs;
+  let stored: Record<string, unknown> = {};
+  try {
+    stored = JSON.parse(raw ?? "{}") as Record<string, unknown>;
+  } catch {
+    /* Unreadable preferences fall back to the defaults. */
+  }
+  const prefs = Object.fromEntries(
+    Object.entries(DEFAULT_PREFS).map(([key, value]) => [
+      key,
+      typeof stored[key] === "boolean" ? stored[key] : value,
+    ])
+  ) as PlaybackPrefs;
+  prefsCache = { raw, prefs };
+  return prefs;
+}
+function writePrefs(prefs: PlaybackPrefs) {
+  const raw = JSON.stringify(prefs);
+  prefsCache = { raw, prefs };
+  try {
+    localStorage.setItem(PREFS_KEY, raw);
+  } catch {
+    /* Preferences last for this page when storage is unavailable. */
+  }
+  prefsListeners.forEach((listener) => listener());
+}
+function subscribePrefs(listener: () => void) {
+  prefsListeners.add(listener);
+  window.addEventListener("storage", listener);
+  return () => {
+    prefsListeners.delete(listener);
+    window.removeEventListener("storage", listener);
+  };
+}
+// Focus mode keeps other views as live previews up to this many views; beyond it, previews are
+// the latest screenshot so only the main view runs a replay.
+const LIVE_THUMBNAILS = 4;
+// Live previews refresh this often while playing instead of every frame.
+const THUMBNAIL_STEP_MS = 1000;
+// Keys typed into fields, menus and tab lists belong to those controls.
+function ownsKeys(target: EventTarget | null, key: string) {
+  if (!(target instanceof HTMLElement)) return false;
+  if (
+    target.closest(
+      "input,select,textarea,[contenteditable=true],[role=dialog],[role=tablist],[role=menu]"
+    )
+  )
+    return true;
+  return key === " " && !!target.closest("button,a,summary,[role=button],[role=tab]");
+}
+
 export function RunDetailView({
   live = false,
   data,
@@ -166,23 +255,33 @@ export function RunDetailView({
   onQuery: (q: LinkQuery) => void;
 }) {
   const duration = data.duration ?? 0;
+  // Recordings on their own clock: no run time, a link's included, may move them.
+  const aligned = data.clock.basis === "run";
+  const offReason = ownClockReason(data.clock);
   const selected = data.steps.find((s) => s.id === query.step);
-  const initial = Math.min(duration, query.t ?? selected?.seek ?? data.initialTime);
-  const [t, setT] = useState(initial),
-    [playing, setPlaying] = useState(false),
-    [speed, setSpeed] = useState(1),
+  const initial = aligned
+    ? Math.min(duration, query.t ?? selected?.seek ?? data.initialTime)
+    : data.initialTime;
+  const prefs = useSyncExternalStore(subscribePrefs, readPrefs, () => DEFAULT_PREFS);
+  const updatePrefs = writePrefs;
+  const followed = useRef<number | null>(null);
+  const timeline = useMemo(
+    () => playbackTimeline(duration, data.inactivity, prefs.compress ? IDLE_DISPLAY_MS : null),
+    [duration, data.inactivity, prefs.compress]
+  );
+  const listedActions = useMemo(
+    () => [...(data.actions ?? [])].sort((a, b) => actionMoment(a) - actionMoment(b)),
+    [data.actions]
+  );
+  // The actions the player follows, labels and seeks to.
+  const actions = useMemo(() => (aligned ? listedActions : []), [aligned, listedActions]);
+  const [evidence, setEvidence] = useState<ReplayAction | null>(null),
     [version, setVersion] = useState(0),
-    [chosenStep, setStep] = useState(
-      query.step ??
-        (query.t === undefined ? data.steps.find((s) => s.status === "failed")?.id : undefined)
-    ),
-    [chosenView, setActiveView] = useState(
-      [query.view, data.steps.find((s) => s.status === "failed")?.failureView].find(
-        (id) => id && data.recordings.some((r) => r.view === id)
-      ) ??
-        data.recordings[0]?.view ??
-        null
-    ),
+    [linked] = useState(() => linkedSelection(data.recordings, data.steps, query)),
+    [chosenStep, setStep] = useState(linked.step),
+    [chosenView, setChosenView] = useState(linked.view),
+    // The actor whose step was chosen though none of its views were recorded.
+    [absent, setAbsent] = useState(linked.absent ?? null),
     [focusView, setFocusView] = useState(true),
     [phone, setPhone] = useState<boolean | null>(null);
   const [copyError, setCopyError] = useState(""),
@@ -204,7 +303,18 @@ export function RunDetailView({
     setNextEvent(data.nextEvent);
     setEventError("");
   }
-  const clock = useRef({ t: initial, at: 0, playing: false, speed: 1 });
+  // The playhead alone knows where the player is. Everything below is in player time, which a live
+  // run can move to another clock: until the playhead has moved too, this is where it will be.
+  const [head] = useState(() => new Playhead(timeline, data.clock, initial));
+  const shown = useSyncExternalStore(head.subscribe, head.shown, head.shown);
+  const { playing, speed, rate } = shown;
+  const t = timeOn(data.clock, shown, data.initialTime, duration);
+  // A step chosen while the recordings had their own clock was only opened in the list.
+  const [stepBasis, setStepBasis] = useState(data.clock.basis);
+  if (stepBasis !== data.clock.basis) {
+    setStepBasis(data.clock.basis);
+    if (aligned) setStep(undefined);
+  }
   const base = `/api/projects/${projectId}/runs/${data.id}`;
   async function loadEvents() {
     if (nextEvent === null || loadingEvents) return;
@@ -236,10 +346,38 @@ export function RunDetailView({
     return () => media.removeEventListener("change", update);
   }, []);
   const recordings = data.recordings;
-  const activeView = chosenView ?? recordings[0]?.view ?? null;
+  const setActiveView = useCallback((view: string | null, missingActor: string | null = null) => {
+    setChosenView(view);
+    setAbsent(missingActor);
+  }, []);
+  // A live run can still open that actor's view, and a run whose views have no actors has nobody
+  // else's screen to confuse it with.
+  const own = absent ? recordings.find((r) => r.actor === absent) : undefined;
+  const unrecorded = own || !recordings.some((r) => r.actor) ? null : absent;
+  const activeView = unrecorded ? null : (own?.view ?? chosenView ?? recordings[0]?.view ?? null);
   const selectedRecording = recordings.find((r) => r.view === activeView);
-  const actor = selectedRecording?.actor;
-  const step = chosenStep ?? stepAt(data.steps, t, actor);
+  const actor = unrecorded ?? selectedRecording?.actor;
+  const actionsByView = useMemo(() => {
+    const map = new Map<string, ReplayAction[]>();
+    for (const a of actions) {
+      const list = map.get(a.view);
+      if (list) list.push(a);
+      else map.set(a.view, [a]);
+    }
+    return map;
+  }, [actions]);
+  const viewActions = useMemo(
+    () => actionsByView.get(activeView ?? "") ?? [],
+    [actionsByView, activeView]
+  );
+  // The step of the action on screen; parallel actors can run overlapping steps.
+  const stepFor = (time: number, view = activeView) => {
+    if (!aligned) return undefined;
+    const on = actionsByView.get(view ?? "") ?? [];
+    const owner = view ? recordings.find((r) => r.view === view)?.actor : unrecorded;
+    return stepAt(data.steps, time, owner, on.findLast((a) => a.start <= time)?.step);
+  };
+  const step = chosenStep ?? stepFor(t);
   const interval = selectedRecording?.interval;
   const recording = selectedRecording ?? {
     ...data.recording,
@@ -248,72 +386,76 @@ export function RunDetailView({
     warning: activeView ? "This view is not available." : null,
   };
   const keepPlaying = useCallback(() => {}, []);
-  const now = useCallback(
-    () =>
-      Math.min(
-        duration,
-        Math.max(
-          0,
-          Math.floor(
-            clock.current.t +
-              (clock.current.playing
-                ? (performance.now() - clock.current.at) * clock.current.speed
-                : 0)
-          )
-        )
-      ),
-    [duration]
-  );
-  const linkQuery = (
-    time: number,
-    stepId = chosenStep ?? stepAt(data.steps, time, actor)
-  ): LinkQuery => ({
-    t: time,
+  const now = head.time;
+  // Other idle ranges, or a live run that has just been aligned: the player stays on its moment,
+  // and on the view it shows until the agent acts again. Before any timer reads the playhead.
+  useLayoutEffect(() => {
+    if (!head.place(timeline, data.clock, data.initialTime)) return;
+    const value = head.time();
+    followed.current = actions.findLast((a) => actionMoment(a) - 500 <= value)?.seq ?? null;
+  }, [head, timeline, data.clock, data.initialTime, actions]);
+  const linkQuery = (time: number, stepId = chosenStep ?? stepFor(time)): LinkQuery => ({
+    ...(aligned && { t: time }),
     ...(stepId && validId(stepId) ? { step: stepId } : {}),
     ...(activeView ? { view: activeView } : {}),
   });
-  const seek = (time: number, stepId = stepAt(data.steps, time, actor), viewId = activeView) => {
-    setActiveView(viewId);
+  // A chosen step brings its actor's view along. Without one, the step is the one on screen in the
+  // view it seeks to.
+  const seek = (time: number, chosen?: string, view?: string | null) => {
+    const target = data.steps.find((s) => s.id === chosen);
+    const viewId = view ?? (target ? viewForStep(recordings, target, activeView) : activeView);
+    setActiveView(viewId, viewId === null ? (target?.actor ?? unrecorded) : null);
     const value = Math.min(duration, Math.max(0, Math.floor(time)));
-    clock.current = { ...clock.current, t: value, at: performance.now(), playing: false };
-    setPlaying(false);
-    setT(value);
+    const stepId = chosen ?? (aligned ? stepFor(value, viewId) : chosenStep);
+    head.seek(value);
     setStep(stepId);
     setVersion((v) => v + 1);
     onQuery({
-      t: value,
+      ...(aligned && { t: value }),
       ...(stepId && validId(stepId) ? { step: stepId } : {}),
       ...(viewId ? { view: viewId } : {}),
     });
   };
-  const skip = (direction: -1 | 1) => seek(now() + direction * 5000);
+  const skip = (direction: -1 | 1) => seek(head.after(direction * 5000));
   const toggle = () => {
-    const next = !clock.current.playing,
-      value = next && now() >= duration ? 0 : now();
-    if (next) setStep(undefined);
-    clock.current = { ...clock.current, t: value, at: performance.now(), playing: next };
-    setT(value);
-    setPlaying(next);
-    if (!next) onQuery(linkQuery(value));
+    if (head.shown().playing) {
+      head.pause();
+      onQuery(linkQuery(now()));
+      return;
+    }
+    if (aligned) setStep(undefined);
+    head.play();
   };
+  // While playing, the view with the latest action comes to the front.
+  const follow = useRef({ enabled: false, actions: [] as ReplayAction[], views: [] as string[] });
+  useEffect(() => {
+    follow.current = {
+      enabled: prefs.follow && recordings.length > 1,
+      actions,
+      views: recordings.flatMap((r) => (r.view ? [r.view] : [])),
+    };
+  });
+  // The playhead moves continuously; idle ranges just play faster (no jumps, no re-seeks).
   useEffect(() => {
     if (!playing) return;
-    const timer = setInterval(() => {
-      let value = now();
-      const gap = data.inactivity?.find((g) => g.start <= value && value < g.end);
-      if (gap) {
-        value = Math.min(duration, gap.end);
-        clock.current = { ...clock.current, t: value, at: performance.now() };
-        setVersion((v) => v + 1);
+    const tick = () => {
+      head.tick();
+      const value = head.shown().t;
+      const { enabled, actions, views } = follow.current;
+      const latest = enabled ? actions.findLast((a) => actionMoment(a) - 500 <= value) : undefined;
+      if (latest && latest.seq !== followed.current) {
+        followed.current = latest.seq;
+        if (views.includes(latest.view)) setActiveView(latest.view);
       }
-      setT(value);
-      if (value >= duration) {
-        clock.current = { ...clock.current, t: value, playing: false };
-        setPlaying(false);
-      }
-    }, 200);
-    return () => clearInterval(timer);
-  }, [playing, now, duration, data.inactivity]);
+    };
+    const first = requestAnimationFrame(tick);
+    const timer = setInterval(tick, 100);
+    return () => {
+      cancelAnimationFrame(first);
+      clearInterval(timer);
+    };
+  }, [head, playing, setActiveView]);
+  const playbackRate = playing ? rate : 1;
   const [shareTime, setShareTime] = useState(false);
   const copy = async () => {
     const href = new URL(
@@ -384,23 +526,28 @@ export function RunDetailView({
           <label className="text-small flex min-h-11 items-center gap-2">
             <input
               type="checkbox"
-              checked={shareTime}
+              checked={shareTime && aligned}
+              disabled={!aligned}
               onChange={(e) => {
                 setShareTime(e.target.checked);
                 setCopyError("");
                 setNotice("");
               }}
             />
-            Start at current time ({timeLabel(t)})
+            {aligned
+              ? `Start at current time (${timeLabel(t)})`
+              : "Start at current time (off: not aligned with the run)"}
           </label>
           <Button variant="secondary" onClick={() => void copy()}>
             <Link2 />
             Copy link
           </Button>
-          <Button variant="ghost" disabled={downloading} onClick={() => void download()}>
-            <Download />
-            {downloading ? "Downloading…" : "Download report"}
-          </Button>
+          {!data.exploration && (
+            <Button variant="ghost" disabled={downloading} onClick={() => void download()}>
+              <Download />
+              {downloading ? "Downloading…" : "Download report"}
+            </Button>
+          )}
           {notice && (
             <p className="text-small" role="status">
               {notice}
@@ -450,15 +597,98 @@ export function RunDetailView({
   const currentIndex = data.steps.findIndex((s) => s.id === step);
   const current = data.steps[currentIndex];
   const action = current?.actions?.findLast(
-    (cue) => cue.t <= t && (!cue.view || cue.view === activeView)
+    (cue) => cue.t <= t && (!cue.view || !!unrecorded || cue.view === activeView)
   );
   function seekStep(target: RunDetail["steps"][number]) {
-    const view =
-      actor === target.actor
-        ? activeView
-        : (recordings.find((r) => r.actor === target.actor)?.view ?? activeView);
-    seek(target.seek, target.id, view);
+    if (aligned) return seek(target.seek, target.id);
+    // Opens the step in the list, on its actor's view, and leaves the recording where it is.
+    const viewId = viewForStep(recordings, target, activeView);
+    setActiveView(viewId, viewId === null ? target.actor : null);
+    setStep(target.id);
+    onQuery({
+      ...(validId(target.id) ? { step: target.id } : {}),
+      ...(viewId ? { view: viewId } : {}),
+    });
   }
+  const recorded = (view: string) => recordings.some((r) => r.view === view);
+  /** Jumps to the moment an action reaches the page, on its view when following views. */
+  function seekAction(target: ReplayAction) {
+    if (!recorded(target.view) && target.step) {
+      followed.current = target.seq;
+      seek(actionMoment(target), target.step);
+      return;
+    }
+    const view =
+      (prefs.follow || recordings.length < 2) && recorded(target.view) ? target.view : activeView;
+    followed.current = target.seq;
+    seek(actionMoment(target), undefined, view);
+  }
+  function stepAction(direction: -1 | 1) {
+    const time = now();
+    const target =
+      direction > 0
+        ? actions.find((a) => actionMoment(a) > time + 50)
+        : actions.findLast((a) => actionMoment(a) < time - 50);
+    if (target) seekAction(target);
+  }
+  function stepChapter(direction: -1 | 1) {
+    if (!aligned) return;
+    const time = now();
+    const target =
+      direction > 0
+        ? data.steps.find((s, i) => s.seek > time + 50 || (i > currentIndex && s.seek >= time))
+        : data.steps.findLast((s) => s.seek < time - 500);
+    if (target) seekStep(target);
+    else if (direction < 0 && current) seekStep(current);
+  }
+  const keys = useRef<(event: KeyboardEvent) => void>(() => {});
+  useEffect(() => {
+    keys.current = (event) => {
+      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || !duration)
+        return;
+      if (ownsKeys(event.target, event.key)) return;
+      if (event.key === " ") toggle();
+      else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+        const direction = event.key === "ArrowRight" ? 1 : -1;
+        if (event.shiftKey) skip(direction);
+        else stepAction(direction);
+      } else if (event.key === "[" || event.key === "]") stepChapter(event.key === "]" ? 1 : -1);
+      else return;
+      event.preventDefault();
+    };
+  });
+  useEffect(() => {
+    const listener = (event: KeyboardEvent) => keys.current(event);
+    window.addEventListener("keydown", listener);
+    return () => window.removeEventListener("keydown", listener);
+  }, []);
+  // A manual choice holds until the agent acts again.
+  function chooseView(view: string) {
+    const value = now();
+    followed.current = actions.findLast((a) => actionMoment(a) - 500 <= value)?.seq ?? null;
+    head.tick();
+    setActiveView(view);
+    setStep(undefined);
+    const nextStep = stepFor(value, view);
+    onQuery({
+      ...(aligned && { t: value }),
+      view,
+      ...(nextStep && validId(nextStep) ? { step: nextStep } : {}),
+    });
+  }
+  // A view's actor without a step of its own says so, rather than borrowing another actor's.
+  const noStep = actor ? `${actor} has no step at this time` : "No step at this time";
+  const said = narrationAt(data.narration ?? [], t, current, actor);
+  const liveAction = viewActions.findLast(
+    (a) => a.start - 150 <= t && t < Math.max(a.end, actionMoment(a)) + 1500
+  );
+  const thumbTime = Math.floor(t / THUMBNAIL_STEP_MS) * THUMBNAIL_STEP_MS;
+  const missing = selectedRecording?.missing;
+  const overlayOptions = useMemo(
+    () => ({ effects: prefs.effects, camera: prefs.camera }),
+    [prefs.effects, prefs.camera]
+  );
+  const hole = missing?.find((r) => r.start <= t && t < r.end);
   return (
     <div className="min-w-0 space-y-6 pb-6 max-md:[&>header]:grid max-md:[&>header]:grid-cols-[minmax(0,1fr)_auto] max-md:[&>header]:items-start">
       <PageHeader
@@ -536,12 +766,17 @@ export function RunDetailView({
               <div className="min-w-0">
                 <p className="text-small text-fg-2">Failed step</p>
                 <p className="text-body wrap-anywhere">{failure?.name ?? "Not recorded"}</p>
-                {!failure && (
+                {!aligned && (
+                  <p id="jump-off" className="text-small text-fg-2">
+                    Jumping is off: the recordings are not aligned with the run.
+                  </p>
+                )}
+                {aligned && !failure && (
                   <p className="text-small text-fg-2">
                     Failure time not recorded. Starting at 00:00.
                   </p>
                 )}
-                {failure && failure.failure === null && (
+                {aligned && failure && failure.failure === null && (
                   <p className="text-small text-fg-2">
                     Failure time not recorded. Using step start.
                   </p>
@@ -553,13 +788,16 @@ export function RunDetailView({
               <Button
                 variant="secondary"
                 className="min-h-11"
-                disabled={!failure}
+                disabled={!failure || !aligned}
+                aria-describedby={aligned ? undefined : "jump-off"}
                 onClick={() =>
                   failure &&
                   seek(
                     failure.failure ?? failure.seek,
                     failure.id,
-                    failure.failureView ?? activeView
+                    failure.failureView && recorded(failure.failureView)
+                      ? failure.failureView
+                      : undefined
                   )
                 }
               >
@@ -570,43 +808,11 @@ export function RunDetailView({
         </section>
       )}
       <div className="grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(14rem,22rem)]">
-        <Tabs
-          asChild
-          value={activeView ?? ""}
-          onValueChange={(view) => {
-            const value = now();
-            const actor = recordings.find((r) => r.view === view)?.actor;
-            setT(value);
-            setActiveView(view);
-            setStep(undefined);
-            const nextStep = stepAt(data.steps, value, actor);
-            onQuery({
-              t: value,
-              view,
-              ...(nextStep && validId(nextStep) ? { step: nextStep } : {}),
-            });
-          }}
-        >
+        <Tabs asChild value={activeView ?? ""} onValueChange={chooseView}>
           <section
             ref={player}
             tabIndex={0}
             aria-label="Run player"
-            onKeyDown={(event) => {
-              if (
-                (event.target === event.currentTarget ||
-                  (event.key !== " " &&
-                    event.target instanceof HTMLElement &&
-                    !event.target.closest(
-                      "input,select,textarea,[contenteditable=true],[role=dialog],[role=tablist]"
-                    ))) &&
-                [" ", "ArrowLeft", "ArrowRight"].includes(event.key) &&
-                duration > 0
-              ) {
-                event.preventDefault();
-                if (event.key === " ") toggle();
-                else skip(event.key === "ArrowRight" ? 1 : -1);
-              }
-            }}
             className="bg-canvas min-w-0 space-y-2 [&:fullscreen]:flex [&:fullscreen]:flex-col"
           >
             {recordings.length > 1 && (
@@ -636,7 +842,7 @@ export function RunDetailView({
                       )
                   )}
                 </TabsList>
-                {phone === false && recordings.length > 1 && (
+                {phone === false && recordings.length > 1 && !unrecorded && (
                   <Button
                     variant="secondary"
                     className="min-h-11"
@@ -656,7 +862,12 @@ export function RunDetailView({
               className="contents"
             >
               <PlayerSurface
-                now={now}
+                nowDisplay={head.display}
+                timeline={timeline}
+                prefs={prefs}
+                onPrefs={updatePrefs}
+                multiView={recordings.length > 1}
+                missing={missing}
                 skip={skip}
                 data={data}
                 interval={interval}
@@ -673,41 +884,85 @@ export function RunDetailView({
                   }
                 }}
                 speed={speed}
-                onSpeed={(next) => {
-                  const value = now();
-                  clock.current = {
-                    ...clock.current,
-                    t: value,
-                    at: performance.now(),
-                    speed: next,
-                  };
-                  setT(value);
-                  setSpeed(next);
-                }}
+                onSpeed={(next) => head.setSpeed(next)}
                 toggle={toggle}
                 seek={seek}
                 time={t}
-                duration={duration}
                 caption={
                   <>
-                    <p
-                      className="truncate font-medium"
-                      title={current && readableStepText(current.name)}
-                    >
-                      {current
-                        ? currentIndex + 1 + ". " + readableStepText(current.name)
-                        : "No step at this time"}
-                    </p>
-                    <p
-                      className="truncate opacity-80"
-                      title={action && readableStepText(action.label)}
-                    >
-                      {action
-                        ? readableStepText(action.label)
-                        : current
-                          ? "No action recorded"
-                          : "Waiting for a step"}
-                    </p>
+                    {aligned ? (
+                      <>
+                        <p
+                          className="flex min-w-0 items-baseline gap-2 font-medium"
+                          title={current && readableStepText(current.name)}
+                        >
+                          <span className="truncate">
+                            {current
+                              ? currentIndex + 1 + ". " + readableStepText(current.name)
+                              : noStep}
+                          </span>
+                          {current && (
+                            <span className="text-caption shrink-0 opacity-70">
+                              {current.status}
+                            </span>
+                          )}
+                        </p>
+                        <p
+                          data-narration=""
+                          aria-live={playing ? "off" : "polite"}
+                          className="line-clamp-2 wrap-anywhere"
+                          title={said && readableStepText(said.text)}
+                        >
+                          {said ? (
+                            <>
+                              <span className="opacity-70">{said.actor ?? "Agent"}: </span>
+                              {readableStepText(said.text)}
+                            </>
+                          ) : (
+                            <span className="opacity-70">
+                              {current ? "No narration in this step yet" : ""}
+                            </span>
+                          )}
+                        </p>
+                        <p
+                          className="flex min-w-0 items-center gap-2 opacity-80"
+                          title={action && readableStepText(action.label)}
+                        >
+                          <span className="truncate">
+                            {liveAction
+                              ? actionCaption(liveAction)
+                              : action
+                                ? readableStepText(action.label)
+                                : current
+                                  ? "No action recorded"
+                                  : "Waiting for a step"}
+                          </span>
+                          {liveAction && (liveAction.before || liveAction.after) && (
+                            <button
+                              type="button"
+                              className="shrink-0 underline underline-offset-2"
+                              onClick={() => setEvidence(liveAction)}
+                            >
+                              Before and after
+                            </button>
+                          )}
+                        </p>
+                      </>
+                    ) : (
+                      <p role="note" data-unaligned-note="" className="wrap-anywhere">
+                        {offReason}
+                      </p>
+                    )}
+                    {hole && (
+                      <p
+                        role="note"
+                        className="truncate"
+                        style={{ color: "var(--player-missing)" }}
+                        data-missing-note=""
+                      >
+                        Not recorded here: {hole.label}
+                      </p>
+                    )}
                   </>
                 }
                 options={
@@ -719,6 +974,12 @@ export function RunDetailView({
                     <Button variant="ghost" onClick={() => skip(1)}>
                       Forward 5s
                     </Button>
+                    <Button variant="ghost" disabled={!aligned} onClick={() => stepAction(-1)}>
+                      Previous action
+                    </Button>
+                    <Button variant="ghost" disabled={!aligned} onClick={() => stepAction(1)}>
+                      Next action
+                    </Button>
                     {duration > 0 && <TimeField duration={duration} onSeek={seek} />}
                   </ActionSheet>
                 }
@@ -727,17 +988,119 @@ export function RunDetailView({
                   <p role="status" className="text-small text-fg-2">
                     Loading recording…
                   </p>
-                ) : phone || focusView || recordings.length < 2 ? (
+                ) : unrecorded ? (
+                  <section
+                    aria-label={`Recording: ${unrecorded}`}
+                    className="bg-surface-1 flex min-h-52 flex-col items-center justify-center gap-2 rounded-lg p-6 text-center"
+                  >
+                    <p role="status" className="text-body">
+                      {unrecorded} has no recording
+                    </p>
+                    <p className="text-small text-fg-2">
+                      The step&apos;s results and actions are still listed. Other views in this run:
+                    </p>
+                    <div className="flex flex-wrap justify-center gap-2">
+                      {recordings.map(
+                        (r) =>
+                          r.view && (
+                            <Button
+                              key={r.view}
+                              variant="secondary"
+                              className="min-h-11"
+                              onClick={() => chooseView(r.view!)}
+                            >
+                              Show {r.label}
+                            </Button>
+                          )
+                      )}
+                    </div>
+                  </section>
+                ) : phone || recordings.length < 2 || !selectedRecording ? (
                   <ReplayViewPanel
                     key={recording.view ?? "unavailable"}
+                    clock={data.clock}
                     base={base}
                     recording={recording.view ? recording : activeView ? recording : data.recording}
                     t={t}
                     playing={playing}
-                    speed={speed}
+                    speed={speed * playbackRate}
                     seekVersion={version}
                     onFailure={keepPlaying}
+                    actions={viewActions}
+                    options={overlayOptions}
                   />
+                ) : focusView ? (
+                  // The active view is large; the others stay mounted as small previews.
+                  <div className="grid min-w-0 gap-3 md:grid-cols-[minmax(0,1fr)_11rem]">
+                    {recordings.map((r) => {
+                      const main = r.view === activeView;
+                      return (
+                        <div
+                          key={r.view}
+                          data-view-preview={main ? undefined : r.view}
+                          className={
+                            main
+                              ? "min-w-0 md:col-start-1 md:row-span-6 md:row-start-1"
+                              : "relative min-w-0 md:col-start-2"
+                          }
+                        >
+                          {!main && (
+                            <p className="text-caption text-fg-2 truncate px-1 pb-1">
+                              {r.actor && !r.label.startsWith(r.actor + ".") && r.label !== r.actor
+                                ? r.actor + ": "
+                                : ""}
+                              {r.label}
+                            </p>
+                          )}
+                          {main ? (
+                            <ReplayViewPanel
+                              clock={data.clock}
+                              base={base}
+                              recording={r}
+                              t={t}
+                              playing={playing}
+                              speed={speed * playbackRate}
+                              seekVersion={version}
+                              onFailure={keepPlaying}
+                              actions={actions}
+                              options={overlayOptions}
+                            />
+                          ) : recordings.length > LIVE_THUMBNAILS ? (
+                            <ShotThumbnail
+                              base={base}
+                              actions={actionsByView.get(r.view ?? "") ?? []}
+                              t={t}
+                              label={r.label}
+                              aligned={aligned}
+                            />
+                          ) : (
+                            // Previews stay paused and jump once a second instead of playing.
+                            <ReplayViewPanel
+                              clock={data.clock}
+                              base={base}
+                              recording={r}
+                              t={playing ? thumbTime : t}
+                              playing={false}
+                              speed={1}
+                              seekVersion={playing ? -1 - thumbTime : version}
+                              onFailure={keepPlaying}
+                              actions={actions}
+                              options={overlayOptions}
+                              thumbnail
+                            />
+                          )}
+                          {!main && r.view && (
+                            <button
+                              type="button"
+                              className="absolute inset-0 rounded-md focus-visible:outline-2"
+                              aria-label={`Show ${r.label}`}
+                              onClick={() => chooseView(r.view!)}
+                            />
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
                 ) : (
                   <div className="grid min-w-0 gap-4 md:grid-cols-2">
                     {actorRows(recordings).map((row, i) => (
@@ -761,13 +1124,16 @@ export function RunDetailView({
                           {row.map((r) => (
                             <ReplayViewPanel
                               key={r.view}
+                              clock={data.clock}
                               base={base}
                               recording={r}
                               t={t}
                               playing={playing}
-                              speed={speed}
+                              speed={speed * playbackRate}
                               seekVersion={version}
                               onFailure={keepPlaying}
+                              actions={actions}
+                              options={overlayOptions}
                             />
                           ))}
                         </div>
@@ -780,12 +1146,22 @@ export function RunDetailView({
           </section>
         </Tabs>
         <RunStepsPanel
+          base={base}
           data={data}
           currentIndex={currentIndex}
+          noStep={noStep}
           playing={playing}
           seekStep={seekStep}
+          actions={listedActions}
+          activeAction={liveAction?.seq ?? null}
+          seekAction={seekAction}
+          showEvidence={setEvidence}
         />
+        <ActionEvidence action={evidence} base={base} onClose={() => setEvidence(null)} />
       </div>
+      {data.exploration && (
+        <ExploreFindings result={data.exploration} projectId={projectId} runId={data.id} />
+      )}
       <details className="border-hairline border-t pt-3">
         <summary className="text-body cursor-pointer py-2 font-medium">Run diagnostics</summary>
         <section aria-label="Run diagnostics">
@@ -831,7 +1207,9 @@ export function RunDetailView({
                 {events.map((e) => (
                   <li key={e.seq}>
                     <button
-                      className="hover:bg-surface-1 text-small flex min-h-11 w-full flex-col items-start rounded-md px-2 py-2 text-left"
+                      className="enabled:hover:bg-surface-1 text-small flex min-h-11 w-full flex-col items-start rounded-md px-2 py-2 text-left"
+                      disabled={!aligned}
+                      title={offReason}
                       onClick={() => seek(e.t, e.step)}
                     >
                       <span className="text-fg-2">

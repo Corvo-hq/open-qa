@@ -31,8 +31,8 @@ export function observationTools(
           const view = context.view!;
           const views = driver(view, context.actor);
           if (method === "screenshot") {
-            const { coordinates, ...image } = await views.screenshot(view, context);
-            return { data: coordinates ? { ...coordinates } : {}, image };
+            const { coordinates, masked, ...image } = await views.screenshot(view, context);
+            return { data: { ...coordinates, ...(masked !== undefined && { masked }) }, image };
           }
           return {
             data: {

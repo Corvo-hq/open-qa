@@ -1,8 +1,8 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { RunsResult } from "./runs-types";
 import { runsSearch, type RunsQuery } from "./runs-query";
-import { readSaved, writeSaved, type Snapshot } from "./runs-cache";
+import { readSaved, writeSaved, type Saved, type Snapshot } from "./runs-cache";
 import { sameRuns } from "./runs-compare";
 
 type View = {
@@ -26,12 +26,37 @@ export function useRuns(projectId: string, query: RunsQuery) {
   });
   const actions = useRef<{ refresh: () => void; more: () => void }>({ refresh() {}, more() {} });
   const current = useRef<Snapshot | null>(null);
+  const firstLoad = useRef(true);
+  const pendingRestore = useRef<Saved | null>(null);
+  const snapshot = view.current;
+
+  useLayoutEffect(() => {
+    const restore = pendingRestore.current;
+    if (view.key !== key || !snapshot || !restore) return;
+    pendingRestore.current = null;
+    // The cached rows are now in the DOM, even if the refresh is still in flight.
+    window.scrollTo(0, restore.y);
+    const { id, href, name } = restore.focus;
+    const selector = id
+      ? `#${CSS.escape(id)}`
+      : href
+        ? `a[href="${CSS.escape(href)}"]`
+        : name
+          ? `[name="${CSS.escape(name)}"]`
+          : "";
+    if (selector)
+      [...document.querySelectorAll<HTMLElement>(selector)]
+        .find((node) => node.getClientRects().length)
+        ?.focus({ preventScroll: true });
+  }, [key, view.key, snapshot]);
+
   useEffect(() => {
     let active = true;
     let busy = false;
     let expired = false;
     const controller = new AbortController();
-    current.current = readSaved(key)?.snapshot ?? null;
+    const restore = readSaved(key);
+    current.current = restore?.snapshot ?? null;
     async function request(cursor?: string, since?: number | null) {
       const params = new URLSearchParams(search);
       if (cursor) params.set("cursor", cursor);
@@ -114,9 +139,12 @@ export function useRuns(projectId: string, query: RunsQuery) {
       refresh: () => void load(current.current ? "refresh" : "initial"),
       more: () => void load("more"),
     };
-    const restore = readSaved(key);
     queueMicrotask(() => {
       if (!active) return;
+      if (firstLoad.current) {
+        firstLoad.current = false;
+        pendingRestore.current = restore ?? null;
+      }
       setView({
         key,
         current: restore?.snapshot ?? null,
@@ -125,61 +153,45 @@ export function useRuns(projectId: string, query: RunsQuery) {
         busy: false,
         error: null,
       });
-      if (restore)
-        requestAnimationFrame(() => {
-          if (!active) return;
-          window.scrollTo(0, restore.y);
-          const { id, href, name } = restore.focus;
-          const selector = id
-            ? `#${CSS.escape(id)}`
-            : href
-              ? `a[href="${CSS.escape(href)}"]`
-              : name
-                ? `[name="${CSS.escape(name)}"]`
-                : "";
-          if (selector)
-            [...document.querySelectorAll<HTMLElement>(selector)]
-              .find((node) => node.getClientRects().length)
-              ?.focus({ preventScroll: true });
-        });
       void load(restore ? "refresh" : "initial");
     });
     const poll = setInterval(() => {
       if (document.visibilityState === "visible") void load("refresh");
     }, 10000);
+    let y = firstLoad.current && restore ? restore.y : window.scrollY;
     let focus = restore?.focus ?? { id: "", href: null, name: null };
-    function remember() {
+    function save() {
       if (!current.current) return;
-      const element = document.activeElement;
-      // React removes the list before effect cleanup. Preserve the last real
-      // focus target instead of replacing it with body during navigation.
-      if (
-        element instanceof HTMLElement &&
-        element !== document.body &&
-        element.getClientRects().length
-      )
+      writeSaved(key, { snapshot: current.current, y, focus });
+    }
+    function rememberScroll() {
+      y = window.scrollY;
+      save();
+    }
+    function rememberFocus(event: FocusEvent) {
+      const element = event.target;
+      if (element instanceof HTMLElement && element.getClientRects().length) {
         focus = {
           id: element.id,
           href: element.getAttribute("href"),
           name: element.getAttribute("name"),
         };
-      writeSaved(key, {
-        snapshot: current.current,
-        y: window.scrollY,
-        focus,
-      });
+        save();
+      }
     }
-    window.addEventListener("pagehide", remember);
-    window.addEventListener("scroll", remember, { passive: true });
-    document.addEventListener("focusin", remember);
+    window.addEventListener("pagehide", save);
+    window.addEventListener("scroll", rememberScroll, { passive: true });
+    document.addEventListener("focusin", rememberFocus);
     return () => {
-      remember();
+      // Navigation can reset scroll and remove the focused row before cleanup.
+      save();
       active = false;
+      pendingRestore.current = null;
       controller.abort();
       clearInterval(poll);
-      window.removeEventListener("pagehide", remember);
-      window.removeEventListener("scroll", remember);
-      document.removeEventListener("focusin", remember);
+      window.removeEventListener("pagehide", save);
+      window.removeEventListener("scroll", rememberScroll);
+      document.removeEventListener("focusin", rememberFocus);
     };
   }, [key, projectId, search]);
   const selected =

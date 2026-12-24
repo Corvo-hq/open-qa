@@ -1,3 +1,4 @@
+import { validateModel } from "@corvo/qa-engine/model-settings";
 import { spawn } from "node:child_process";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -28,6 +29,7 @@ export class ClaudeCodeRuntime implements AgentRuntime {
 
   async start(options: AgentStartOptions, signal?: AbortSignal): Promise<AgentSession> {
     signal?.throwIfAborted();
+    validateModel("anthropic", options.model);
     const hostEnv = this.options.hostEnv ?? process.env;
     const loginConfigDir =
       this.options.loginConfigDir ?? hostEnv.CLAUDE_CONFIG_DIR ?? path.join(homedir(), ".claude");
@@ -60,6 +62,10 @@ export class ClaudeCodeRuntime implements AgentRuntime {
           ? options.maxBudgetUsd
           : undefined;
       signal?.throwIfAborted();
+      if (options.maxBudgetUsd !== undefined && maxBudgetUsd === undefined)
+        console.warn(
+          "Claude Code could not apply --max-budget-usd. Only reported usage can be checked."
+        );
       const child = spawn(
         executable,
         claudeArgs({

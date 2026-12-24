@@ -1,3 +1,4 @@
+import { readResultTrace, withResultDetails } from "@corvo/qa-engine/protocol";
 import { Validator, type Schema } from "@cfworker/json-schema";
 import { describe, expect, it } from "vitest";
 import schema from "../../fixtures/ctrf/ctrf-0.3.0.schema.json" with { type: "json" };
@@ -42,6 +43,7 @@ function row(input: {
   reason?: string;
   outcome?: "blocked" | "skipped" | "expected-failure";
   retryOf?: string;
+  shotMasked?: boolean;
   device?: string;
   target?: string;
   targetRevision?: string;
@@ -83,6 +85,7 @@ function row(input: {
           evidence: [
             {
               path: "stage/failure.png",
+              shotMasked: input.shotMasked ?? true,
               actor: "visitor",
               view: "visitor.web",
               step: "buy",
@@ -176,6 +179,7 @@ describe("CTRF 0.3.0", () => {
     const runs = [
       row({
         id: "one",
+        shotMasked: false,
         flow: "billing",
         device: "desktop",
         target: "staging",
@@ -213,6 +217,7 @@ describe("CTRF 0.3.0", () => {
     const build = (input: ReportAttempt[]) =>
       buildCtrfReport(selectReportAttempts(input, "batch-42", true), { id: "batch-42" });
     const report = build(runs);
+    expect(report.extra.openQa.schemaVersion).toBe(3);
     const validation = new Validator(schema as Schema, "7").validate(
       JSON.parse(JSON.stringify(report))
     );
@@ -235,6 +240,9 @@ describe("CTRF 0.3.0", () => {
       "execution:one",
       "execution:two",
     ]);
+    expect(billing[1]).toMatchObject({
+      attachments: [{ extra: { openQa: { shotMasked: true } } }],
+    });
     expect(billing[0]).toMatchObject({
       device: "desktop",
       flaky: true,
@@ -252,6 +260,7 @@ describe("CTRF 0.3.0", () => {
               extra: {
                 openQa: {
                   sha256: digest,
+                  shotMasked: false,
                   context: { actor: "visitor", view: "visitor.web", step: "buy", eventSeq: 9 },
                 },
               },
@@ -351,5 +360,24 @@ describe("CTRF 0.3.0", () => {
         },
       },
     ]);
+  });
+});
+
+it("writes v2 trace evidence and reads or completes earlier runs", () => {
+  const current = buildResultTrace({
+    projectId: "store",
+    attemptId: "one",
+    flow: "billing",
+    parameters: {},
+  });
+  expect(current.schemaVersion).toBe(2);
+  const legacy = { ...current, schemaVersion: 1 };
+  expect(readResultTrace(legacy)).toEqual({ status: "recorded", trace: legacy });
+  expect(withResultDetails({ resultTrace: legacy }, { evidence: [] })).toMatchObject({
+    resultTrace: { schemaVersion: 2, evidence: [] },
+  });
+  expect(readResultTrace({ ...current, schemaVersion: 3 })).toEqual({
+    status: "unsupported",
+    schemaVersion: 3,
   });
 });

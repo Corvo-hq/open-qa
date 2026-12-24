@@ -15,6 +15,7 @@ interface Options {
   redactor: SecretRedactor;
   purpose?: "judge" | "reviewer" | "classifier";
   model?: string;
+  localModel?: string;
   subscriptionToken?: string;
   localAccess?: ModelAccess;
   requireTeam?: boolean;
@@ -245,6 +246,7 @@ export class IndependentModelCaller implements IndependentModel {
         const session = await this.options.runtime.start(
           {
             actor: purpose,
+            model: this.options.localModel,
             toolMode: "none",
             mcp: { url: "", token: "" },
             system: `${request.system}\nReturn JSON matching this response schema exactly:\n${JSON.stringify(request.responseSchema)}`,

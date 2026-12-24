@@ -50,38 +50,6 @@ export function actorRows<T extends { actor: string | null }>(views: readonly T[
   return [...rows.values(), ...(observers ? [observers] : [])];
 }
 
-export function cursorAt(points: readonly CursorPoint[], t: number) {
-  let lo = 0,
-    hi = points.length;
-  while (lo < hi) {
-    const mid = Math.floor((lo + hi) / 2);
-    if (points[mid].t <= t) lo = mid + 1;
-    else hi = mid;
-  }
-  const i = lo - 1;
-  if (i < 0) {
-    const { x, y } = points[0] ?? { x: 12, y: 12 };
-    return { x, y, click: false };
-  }
-  const previous = points[i],
-    next = points[i + 1];
-  // Sparse clicks supply destinations. Hold during thinking time, then approach the target.
-  const start = next ? Math.max(previous.t, next.t - 120) : previous.t;
-  const fraction = next ? Math.max(0, (t - start) / (next.t - start)) : 0;
-  let click = false;
-  for (let j = i; j >= 0 && t - points[j].t < 250; j--) {
-    if (points[j].click) {
-      click = true;
-      break;
-    }
-  }
-  return {
-    x: previous.x + ((next?.x ?? previous.x) - previous.x) * fraction,
-    y: previous.y + ((next?.y ?? previous.y) - previous.y) * fraction,
-    click,
-  };
-}
-
 // A future desktop video adapter implements these run-relative millisecond operations.
 export interface ReplayAdapter {
   seek(t: number, playing?: boolean): void;

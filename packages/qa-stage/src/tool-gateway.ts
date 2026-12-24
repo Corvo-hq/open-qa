@@ -4,6 +4,7 @@ import { z } from "zod";
 import sharp from "sharp";
 import { cacheContainsPrivateData, type Clock, type SecretRedactor } from "@corvo/qa-engine";
 import {
+  findingInputSchema,
   actionTargetSchema,
   blackboardToolNames,
   flowToolNames,
@@ -66,6 +67,7 @@ function boundedArgs(raw: unknown): JsonObject | undefined {
 }
 
 export interface ToolGatewayOptions {
+  exploreSteps?: number;
   surfaces?: readonly SurfaceAdapter[];
   secrets?: Readonly<Record<string, string>>;
   permissions?: Readonly<Record<string, readonly string[]>>;
@@ -97,7 +99,15 @@ const outputSchema = z.strictObject({
   error: z.strictObject({ code: idSchema, message: z.string() }).optional(),
 });
 const observationSchema = z.object({
+  pagePathHash: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
+    .optional(),
+  takeNavigationNotice: z
+    .custom<() => string | undefined>((fn) => typeof fn === "function")
+    .optional(),
   shot: idSchema.max(1024),
+  shotMasked: z.boolean().optional(),
   thumbnail: z.instanceof(Uint8Array),
   fingerprint: z.string(),
   pixels: z.instanceof(Uint8Array).optional(),
@@ -144,7 +154,12 @@ export class ToolGateway {
             const observation = observationSchema.parse(await driver.observe(view, toolContext));
             if (request.screenshots) {
               const shot = this.masking.redactText(observation.shot);
-              const entry = { view, shot, phase: request.phase ?? ("after" as const) };
+              const entry = {
+                view,
+                shot,
+                ...(observation.shotMasked !== undefined && { shotMasked: observation.shotMasked }),
+                phase: request.phase ?? ("after" as const),
+              };
               try {
                 if (!observation.pixels) throw new Error("No pixels");
                 const { data, info } = await sharp(observation.pixels, {
@@ -179,6 +194,7 @@ export class ToolGateway {
               text: boundedEvidenceText(this.masking.redactText(rawText)),
               snapshot: boundedEvidenceText(this.masking.redactText(rawSnapshot)),
               shot: this.masking.redactText(observation.shot),
+              ...(observation.shotMasked !== undefined && { shotMasked: observation.shotMasked }),
               truncated: rawText.length > 16000 || rawSnapshot.length > 16000,
               unavailable: false,
             };
@@ -216,6 +232,8 @@ export class ToolGateway {
       consumed: boolean;
     }
   >();
+  private exploreCalls = 0;
+  private reservedReports = 2;
   private readonly commands = new Map<string, RegisteredCommand>();
   private readonly queues = new Map<string, { tail: Promise<void>; depth: number }>();
   private readonly masking;
@@ -293,6 +311,15 @@ export class ToolGateway {
         return { data: { status: "armed", barrier: current.barrier }, ...(target && { target }) };
       },
     });
+    if (options.exploreSteps)
+      this.register({
+        name: "report_finding",
+        description:
+          "Record an observed product issue with reproduction steps. Current replay, screenshot and nearby diagnostics are attached automatically.",
+        scope: "view",
+        inputSchema: findingInputSchema,
+        execute: async () => ({ data: { recorded: true } }),
+      });
     for (const surface of this.surfaces)
       for (const command of surface.tools) this.register(command);
   }
@@ -345,6 +372,16 @@ export class ToolGateway {
   };
 
   async call(session: ActorSession, name: string, raw: unknown): Promise<GatewayResult> {
+    if (
+      this.options.exploreSteps !== undefined &&
+      ++this.exploreCalls > this.options.exploreSteps &&
+      (name !== "report_finding" || this.reservedReports-- <= 0)
+    )
+      return {
+        ok: false,
+        ms: 0,
+        error: { code: "budget", message: "Exploration step budget exhausted" },
+      };
     const started = this.options.clock.now();
     const args = boundedArgs(raw);
     const command = this.commands.get(name);
@@ -467,7 +504,9 @@ export class ToolGateway {
         if (driver) {
           try {
             after = observationSchema.parse(await driver.observe(context.view!, context));
-          } catch {
+          } catch (error) {
+            if (output && error instanceof StageError && error.code === "url_forbidden")
+              output.error = { code: error.code, message: error.message };
             // A failed screenshot must not invite the agent to repeat a completed
             // mutation, or replace the command's more useful classified error.
             if (output && !output.error)
@@ -481,20 +520,31 @@ export class ToolGateway {
         data: output!.data,
         ms: this.options.clock.now() - started,
         ...(before && after ? { changed: this.changed(before, after) } : {}),
-        ...(after ? { shot: after.shot } : {}),
-        ...(output?.image ? { image: output.image } : {}),
+        ...(after
+          ? {
+              shot: after.shot,
+              ...(after.shotMasked !== undefined && { shotMasked: after.shotMasked }),
+            }
+          : {}),
+        ...(output?.image ? { image: output.image, imageMasked: output.data.masked === true } : {}),
       };
     } catch (error) {
       firing?.failed(error);
       result = {
-        ...(output?.image ? { image: output.image } : {}),
+        ...(output?.image ? { image: output.image, imageMasked: output.data.masked === true } : {}),
         ok: false,
         error:
-          error instanceof ToolFailure
+          error instanceof ToolFailure ||
+          (error instanceof StageError && error.code === "url_forbidden")
             ? { code: error.code, message: error.message }
             : { code: "tool_failed", message: "Tool execution failed" },
         ms: this.options.clock.now() - started,
-        ...(after ? { shot: after.shot } : {}),
+        ...(after
+          ? {
+              shot: after.shot,
+              ...(after.shotMasked !== undefined && { shotMasked: after.shotMasked }),
+            }
+          : {}),
       };
     }
     const { image, ...summary } = result;
@@ -517,12 +567,22 @@ export class ToolGateway {
       ...(context.step ? { step: redact(context.step) } : {}),
       ...(before ? { beforeShot: redact(before.shot) } : {}),
       ...(safeResult.shot ? { shot: safeResult.shot } : {}),
+      ...(before?.shotMasked !== undefined && { beforeShotMasked: before.shotMasked }),
+      ...(after?.shotMasked !== undefined && { shotMasked: after.shotMasked }),
       ...(safeResult.ok && safeResult.changed !== undefined ? { changed: safeResult.changed } : {}),
       ...(!safeResult.ok ? { error: safeResult.error.message } : {}),
       ...(target ? { target } : {}),
       ...(output?.evidence ? { data: output.evidence } : {}),
+      ...(name === "report_finding" &&
+        before?.pagePathHash && { data: { pagePathHash: before.pagePathHash } }),
     };
     session.emit(event);
+    if (safeResult.ok && !session.replay) {
+      const notice = (after ?? before)?.takeNavigationNotice?.();
+      if (notice) safeResult.data.navigationNotice = redact(notice);
+    }
+    if (safeResult.ok && this.options.exploreSteps !== undefined)
+      safeResult.data.remainingSteps = Math.max(0, this.options.exploreSteps - this.exploreCalls);
     return { ...safeResult, ...(image ? { image } : {}) };
   }
 

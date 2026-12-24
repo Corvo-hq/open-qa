@@ -13,7 +13,10 @@ export interface SmokeMcpServer {
   close(): Promise<void>;
 }
 
-export async function startSmokeMcpServer(token: string): Promise<SmokeMcpServer> {
+export async function startSmokeMcpServer(
+  token: string,
+  screenshot?: string
+): Promise<SmokeMcpServer> {
   const number = String(randomInt(1000, 10000));
   const calls: string[] = [];
   const build = () => {
@@ -23,7 +26,14 @@ export async function startSmokeMcpServer(token: string): Promise<SmokeMcpServer
       { description: "Read the text currently shown on the screen.", inputSchema: {} },
       async () => {
         calls.push("read_screen");
-        return { content: [{ type: "text", text: `The screen shows the number ${number}.` }] };
+        return {
+          content: [
+            { type: "text", text: `The screen shows the number ${number}.` },
+            ...(screenshot
+              ? [{ type: "image" as const, mimeType: "image/png", data: screenshot }]
+              : []),
+          ],
+        };
       }
     );
     server.registerTool(

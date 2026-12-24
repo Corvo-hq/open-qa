@@ -58,7 +58,18 @@ it("detects early completion with the fixed rubric", async () => {
     status: "completed",
     checks: expect.arrayContaining([{ ...checks[2] }]),
   });
-  expect(f.complete.mock.calls[0]![0].system).toContain("Screenshot paths");
+  const request = f.complete.mock.calls[0]![0];
+  expect(request.system).toContain("Screenshot paths");
+  expect(request.responseSchema).toMatchObject({
+    properties: {
+      findings: {
+        items: {
+          required: expect.arrayContaining(["actor", "step"]),
+          properties: { category: { enum: ["scope", "other"] } },
+        },
+      },
+    },
+  });
 });
 it.each(["do", "evidence", "wait"])(
   "downgrades a grounded %s failure despite unknown scope or other checks",
@@ -165,9 +176,17 @@ it("retains grounded findings but rejects fabricated screenshots and step identi
     status: "completed",
     findings: [finding],
   });
+  const nullables = await fixture({
+    findings: [{ ...finding, expected: null, reproductionSteps: null }],
+  }).reviewer.evaluate(evidence);
+  expect(nullables.status).toBe("completed");
+  expect(nullables.findings).toEqual([finding]);
   for (const invalid of [
     { ...finding, shots: ["shots/invented.png"] },
     { ...finding, step: "other" },
+    { ...finding, category: "functional" },
+    { ...finding, title: "Exploration title" },
+    { ...finding, actor: undefined },
     { ...finding, eventSeqs: [], shots: [] },
   ])
     expect((await fixture({ findings: [invalid] }).reviewer.evaluate(evidence)).status).toBe(

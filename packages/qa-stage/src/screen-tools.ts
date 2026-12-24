@@ -101,9 +101,13 @@ async function execute(
   } else target = pixelTarget(page, Number(args.x), Number(args.y));
   output.target = target;
   try {
-    target.crop = await saveTargetCrop(page, target, dir, context);
+    Object.assign(target, await saveTargetCrop(page, target, dir, context));
     if (end)
-      target.end = { x: end.x, y: end.y, crop: await saveTargetCrop(page, end, dir, context) };
+      target.end = {
+        x: end.x,
+        y: end.y,
+        ...(await saveTargetCrop(page, end, dir, context)),
+      };
   } catch {
     output.data.cropError = "crop_unavailable";
   }
@@ -154,11 +158,17 @@ export function screenTools(views: PageViews, dir: string): ToolCommand[] {
           return describeTarget(page.locator(":focus"), undefined, context);
         const from = name === "screen_drag" ? (args.from as number[]) : [args.x, args.y];
         const target = pixelTarget(page, Number(from[0]), Number(from[1]));
-        target.crop = await saveTargetCrop(page, target, dir, context);
-        if (name === "screen_drag") {
-          const to = args.to as number[];
-          const end = pixelTarget(page, to[0]!, to[1]!);
-          target.end = { x: end.x, y: end.y, crop: await saveTargetCrop(page, end, dir, context) };
+        const to = name === "screen_drag" ? (args.to as number[]) : undefined;
+        const end = to && pixelTarget(page, to[0]!, to[1]!);
+        const optionalCrop = (point: typeof target) =>
+          saveTargetCrop(page, point, dir, context).catch(() => {
+            context.signal?.throwIfAborted();
+            return {};
+          });
+        Object.assign(target, await optionalCrop(target));
+        if (end) {
+          const crop = await optionalCrop(end);
+          if ("crop" in crop) target.end = { x: end.x, y: end.y, ...crop };
         }
         return target;
       }),
@@ -183,9 +193,9 @@ export function screenTools(views: PageViews, dir: string): ToolCommand[] {
 // through the existing fallback hook so the agent can select coordinates itself.
 export const screenshotFallback: PixelFallback = {
   async execute(_action, page, context) {
-    const { coordinates, ...image } = await pixelScreenshot(page, context);
+    const { coordinates, masked, ...image } = await pixelScreenshot(page, context);
     return {
-      data: { ...coordinates },
+      data: { ...coordinates, masked },
       image,
       error: {
         code: "pixel_fallback_required",

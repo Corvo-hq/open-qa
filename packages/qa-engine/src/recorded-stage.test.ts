@@ -90,6 +90,36 @@ describe("StageRecorder", () => {
     expect(forwarded).toHaveLength(1);
   });
 
+  it("pairs isolation metadata and a close timeout with their stage echoes", async () => {
+    const { stage, recording, logged, forwarded } = recorder();
+    stage.openView = async () => ({ ...request, isolation: "context" });
+    stage.closeView = async () => ({ view: "web", closed: true, reason: "context_close_timeout" });
+    const client = recording.wrap(stage, "conductor");
+    await client.openView(request);
+    recording.echo({
+      ...request,
+      seq: 1,
+      t: 0,
+      by: "conductor",
+      kind: "view_opened",
+      isolation: "context",
+    });
+    await client.closeView({ view: "web" });
+    recording.echo({
+      view: "web",
+      seq: 2,
+      t: 1,
+      by: "conductor",
+      kind: "view_closed",
+      reason: "context_close_timeout",
+    });
+    expect(forwarded).toEqual([]);
+    expect(logged).toMatchObject([
+      { kind: "view_opened", isolation: "context" },
+      { kind: "view_closed", reason: "context_close_timeout" },
+    ]);
+  });
+
   it("logs the recording stop that closing a recording view causes", async () => {
     const { logged, stage, recording } = recorder();
     const wrapped = recording.wrap(stage, "conductor");

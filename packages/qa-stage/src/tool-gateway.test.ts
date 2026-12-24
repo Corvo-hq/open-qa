@@ -75,7 +75,36 @@ function gate() {
 }
 
 describe("tool gateway", () => {
-  it("resizes the exact saved raster, keeps pixels unmasked, and records missing images", async () => {
+  it("delivers a pending navigation notice once, after conductor evidence and a failed actor call", async () => {
+    const { gateway, adapter, session } = fixture();
+    const take = vi.fn<() => string | undefined>().mockReturnValueOnce("QA blocked a navigation.");
+    adapter.views.observe = async () => ({ ...observation(), takeNavigationNotice: take });
+    gateway.setStep({ actor: "alice", step: "login", level: "semantic" });
+    await gateway.captureEvidence(
+      { actor: "alice", step: "login" },
+      { signal: new AbortController().signal, emit: session.emit }
+    );
+    adapter.views.text = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("Unavailable"))
+      .mockResolvedValue("Ready");
+    expect(await gateway.call(session, "view_text", { view: "a" })).toMatchObject({ ok: false });
+    expect(
+      await gateway.call({ ...session, replay: { tool: "web_scroll", args: {} } }, "view_text", {
+        view: "a",
+      })
+    ).toMatchObject({ ok: true });
+    expect(take).not.toHaveBeenCalled();
+    expect(await gateway.call(session, "view_text", { view: "a" })).toMatchObject({
+      ok: true,
+      data: { navigationNotice: "QA blocked a navigation." },
+    });
+    expect(await gateway.call(session, "view_text", { view: "a" })).not.toHaveProperty(
+      "data.navigationNotice"
+    );
+  });
+
+  it("resizes the saved raster, preserves mask status, and records missing images", async () => {
     const { gateway, adapter, events } = fixture();
     const pixels = await sharp({
       create: { width: 1800, height: 900, channels: 3, background: "red" },
@@ -85,7 +114,7 @@ describe("tool gateway", () => {
     adapter.views.observe = vi.fn(async (view) => ({
       ...observation(),
       shot: `shots/${view}.png`,
-      ...(view === "a" && { pixels }),
+      ...(view === "a" && { pixels, shotMasked: true }),
     }));
     gateway.setStep({ actor: "alice", step: "login", level: "pixel" });
     const result = await gateway.captureEvidence(
@@ -100,6 +129,7 @@ describe("tool gateway", () => {
       view: "a",
       phase: "before",
       shot: "shots/a.png",
+      shotMasked: true,
       image: { mimeType: "image/jpeg", width: 1280, height: 640 },
     });
     const bytes = Buffer.from(result.screenshots![0]!.image!.data, "base64");
@@ -851,4 +881,44 @@ describe("gateway resource limits and review regressions", () => {
       );
     }
   );
+});
+
+it("charges concurrent and invalid calls before dispatch in exploration mode", async () => {
+  const { session, clock, adapter, events } = fixture();
+  const gateway = new ToolGateway({
+    clock,
+    surfaces: [adapter],
+    exploreSteps: 2,
+    permissions: { alice: ["view_text", "report_finding"] },
+  });
+  const results = await Promise.all([
+    gateway.call(session, "report_finding", { view: "a" }),
+    gateway.call(session, "view_text", { view: "a" }),
+    gateway.call(session, "view_text", { view: "a" }),
+  ]);
+  expect(results).toMatchObject([
+    { ok: false },
+    { ok: true, data: { remainingSteps: 0 } },
+    { ok: false, error: { code: "budget" } },
+  ]);
+  expect(events).toHaveLength(2);
+  const report = {
+    view: "a",
+    title: "No label",
+    category: "content",
+    severity: "low",
+    description: "Empty",
+    expected: "A label",
+    reproductionSteps: ["Open page"],
+  };
+  for (let i = 0; i < 2; i++)
+    expect(await gateway.call(session, "report_finding", report)).toMatchObject({
+      ok: true,
+      data: { remainingSteps: 0 },
+    });
+  expect(await gateway.call(session, "report_finding", report)).toMatchObject({
+    ok: false,
+    error: { code: "budget" },
+  });
+  expect(events).toHaveLength(4);
 });

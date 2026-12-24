@@ -1,3 +1,4 @@
+import { measureUsage } from "./measure-usage";
 import { hasAgentReviewFailure, incompleteReview, reviewerVerdict } from "./reviewer";
 import { prepareVisualEvidence, evidenceImageCount } from "./visual-evidence";
 import { MAX_ASSESSMENT_IMAGES } from "./protocol";
@@ -73,9 +74,12 @@ import type {
   Verdict,
   Usage,
   RunUsage,
+  LeaseFailure,
+  StageClock,
 } from "./protocol";
 import { credentialSecrets, RESOURCE_KINDS, leaseVariables, runMarker } from "./lease-variables";
 import { StageRecorder } from "./recorded-stage";
+import { measureStageClock } from "./stage-clock";
 import { Together, TogetherTimeoutError } from "./together";
 import { DeadlockError, LaneScheduler } from "./lane-scheduler";
 import { RunLog, SecretRedactor, StageEventPump } from "./run-log";
@@ -97,6 +101,7 @@ const DEFAULT_EVENT_GRACE_MS = 1_000;
 const DEFAULT_STOP_TIMEOUT_MS = 30_000;
 const DEFAULT_CACHE_WRITE_TIMEOUT_MS = 1_000;
 const DEFAULT_ACTION_EVENTS_TIMEOUT_MS = 10_000;
+const STAGE_CLOCK_TIMEOUT_MS = 5_000;
 const MAX_ACTION_DELIVERY_DIAGNOSTIC_CALLS = 10;
 const DEFAULT_WAIT_FOR_POLL_MS = 1_000;
 const PROGRAM_VIEW_TOOLS: readonly string[] = [
@@ -119,6 +124,12 @@ const PROGRESS = new Set<RunEventInput["type"]>([
 ]);
 
 export interface ConductorDeps {
+  withHardBudget?(
+    runId: string,
+    usd: number,
+    run: () => Promise<AttemptRecord>,
+    onDenied: (message: string) => void
+  ): Promise<AttemptRecord>;
   billing?: "metered" | "subscription";
   healBilling?: "metered" | "subscription";
   judge?: Judge;
@@ -212,7 +223,21 @@ export async function runFlow(
   const runs: AttemptRecord[] = [];
   while (state.phase !== "finished") {
     const attempt = new Attempt(plan, lanes, deps, state, runs.at(-1)?.runId);
-    const record = await attempt.run(signal);
+    let record: AttemptRecord;
+    if (plan.budget?.enforcement === "hard") {
+      if (!deps.withHardBudget || plan.budget.usd === undefined)
+        throw new Error("Hard budget requires budget.usd and a supported local API key runtime");
+      record = await deps.withHardBudget(
+        attempt.runId,
+        plan.budget.usd,
+        () => attempt.run(signal),
+        (message) => {
+          // A deferred classifier can exhaust this account after the attempt has finished.
+          if (record) record.errorReason = "budget";
+          else attempt.budgetDenied(message);
+        }
+      );
+    } else record = await attempt.run(signal);
     runs.push(record);
     state = attempt.state;
   }
@@ -262,15 +287,23 @@ class Interrupt extends Error {
   }
 }
 
+// Why a wait for resources ended without a lease; the error text itself stays in the run's reason.
+function leaseFailure(error: unknown): LeaseFailure {
+  if (error instanceof Interrupt) return error.type === "cancel" ? "canceled" : error.type;
+  return error instanceof Error && error.message.startsWith("lease-timeout") ? "timeout" : "error";
+}
+
 class Attempt {
   state: RunState;
-  private readonly runId: string;
+  readonly runId: string;
   private readonly marker: string;
   private leaseTimer?: ReturnType<typeof setTimeout>;
   private infrastructureFailure?: AttemptRecord["infrastructureFailure"];
   private readonly leaseDeadline = new AbortController();
   private readonly attempt: 1 | 2;
   private readonly startedAt: number;
+  private stageClock: "measuring" | "settled" | undefined;
+  private readonly clockMeasurement = new AbortController();
   private readonly log: RunLog;
   private readonly controller = new AbortController();
   // Work cancellation must leave a provisioned stage alive for teardown and artifact flush.
@@ -347,8 +380,8 @@ class Attempt {
       sourceVersion: number;
       mode: "auto" | "review";
       prefix?: ReplayCommand[];
-      beforeShot?: string;
-      shot?: string;
+      beforeShot?: { shot: string; shotMasked?: boolean };
+      shot?: { shot: string; shotMasked?: boolean };
       passed?: boolean;
       entry?: ReplayCacheEntry;
     }
@@ -385,13 +418,9 @@ class Attempt {
     this.redactor = deps.redactor ?? new SecretRedactor();
     this.redactor.add([...(deps.secrets ?? []), ...(deps.stageSecrets ?? [])]);
     this.stageRedactor.add(deps.stageSecrets ?? []);
-    this.log = new RunLog(
-      deps.store,
-      this.runId,
-      deps.clock,
-      this.startedAt,
-      this.redactor,
-      (event) => this.collectEvidenceEvent(event)
+    const elapsed = { now: () => deps.clock.monotonic?.() ?? deps.clock.now() };
+    this.log = new RunLog(deps.store, this.runId, elapsed, elapsed.now(), this.redactor, (event) =>
+      this.collectEvidenceEvent(event)
     );
   }
 
@@ -447,7 +476,9 @@ class Attempt {
       await this.runSteps();
       this.advance({ type: "steps_done" });
       this.signal.throwIfAborted();
-      this.advance({ type: "judged", steps: this.steps, judges: await this.judges() });
+      const judges = await this.judges();
+      this.advance({ type: "judged", steps: this.steps, judges });
+      if (this.hardDenied) this.advance({ type: "budget" });
     } catch (error) {
       if (this.state.phase !== "cleanup") {
         if (
@@ -481,14 +512,9 @@ class Attempt {
     source: "main" | "heal" | "judge" | "reviewer" = "main"
   ): void {
     if (this.cleanedUp) return;
-    const { costUsd, costUnknown, costUnknownReason, billingMode, model, ...tokens } = usage;
-    billing = billingMode ?? billing;
-    const unpriced = billing !== "subscription" && (costUnknown || costUsd === undefined);
-    const measured = {
-      ...tokens,
-      ...(billing !== "subscription" && costUsd !== undefined ? { costUsd } : {}),
-      ...(unpriced ? { costUnknown: true as const } : {}),
-    };
+    const measurement = measureUsage(usage, billing);
+    billing = measurement.billing;
+    const { measured, model, costUnknownReason } = measurement;
     this.deps.onUsage?.(
       this.runId,
       source,
@@ -520,9 +546,18 @@ class Attempt {
       ...(step && { step }),
       ...measured,
     });
-    const limit = this.plan.budget?.usd;
+    const limit = this.plan.budget?.enforcement === "hard" ? undefined : this.plan.budget?.usd;
     if (limit !== undefined && this.usage.costUsd !== undefined && this.usage.costUsd >= limit)
       this.interrupt(new Interrupt("budget", `Run exceeded its budget of $${limit}`));
+  }
+
+  private hardDenied = false;
+
+  budgetDenied(message: string): void {
+    if (this.cleanedUp || this.state.phase === "finished" || this.state.attempt !== this.attempt)
+      return;
+    this.hardDenied = true;
+    this.interrupt(new Interrupt("budget", message));
   }
 
   private interrupt(reason: Interrupt): void {
@@ -542,8 +577,14 @@ class Attempt {
     const phase = state.phase;
     this.state = state;
     // A retry returns to queued, and finishing is logged as run_finished; neither is this run's phase.
-    if (phase !== before && phase !== "queued" && phase !== "finished")
+    if (phase !== before && phase !== "queued" && phase !== "finished") {
+      if (phase === "cleanup") {
+        // The run ends without waiting for a measurement that is not done.
+        this.settleClock({ unavailable: "unanswered" });
+        this.clockMeasurement.abort();
+      }
       this.log.conductor({ kind: "run_phase", by: "conductor", phase });
+    }
     // Progress at or after the attempt deadline enters cleanup without a timeout command.
     if (before !== "cleanup" && phase === "cleanup" && PROGRESS.has(event.type)) {
       this.reason ??= `Run exceeded ${state.timeoutMs}ms`;
@@ -603,6 +644,28 @@ class Attempt {
       throw new Error(`Interrupted work did not stop within ${timeoutMs}ms`);
   }
 
+  // Runs beside the attempt, which never waits for it: stage events that come first count from
+  // their arrival. Not tracked either, so a stage that never answers costs only the measurement.
+  private measureClock(stage: StageClient): void {
+    if (this.stageClock) return;
+    this.stageClock = "measuring";
+    this.log.stageClock({ unavailable: "measuring" });
+    const signal = AbortSignal.any([
+      this.clockMeasurement.signal,
+      AbortSignal.timeout(STAGE_CLOCK_TIMEOUT_MS),
+    ]);
+    void measureStageClock(stage, () => this.log.now(), signal).then((clock) =>
+      this.settleClock(clock)
+    );
+  }
+
+  // Logged at once, whatever phase the run is in, so someone watching it live sees it too.
+  private settleClock(clock: StageClock): void {
+    if (this.stageClock !== "measuring") return;
+    this.stageClock = "settled";
+    this.log.stageClock(clock);
+  }
+
   private async provision(): Promise<void> {
     this.signal.throwIfAborted();
     this.stageStartedAt = this.deps.clock.now();
@@ -628,7 +691,9 @@ class Attempt {
     const stage = this.deps.connectStage(handle);
     const recorder = new StageRecorder(
       (event) => this.log.conductor(event),
-      (event) => this.log.stage(event)
+      (event) => this.log.stage(event),
+      // Hooks can record too.
+      () => this.measureClock(stage)
     );
     this.stage = recorder.wrap(stage, "conductor");
     this.hookStage = recorder.wrap(stage, "hook");
@@ -648,6 +713,7 @@ class Attempt {
       this.followBlackboard(event);
       this.together.follow(event);
     });
+    if (this.plan.record.includes("rrweb")) this.measureClock(stage);
   }
 
   // The stage holds the blackboard for vars_get; the conductor follows the same writes to
@@ -690,6 +756,34 @@ class Attempt {
         requests.push(...kinds.map((kind) => ({ actor: declaration.actor, kind })));
       } else resources.push(declaration.lease!);
     }
+    const wanted = new Map<string, { actor: string; kind: string; count: number }>();
+    for (const request of requests) {
+      const key = JSON.stringify([request.actor, request.kind]);
+      const entry = wanted.get(key) ?? { ...request, count: 0 };
+      entry.count++;
+      wanted.set(key, entry);
+    }
+    // The first step each actor cannot start until the lease is granted.
+    const blocked = (actor: string) => {
+      const step = this.lanes.find((lane) => lane.actor === actor)?.steps[0]?.id;
+      return step === undefined ? {} : { step };
+    };
+    this.log.conductor({
+      kind: "lease_requested",
+      by: "conductor",
+      resources: [
+        ...[...new Set(resources)].flatMap((resource) =>
+          this.namedOwners(this.lanes[0]!.actor, resource).map((actor) => ({
+            actor,
+            kind: "named",
+            count: 1,
+            resource,
+            ...blocked(actor),
+          }))
+        ),
+        ...[...wanted.values()].map((entry) => ({ ...entry, ...blocked(entry.actor) })),
+      ],
+    });
     const { leases } = this.deps;
     const lease = await this.guard(
       leases.acquire(
@@ -707,7 +801,14 @@ class Attempt {
           () => this.leases.push(late),
           () => this.releaseLease(late)
         )
-    );
+    ).catch((error: unknown) => {
+      this.log.conductor({
+        kind: "lease_failed",
+        by: "conductor",
+        reason: leaseFailure(this.signal.aborted ? this.signal.reason : error),
+      });
+      throw error;
+    });
     this.leases.push(lease);
     this.redactor.add(
       (lease.allocations ?? []).flatMap((allocation) => credentialSecrets(allocation.value))
@@ -720,7 +821,11 @@ class Attempt {
       ...(lease.expiresAt !== undefined && { expiresAt: lease.expiresAt }),
       resources: [
         ...Object.keys(lease.resources).flatMap((resource) =>
-          this.namedOwners(lease, resource).map((actor) => ({ actor, kind: "named", resource }))
+          this.namedOwners(lease.actor, resource).map((actor) => ({
+            actor,
+            kind: "named",
+            resource,
+          }))
         ),
         ...(lease.allocations ?? []).map(({ actor, kind, resource }) => ({
           actor,
@@ -831,6 +936,7 @@ class Attempt {
             {
               actor,
               view: id,
+              ...(spec.isolation && { isolation: spec.isolation }),
               type: "rendered",
               template: "telegram",
               telegram,
@@ -847,6 +953,7 @@ class Attempt {
             ? {
                 actor,
                 view: id,
+                ...(spec.isolation && { isolation: spec.isolation }),
                 type: "rendered",
                 template: "email",
                 email: { address: emailLease(this.leases, actor, this.marker) },
@@ -855,6 +962,7 @@ class Attempt {
               ? {
                   actor,
                   view: id,
+                  ...(spec.isolation && { isolation: spec.isolation }),
                   type: "rendered",
                   template: "chat",
                   source: { surface: "discord", channel: spec.chat! },
@@ -862,6 +970,7 @@ class Attempt {
               : {
                   actor,
                   view: id,
+                  ...(spec.isolation && { isolation: spec.isolation }),
                   type: "page",
                   url: new URL(spec.start ?? "/", this.deps.target.url).href,
                   ...(spec.device && { device: spec.device }),
@@ -1123,8 +1232,13 @@ class Attempt {
           cacheId: `${replayCacheKey(heal.entry.key)}:${heal.entry.version}`,
           version: heal.entry.version,
         }),
-        ...(heal.beforeShot && { beforeShot: heal.beforeShot }),
-        ...(heal.shot && { shot: heal.shot }),
+        ...(heal.beforeShot && {
+          beforeShot: heal.beforeShot.shot,
+          ...(heal.beforeShot.shotMasked !== undefined && {
+            beforeShotMasked: heal.beforeShot.shotMasked,
+          }),
+        }),
+        ...(heal.shot && heal.shot),
       });
     }
     this.heals.clear();
@@ -1374,7 +1488,7 @@ class Attempt {
     return this.plan.heal ?? (this.plan.tier === "T1" ? "review" : "auto");
   }
 
-  private async healShot(lane: ExecutionLane, signal: AbortSignal): Promise<string | undefined> {
+  private async healShot(lane: ExecutionLane, signal: AbortSignal) {
     if (!this.stage?.executeTools || !lane.views[0]) return;
     try {
       const result = await race(
@@ -1396,7 +1510,10 @@ class Attempt {
       );
       this.laneActions.set(lane.actor, (this.laneActions.get(lane.actor) ?? 0) + 1);
       this.pump?.nudge();
-      return result.results[0]?.shot;
+      const shot = result.results[0];
+      return shot?.shot
+        ? { shot: shot.shot, ...(shot.shotMasked !== undefined && { shotMasked: shot.shotMasked }) }
+        : undefined;
     } catch {
       signal.throwIfAborted();
       return undefined;
@@ -1450,7 +1567,10 @@ class Attempt {
       qaMd: this.deps.brief.qaMd,
       personas: this.deps.brief.personas,
     });
-    const limit = this.deps.billing === "metered" ? this.plan.budget?.usd : undefined;
+    const limit =
+      this.plan.budget?.enforcement !== "hard" && this.deps.billing === "metered"
+        ? this.plan.budget?.usd
+        : undefined;
     const maxBudgetUsd = limit === undefined ? undefined : limit - (this.usage.costUsd ?? 0);
     if (maxBudgetUsd !== undefined && maxBudgetUsd <= 0) {
       this.interrupt(new Interrupt("budget", `Run exceeded its budget of $${limit}`));
@@ -2048,22 +2168,33 @@ class Attempt {
   }
 
   private collectEvidenceEvent(event: RunEvent): void {
-    const paths =
-      event.kind === "action" || event.kind === "heal_result"
-        ? [event.beforeShot, event.shot]
-        : event.kind === "record_started" || event.kind === "record_stopped"
-          ? [event.index]
-          : event.kind === "web_evidence"
-            ? [event.path]
-            : event.kind === "expect_result" && Array.isArray(event.result.evidence.artifactPaths)
-              ? event.result.evidence.artifactPaths.filter(
-                  (path): path is string =>
-                    typeof path === "string" && /^evidence\/[a-z0-9.-]+$/.test(path)
-                )
-              : [];
-    for (const path of paths) {
+    const entries: [string | undefined, unknown][] = [];
+    if (event.kind === "action" || event.kind === "heal_result") {
+      entries.push([event.beforeShot, event.beforeShotMasked], [event.shot, event.shotMasked]);
+      if (event.kind === "action" && event.target) {
+        entries.push([event.target.crop, event.target.cropMasked]);
+        if (event.target.layer === "pixel" && event.target.end)
+          entries.push([event.target.end.crop, event.target.end.cropMasked]);
+      }
+    } else if (event.kind === "record_started" || event.kind === "record_stopped") {
+      entries.push([event.index, undefined]);
+    } else if (event.kind === "web_evidence") {
+      entries.push([event.path, undefined]);
+    } else if (
+      event.kind === "expect_result" &&
+      Array.isArray(event.result.evidence.artifactPaths)
+    ) {
+      for (const path of event.result.evidence.artifactPaths)
+        if (typeof path === "string" && /^evidence\/[a-z0-9.-]+$/.test(path))
+          entries.push([
+            path,
+            path.endsWith("-actual.png") ? event.result.evidence.shotMasked : undefined,
+          ]);
+    }
+    for (const [path, shotMasked] of entries) {
       if (!path) continue;
       const reference = resultEvidenceSchema.safeParse({
+        ...(typeof shotMasked === "boolean" && { shotMasked }),
         path: `stage/${path}`,
         actor: event.actor ?? null,
         view: event.view ?? null,
@@ -2379,7 +2510,7 @@ class Attempt {
           };
         }
       }
-      this.signal.throwIfAborted();
+      if (!this.hardDenied) this.signal.throwIfAborted();
       this.judgeResults.set(original.id, result);
       this.log.conductor({
         kind: "judge_result",
@@ -2479,17 +2610,17 @@ class Attempt {
 
   // One atomic lease holds every actor's named resources; each belongs to the actors that
   // declared it, and one no lane declared (the flow's) to the lease's actor.
-  private namedOwners(lease: Lease, resource: string): string[] {
+  private namedOwners(fallback: string, resource: string): string[] {
     const owners = this.lanes
       .filter((lane) => lane.spec.lease === resource)
       .map((lane) => lane.actor);
-    return owners.length > 0 ? owners : [lease.actor];
+    return owners.length > 0 ? owners : [fallback];
   }
 
   private namedResources(lease: Lease, actor: string): JsonObject {
     return Object.fromEntries(
       Object.entries(lease.resources).filter(([resource]) =>
-        this.namedOwners(lease, resource).includes(actor)
+        this.namedOwners(lease.actor, resource).includes(actor)
       )
     );
   }

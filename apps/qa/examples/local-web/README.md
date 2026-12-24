@@ -52,11 +52,33 @@ standalone installed CLI project. `@corvo/qa`, `@corvo/qa-engine`, `open-qa` and
 first version remain owner decisions. Override imports/commands when packaging
 under different names; this example does not prescribe or change them.
 
+## Studio replay demo
+
+`replay-demo.ts` records a model-free, two-view run made for Studio's replay
+player: a visitor fills in a booking form (including a practice password) and an
+organizer refreshes the reservation list. Choose a new output directory, then
+open it in Studio:
+
+```bash
+pnpm --filter @corvo/qa exec tsx examples/local-web/replay-demo.ts "$HOME/.cache/open-qa-replay"
+pnpm qa studio --root "$HOME/.cache/open-qa-replay" --no-open
+```
+
+The player shows the cursor, an action label, a zoom toward the target and the
+agent's narration. New rrweb recordings mask all form inputs, so typed text in
+replay labels appears as `••••`. In older recordings, typed text shows as `••••` unless Studio can prove it went into
+one plain field: the stage named that field, neither its name nor its recorded
+attributes look sensitive, a complete recording covers the action, and the field
+held exactly that text. Keys typed without a named field stay masked. **Before and after** opens the
+action's stored screenshots, and with more than four views the other views show
+their latest screenshot. Studio labels each screenshot whose masking is unverified, including
+screenshots from older runs.
+
 ## Recording and cleanup
 
 Both flows explicitly opt in with `record: [rrweb]`; use `record: []` for no
-recording. rrweb masks password inputs. Other input values and page text are
-visible, so use invented data. The integration test scans the generated run and
+recording. rrweb masks form inputs and blocks configured sensitive elements. Ordinary page
+text remains visible, so use invented data. The integration test scans the generated run and
 offline report for the practice password, verifies both flows and checks that
 replay makes no network requests. See [artifact policy](../../docs/public-fixtures.md#artifact-scope-access-and-retention)
 for access, sharing and masking limits.

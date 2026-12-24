@@ -12,6 +12,7 @@ export const resultEvidenceSchema = z.strictObject({
   actor: z.string().max(512).nullable(),
   view: z.string().max(512).nullable(),
   step: z.string().max(512).nullable(),
+  shotMasked: z.boolean().optional(),
   eventSeq: z.number().int().positive(),
 });
 export type ResultEvidence = z.infer<typeof resultEvidenceSchema>;
@@ -22,7 +23,7 @@ const resultDetailsSchema = z.strictObject({
   finishedAt: millisecondsSchema,
 });
 export const resultTraceSchema = z.strictObject({
-  schemaVersion: z.literal(1),
+  schemaVersion: z.literal(2),
   projectId: projectIdSchema,
   caseId: z.string().min(1),
   caseRevision: digest.nullable(),
@@ -63,7 +64,13 @@ export const resultTraceSchema = z.strictObject({
   engineResult: resultDetailsSchema.optional(),
   evidence: z.array(resultEvidenceSchema).optional(),
 });
-export type ResultTrace = z.infer<typeof resultTraceSchema>;
+// V1 had the same outer shape. Keep compatibility with pre-release V1
+// traces that already carried per-image verification.
+export const persistedResultTraceSchema = z.discriminatedUnion("schemaVersion", [
+  resultTraceSchema.extend({ schemaVersion: z.literal(1) }),
+  resultTraceSchema,
+]);
+export type ResultTrace = z.infer<typeof persistedResultTraceSchema>;
 
 export function readResultTrace(input: unknown) {
   if (input === undefined) return { status: "not-recorded" } as const;
@@ -73,10 +80,11 @@ export function readResultTrace(input: unknown) {
     "schemaVersion" in input &&
     typeof input.schemaVersion === "number" &&
     Number.isInteger(input.schemaVersion) &&
-    input.schemaVersion !== 1
+    input.schemaVersion !== 1 &&
+    input.schemaVersion !== 2
   )
     return { status: "unsupported", schemaVersion: input.schemaVersion } as const;
-  const parsed = resultTraceSchema.safeParse(input);
+  const parsed = persistedResultTraceSchema.safeParse(input);
   return parsed.success
     ? ({ status: "recorded", trace: parsed.data } as const)
     : ({ status: "invalid" } as const);
@@ -88,5 +96,5 @@ export function withResultDetails(
 ): JsonObject | undefined {
   const result = readResultTrace(metadata?.resultTrace);
   if (result.status !== "recorded") return metadata;
-  return { ...metadata, resultTrace: { ...result.trace, ...details } };
+  return { ...metadata, resultTrace: { ...result.trace, ...details, schemaVersion: 2 } };
 }

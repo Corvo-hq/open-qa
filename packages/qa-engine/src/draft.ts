@@ -285,6 +285,7 @@ const generatedSchema = z.strictObject({
   coverage: coverageSchema,
 });
 export interface DraftOptions {
+  localModel?: boolean;
   runtime: AgentRuntime;
   credentials: CredentialResolver;
   model: string;
@@ -292,6 +293,7 @@ export interface DraftOptions {
   /** Derived by the host from effective defaults; never send raw config or hooks. */
   requiresBudget?: boolean;
   images?: readonly AgentImage[];
+  screenshotMasking?: readonly boolean[];
   signal?: AbortSignal;
   timeoutMs?: number;
   /** Host-approved suite hooks, never authored by the model. */
@@ -299,9 +301,16 @@ export interface DraftOptions {
   /** Cumulative usage, including failed attempts; also emitted on session failure. */
   onUsage?: (usage: Usage) => void;
 }
-export function assertDraftCredentials(
-  access: ModelAccess
-): asserts access is Extract<ModelAccess, { mode: "env" }> {
+export function assertDraftCredentials(access: ModelAccess, localRuntime?: string) {
+  if (localRuntime === "codex" || localRuntime === "claude-code") {
+    const name = localRuntime === "codex" ? "OPENAI_API_KEY" : "ANTHROPIC_API_KEY";
+    if (
+      access.mode === "inherit-login" ||
+      (access.env[name]?.trim() && Object.keys(access.env).length === 1)
+    )
+      return;
+    throw new Error("Invalid local draft model credentials");
+  }
   if (
     access.mode !== "env" ||
     !access.env.OPENAI_API_KEY?.trim() ||
@@ -359,9 +368,9 @@ export async function generateDraft(
     actor: "draft",
     purpose: "draft",
   });
-  assertDraftCredentials(access);
+  assertDraftCredentials(access, options.localModel ? options.runtime.id : undefined);
   const redactor = new SecretRedactor();
-  redactor.add([access.env.OPENAI_API_KEY]);
+  if (access.mode === "env") redactor.add(Object.values(access.env));
   const safeInput = redactor.json({ ...checked, removedBlocks: input.removedBlocks });
   const usage: Usage = { inputTokens: 0, outputTokens: 0 };
   async function call(actor: string, system: string, payload: unknown) {
@@ -373,7 +382,14 @@ export async function generateDraft(
       session = await options.runtime.start(
         {
           actor,
-          system: `${policy}\n${system}`,
+          system: [
+            policy,
+            system,
+            ...(options.screenshotMasking ?? []).map(
+              (verified, i) =>
+                `Screenshot ${i + 1} masking: ${verified ? "verified" : "unverified"}.`
+            ),
+          ].join("\n"),
           toolMode: "none",
           mcp: { url: "", token: "" },
           access,

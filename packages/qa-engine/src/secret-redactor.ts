@@ -1,5 +1,8 @@
+import { providerKeyPattern } from "./model-settings";
 import { actionTargetSchema, runPhaseSchema, verdictSchema } from "./protocol/common";
-import { runEventSchema } from "./protocol/events";
+import { browserCloseReasonSchema, browserIsolationSchema } from "./protocol/web";
+import { findingSchema } from "./protocol/reviewer";
+import { leaseFailureSchema, runEventSchema } from "./protocol/events";
 
 const REDACTED = "[redacted]";
 const PROTOCOL_FIELDS = new Map<string, ReadonlySet<string>>([
@@ -16,7 +19,7 @@ const PROTOCOL_FIELDS = new Map<string, ReadonlySet<string>>([
     new Set(["passed", "failed", "completed", "incomplete", "skipped", "pass", "fail", "unknown"]),
   ],
   ["item", new Set(["do", "evidence", "wait", "scope", "other"])],
-  ["category", new Set(["scope", "other"])],
+  ["category", new Set(findingSchema.shape.category.options)],
   ["severity", new Set(["low", "medium", "high"])],
   ["failureType", new Set(["agent"])],
   ["originalVerdict", new Set(verdictSchema.options)],
@@ -44,12 +47,69 @@ const MAX_PATTERN_LENGTH = 16_000;
 type Match = { index: number; length: number };
 type Search = (value: string, from: number) => Match | undefined;
 
+const searchText =
+  (form: string): Search =>
+  (value, from) => {
+    const index = value.indexOf(form, from);
+    return index < 0 ? undefined : { index, length: form.length };
+  };
+
+function searchPattern(source: string): Search {
+  const pattern = new RegExp(source, "g");
+  return (value, from) => {
+    pattern.lastIndex = from;
+    const match = pattern.exec(value);
+    return match ? { index: match.index, length: match[0].length } : undefined;
+  };
+}
+
+// Together these match as one alternation of the forms in this order would.
+function searchesForForms(forms: string[]): Search[] {
+  const searches: Search[] = [];
+  let sources: string[] = [];
+  let length = 0;
+  const flush = () => {
+    if (sources.length) searches.push(searchPattern(sources.join("|")));
+    sources = [];
+    length = 0;
+  };
+  for (const form of forms) {
+    const source = form.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (source.length > MAX_PATTERN_LENGTH) {
+      // V8 rejects a compiled pattern with an alternative above roughly 32,000 characters,
+      // so a form this long is searched as plain text. It keeps its place in the order.
+      flush();
+      searches.push(searchText(form));
+      continue;
+    }
+    if (length + source.length > MAX_PATTERN_LENGTH) flush();
+    sources.push(source);
+    length += source.length + 1;
+  }
+  flush();
+  return searches;
+}
+
+// Prefer complete registered values with punctuation, but a short registered
+// prefix such as "sk-proj-" must not truncate a longer provider key.
+function searchesFor(forms: string[]): Search[] {
+  const literals: string[] = [];
+  const keyPrefixes: string[] = [];
+  for (const form of forms)
+    (/^s(?:k(?:-[A-Za-z0-9_-]*)?)?$/.test(form) ? keyPrefixes : literals).push(form);
+  return [
+    ...searchesForForms(literals),
+    searchPattern(providerKeyPattern.source),
+    ...searchesForForms(keyPrefixes),
+  ];
+}
+
 // Replaces known secret values in everything the conductor persists. Adapters keep their own
 // masking; this is the last boundary before the run store.
 export class SecretRedactor {
   private secrets: string[] = [];
   private forms: string[] = [];
-  private searches: Search[] = [];
+  private searches = searchesFor([]);
   constructor(private readonly replacement = REDACTED) {}
 
   add(values: Iterable<string>): void {
@@ -69,44 +129,13 @@ export class SecretRedactor {
     this.forms = [...new Set(this.secrets.flatMap(secretForms))].sort(
       (a, b) => b.length - a.length
     );
-    const searches: Search[] = [];
-    let sources: string[] = [];
-    let length = 0;
-    const flush = () => {
-      if (!sources.length) return;
-      const pattern = new RegExp(sources.join("|"), "g");
-      searches.push((value, from) => {
-        pattern.lastIndex = from;
-        const match = pattern.exec(value);
-        return match ? { index: match.index, length: match[0].length } : undefined;
-      });
-      sources = [];
-      length = 0;
-    };
-    for (const form of this.forms) {
-      const source = form.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      if (source.length > MAX_PATTERN_LENGTH) {
-        // V8 rejects a compiled pattern with an alternative above roughly 32,000 characters,
-        // so a form this long is searched as plain text. It keeps its place in the order.
-        flush();
-        searches.push((value, from) => {
-          const index = value.indexOf(form, from);
-          return index < 0 ? undefined : { index, length: form.length };
-        });
-        continue;
-      }
-      if (length + source.length > MAX_PATTERN_LENGTH) flush();
-      sources.push(source);
-      length += source.length + 1;
-    }
-    flush();
-    this.searches = searches;
+    this.searches = searchesFor(this.forms);
   }
   values(): readonly string[] {
     return this.secrets;
   }
   contains(value: string): boolean {
-    return this.forms.some((form) => value.includes(form));
+    return providerKeyPattern.test(value) || this.forms.some((form) => value.includes(form));
   }
   text(value: string): string {
     let result = "";
@@ -135,17 +164,73 @@ export class SecretRedactor {
       from = best.index + best.length;
     }
   }
+  /** Additional masking for free text shared outside a run. */
+  shareableText(value: string): string {
+    return this.text(value)
+      .replace(/[a-z][a-z\d+.-]*:\/\/[^\s<>"'`]+/gi, (match) => {
+        try {
+          const url = new URL(match);
+          return url.protocol === "http:" || url.protocol === "https:"
+            ? url.origin + url.pathname
+            : "[URL omitted]";
+        } catch {
+          return "[URL omitted]";
+        }
+      })
+      .replace(/(^|[\s("'`[=:])((?:\.{0,2}\/)[^\s?#<>"'`]*)[?#][^\s<>"'`]*/g, "$1$2")
+      .replace(
+        /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
+        "[redacted]"
+      )
+      .replace(
+        /\b(?:sk-[a-z\d_-]{10,}|gh[pousr]_[a-z\d_]+|github_pat_[a-z\d_]+|xox[baprs]-[a-z\d-]+|(?:AKIA|ASIA)[A-Z\d]{16}|eyJ[\w-]+\.eyJ[\w-]+\.[\w-]+)/gi,
+        "[redacted]"
+      )
+      .replace(/\b(?:bearer|basic)\s+[\w.+=/-]+/gi, "[redacted]")
+      .replace(
+        /\b[\w-]*(?:authorization|cookie|password|passwd|api[_-]?key|token|secret(?:[_-]?(?:access[_-]?)?key)?|private[_-]?key|session[_-]?id)\\*["']?\s*[:=].*$/gim,
+        "[redacted]"
+      )
+      .replace(/[\p{Cc}\p{Cf}]+/gu, " ")
+      .trim();
+  }
+  static sensitiveField(name: string) {
+    return /password|passwd|passcode|(?:^|[^a-z])(?:pin|otp)(?:$|[^a-z])|verification[_ -]?code|one[_ -]?time[_ -]?(?:password|code)|密[碼码]|[驗验][證证][碼码]|口令|動態碼|动态码|secret|token|api[_ -]?key|cookie|authorization|session[_ -]?id/i.test(
+      name
+    );
+  }
   stream() {
     let pending = "";
+    let suppressKeyTail = false;
     return {
       push: (chunk: string): string => {
+        if (suppressKeyTail) {
+          chunk = chunk.replace(/^[A-Za-z0-9_-]+/, "");
+          if (!chunk) return "";
+          suppressKeyTail = false;
+        }
         const result = this.replace(pending + chunk);
+        if (
+          result.pending.startsWith("sk-") &&
+          providerKeyPattern.test(result.pending) &&
+          !this.forms.some(
+            (form) => form.length > result.pending.length && form.startsWith(result.pending)
+          )
+        ) {
+          suppressKeyTail = true;
+          pending = "";
+          return result.text + this.replacement;
+        }
         pending = result.pending;
         return result.text;
       },
       finish: (): string => {
-        const result =
-          pending.length < 4 && !this.contains(pending) ? pending : pending ? this.replacement : "";
+        suppressKeyTail = false;
+        const unfinishedSecret =
+          pending.length >= 4 &&
+          (this.forms.some((form) => form.startsWith(pending)) ||
+            /^sk-(?:[A-Za-z0-9_]+$|ant-|proj-|svcacct-|admin-)/.test(pending));
+        const result = unfinishedSecret || this.contains(pending) ? this.replacement : pending;
         pending = "";
         return result;
       },
@@ -155,7 +240,9 @@ export class SecretRedactor {
     // Only a proper prefix at the tail can continue in the next chunk. The body
     // uses the same bulk matching as text(), rather than checking every form per byte.
     const tailStart = (start: number): number => {
-      let end = value.length;
+      // Hold a trailing raw escape until we know whether a key follows it.
+      const keyTail = /(?:(?:\b|(?<=\\[nrt]))s(?:k(?:-[A-Za-z0-9_-]*)?)?|\\[nrt]?)$/.exec(value);
+      let end = keyTail && keyTail.index >= start ? keyTail.index : value.length;
       for (const form of this.forms) {
         let index = value.indexOf(form[0]!, Math.max(start, value.length - form.length + 1));
         while (index >= 0 && index < end) {
@@ -178,6 +265,31 @@ export class SecretRedactor {
       }
     return { text: this.text(value.slice(0, end)), pending: value.slice(end) };
   }
+  // Only trusted event-log boundaries call this method. Tool data and nested
+  // objects always use ordinary recursive redaction, even if they look like events.
+  event<T extends { kind: string }>(event: T): T {
+    const masked = this.json(event);
+    if (
+      event.kind === "view_opened" &&
+      "isolation" in event &&
+      browserIsolationSchema.safeParse(event.isolation).success
+    )
+      return { ...masked, isolation: event.isolation };
+    if (
+      event.kind === "view_closed" &&
+      "reason" in event &&
+      browserCloseReasonSchema.safeParse(event.reason).success
+    )
+      return { ...masked, reason: event.reason };
+    if (
+      event.kind === "lease_failed" &&
+      "reason" in event &&
+      leaseFailureSchema.safeParse(event.reason).success
+    )
+      return { ...masked, reason: event.reason };
+    return masked;
+  }
+
   json<T>(value: T): T {
     if (typeof value === "string") {
       const masked = this.text(value);
@@ -191,11 +303,18 @@ export class SecretRedactor {
     if (Array.isArray(value)) return value.map((item: unknown) => this.json(item)) as T;
     if (value === null || typeof value !== "object") return value;
     const result: Record<string, unknown> = {};
+    let suffix = 0;
     for (const [key, item] of Object.entries(value)) {
       // Preserve keys and only known enum/literal values, so short secrets cannot
       // invalidate events. Same-named tool/DOM fields with arbitrary values are masked.
       // The final scan still checks secrets colliding with this structural metadata.
-      Object.defineProperty(result, key, {
+      let name = key;
+      if (providerKeyPattern.test(key)) {
+        name = this.replacement;
+        while (Object.hasOwn(result, name) || Object.hasOwn(value, name))
+          name = `${this.replacement}-${++suffix}`;
+      }
+      Object.defineProperty(result, name, {
         value:
           typeof item === "string" && PROTOCOL_FIELDS.get(key)?.has(item) ? item : this.json(item),
         enumerable: true,

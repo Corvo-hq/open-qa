@@ -45,6 +45,13 @@ const taxonomyShape = (document: ReturnType<typeof sql>, projectId: unknown) =>
   ) IS TRUE`;
 const categoryShape = (document: ReturnType<typeof sql>) =>
   sql`NOT (${document} ? 'category') OR jsonb_typeof(${document}->'category') IN ('null', 'string')`;
+export type LeaseWait = {
+  t: number;
+  /** Null until the run records its request, which older CLIs never do. */
+  resources:
+    | { actor: string; kind: string; count: number; resource?: string; step?: string }[]
+    | null;
+};
 export const runs = qa.table(
   "runs",
   {
@@ -55,6 +62,8 @@ export const runs = qa.table(
     startedAt: time("started_at"),
     metadata: jsonb("metadata").$type<JsonObject>(),
     phase: text("phase").notNull().default("queued"),
+    /** What the run waits for, only while it waits; the run's `t` and safe names, no values. */
+    leaseWait: jsonb("lease_wait").$type<LeaseWait>(),
     verdict: text("verdict"),
     finishedAt: doublePrecision("finished_at"),
     reason: text("reason"),
@@ -76,6 +85,9 @@ export const runs = qa.table(
       foreignColumns: [batches.projectId, batches.id],
     }),
     index("runs_recent").on(t.projectId, t.startedAt.desc(), sql`${t.id} COLLATE "C"`),
+    index("runs_lease_wait")
+      .on(t.projectId, t.startedAt.desc())
+      .where(sql`${t.leaseWait} IS NOT NULL`),
     check("run_classification", sql`length(${t.classification}) BETWEEN 1 AND 70`),
     check(
       "run_classification_metadata",
@@ -456,13 +468,14 @@ export const findings = qa.table(
     projectId: project(),
     runId: text("run_id").notNull(),
     ordinal: integer("ordinal").notNull(),
-    actor: text("actor").notNull(),
-    step: text("step").notNull(),
+    actor: text("actor"),
+    step: text("step"),
     category: text("category").notNull(),
     severity: text("severity").notNull(),
     description: text("description").notNull(),
     eventSeqs: jsonb("event_seqs").$type<number[]>().notNull(),
     shots: jsonb("shots").$type<string[]>().notNull(),
+    details: jsonb("details").notNull().default({}),
     createdAt: created(),
   },
   (t) => [
@@ -470,7 +483,10 @@ export const findings = qa.table(
     foreignKey({ columns: [t.projectId, t.runId], foreignColumns: [runs.projectId, runs.id] }),
     check("finding_ordinal_positive", sql`${t.ordinal} > 0`),
     check("finding_severity", sql`${t.severity} IN ('low','medium','high')`),
-    check("finding_category", sql`${t.category} IN ('scope','other')`),
+    check(
+      "finding_category",
+      sql`${t.category} IN ('scope','functional','usability','accessibility','performance','content','other')`
+    ),
   ]
 );
 

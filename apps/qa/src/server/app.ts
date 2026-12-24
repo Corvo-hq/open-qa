@@ -271,16 +271,14 @@ export function createQaServer(options: QaServerOptions) {
     const pageLimit = limit.parse(c.req.query("limit") ?? 100);
     if (!(await c.get("repository").run(id))) return missing(c);
     const events = await c.get("repository").events(id, after, pageLimit);
-    return json(
-      c,
-      eventsPageSchema.parse({
-        schemaVersion: 1,
-        projectId: c.get("project"),
-        runId: id,
-        events,
-        next: events.at(-1)?.seq ?? after,
-      })
-    );
+    const { events: batch, ...page } = eventsPageSchema.parse({
+      schemaVersion: 1,
+      projectId: c.get("project"),
+      runId: id,
+      events,
+      next: events.at(-1)?.seq ?? after,
+    });
+    return c.json({ ...redactor.json(page), events: batch.map((event) => redactor.event(event)) });
   });
   api.get("/runs/:id/live", async (c) => {
     const id = serverIdSchema.parse(c.req.param("id"));
@@ -315,7 +313,7 @@ export function createQaServer(options: QaServerOptions) {
             await stream.writeSSE({
               id: String(event.seq),
               event: "run-event",
-              data: JSON.stringify(redactor.json(event)),
+              data: JSON.stringify(redactor.event(event)),
             });
             after = event.seq;
           }
@@ -396,12 +394,20 @@ export function createQaServer(options: QaServerOptions) {
   });
   api.get("/runs/:id/artifacts/*", async (c) => {
     const path = artifactPathSchema.parse(c.req.path.split("/artifacts/")[1]);
-    const data = await c.get("repository").artifact(serverIdSchema.parse(c.req.param("id")), path);
-    if (!data) return missing(c);
-    return new Response(data as Uint8Array<ArrayBuffer>, {
+    const artifact = await c
+      .get("repository")
+      .artifact(serverIdSchema.parse(c.req.param("id")), path);
+    if (!artifact) return missing(c);
+    return new Response(artifact.data as Uint8Array<ArrayBuffer>, {
       headers: {
+        ...(artifact.shotMasked !== undefined && {
+          "X-Open-QA-Shot-Masked": String(artifact.shotMasked),
+        }),
         "Content-Type": "application/octet-stream",
-        "Content-Disposition": "attachment",
+        "Content-Disposition":
+          artifact.shotMasked === undefined
+            ? "attachment"
+            : `attachment; filename="${path.split("/").at(-1)!.slice(0, -4)}-mask-${artifact.shotMasked ? "verified" : "unverified"}.png"`,
         "Content-Security-Policy": "sandbox; default-src 'none'",
         "Cache-Control": "private, no-store",
         "X-Content-Type-Options": "nosniff",

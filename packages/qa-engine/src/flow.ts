@@ -1,3 +1,4 @@
+import { gatewayModelSchema, modelSettingsSchema } from "./model-settings";
 import { ProviderRegistry, providerIdSchema } from "./providers";
 import { judgeConfigSchema } from "./judge";
 import { z } from "zod";
@@ -10,7 +11,12 @@ import {
 } from "./protocol/acceptance";
 import type { ProgramContext, ProgramRun } from "./program-flow";
 import { projectIdSchema, timeZoneSchema } from "./execution-snapshot";
-import { webDeviceSchema, webEvidenceParameters, webPopupSchema } from "./protocol/web";
+import {
+  browserIsolationSchema,
+  webDeviceSchema,
+  webEvidenceParameters,
+  webPopupSchema,
+} from "./protocol/web";
 import { quarantinePolicySchema } from "./flow-status";
 
 export const FLOW_SCHEMA_VERSION = 2;
@@ -174,6 +180,7 @@ const viewSchema = z.strictObject({
   start: text.optional(),
   chat: text.optional(),
   owner: text.optional(),
+  isolation: browserIsolationSchema.optional(),
   device: webDeviceSchema.optional(),
   popup: webPopupSchema.optional(),
 });
@@ -186,13 +193,17 @@ const budgetSchema = z.strictObject({
   minutes: z.number().positive().optional(),
   usd: z.number().positive().optional(),
 });
+const runBudgetSchema = budgetSchema.extend({
+  enforcement: z.enum(["reported", "hard"]).optional(),
+});
 const defaultsShape = {
+  modelSettings: modelSettingsSchema.optional(),
   lease: text.optional(),
   heal: z.enum(["auto", "review", "off"]).optional(),
   tier: z.enum(["T1", "T2", "T3", "T4"]).optional(),
   tags: z.array(text).optional(),
   prod: z.enum(["never", "safe"]).optional(),
-  budget: budgetSchema.optional(),
+  budget: runBudgetSchema.optional(),
   record: z.array(z.literal("rrweb")).optional(),
   actors: z.record(text, actorSchema).optional(),
   views: z.record(text, viewSchema).optional(),
@@ -225,6 +236,7 @@ export const targetSchema = z.strictObject({
     .string()
     .regex(/^[a-f0-9]{40,64}$/)
     .optional(),
+  sensitiveSelectors: z.array(z.string().min(1).max(512)).max(64).optional(),
   url: targetUrl,
   allow: z
     .array(
@@ -248,7 +260,7 @@ export const targetSchema = z.strictObject({
     .optional(),
 });
 export const qaConfigSchema = z.strictObject({
-  budgets: z.partialRecord(z.enum(["T1", "T2", "T3", "T4"]), budgetSchema).optional(),
+  budgets: z.partialRecord(z.enum(["T1", "T2", "T3", "T4"]), runBudgetSchema).optional(),
   confirmAbove: budgetSchema.optional(),
   judge: judgeConfigSchema.optional(),
   reviewer: judgeConfigSchema.optional(),
@@ -263,7 +275,7 @@ export const qaConfigSchema = z.strictObject({
   heal: z
     .strictObject({
       runtime: z.enum(["claude-code", "codex", "pi"]).optional(),
-      model: text.optional(),
+      model: gatewayModelSchema.optional(),
     })
     .refine((heal) => heal.runtime !== "pi" || !!heal.model, {
       message: "Pi requires heal.model",
@@ -355,13 +367,24 @@ export function createFlowSchema(
     };
     const checkCapability = (kind: "surface" | "tool", id: string, path: (string | number)[]) => {
       try {
-        providers.resolve(kind, id);
+        return providers.resolve(kind, id);
       } catch (error) {
         ctx.addIssue({ code: "custom", path, message: (error as Error).message });
       }
     };
     for (const [name, view] of Object.entries(flow.views)) {
-      checkCapability("surface", view.surface, ["views", name, "surface"]);
+      const surface = checkCapability("surface", view.surface, ["views", name, "surface"]);
+      if (
+        view.isolation &&
+        surface &&
+        (surface.provider !== "open-qa" ||
+          !["web", "telegram", "discord", "email"].includes(surface.id))
+      )
+        ctx.addIssue({
+          code: "custom",
+          path: ["views", name, "isolation"],
+          message: "Browser isolation requires a stage-managed view",
+        });
       if (view.surface !== "web" && (view.device || view.popup))
         ctx.addIssue({
           code: "custom",

@@ -116,9 +116,17 @@ export class TelegramSurface {
           view: request.view,
           type: "rendered",
           template: "telegram",
+          ...(request.isolation && { isolation: request.isolation }),
           viewport: request.viewport,
         },
-        context
+        {
+          ...context,
+          emit: (event) => {
+            if (event.kind === "view_closed" && event.view === request.view)
+              this.forget(request.view);
+            return context.emit(event);
+          },
+        }
       );
       opened = true;
       this.conversations.set(request.view, {

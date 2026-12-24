@@ -63,7 +63,13 @@ export interface Notifier {
   notify(summary: BatchSummary): Promise<void>;
 }
 export interface Clock {
+  /** Unix milliseconds. */
   now(): number;
+  /**
+   * Milliseconds from any fixed point, never set back. Times within a run use it when present;
+   * without it, changing the system time during a run shifts them.
+   */
+  monotonic?(): number;
 }
 export interface IdGen {
   next(prefix: string): string;

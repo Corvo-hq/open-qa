@@ -124,7 +124,10 @@ const executionSnapshotV4Schema = executionSnapshotV3Schema.extend({
   effective: executionSnapshotV3Schema.shape.effective.extend({
     budget: executionSnapshotV1Schema.shape.effective.shape.budget
       .unwrap()
-      .extend({ usd: z.number().positive().optional() })
+      .extend({
+        usd: z.number().positive().optional(),
+        enforcement: z.enum(["reported", "hard"]).optional(),
+      })
       .nullable(),
   }),
 });

@@ -21,6 +21,8 @@ export interface LocalHostExecutorOptions {
   page?: {
     target: "dev" | "staging" | "prod";
     allowedOrigins: string[];
+    exploreSteps?: number;
+    sensitiveSelectors?: string[];
     allowedHosts?: string[];
     targetOrigin?: string;
     access?: { origin: string; clientId: string; clientSecret: string };
@@ -79,6 +81,7 @@ export class LocalHostExecutor implements Executor {
         String(shutdownTimeoutMs),
       ],
       {
+        detached: true, // Keep the supervisor alive to flush artifacts after terminal group signals.
         cwd: directory,
         env: {
           ...stageEnvironment(),

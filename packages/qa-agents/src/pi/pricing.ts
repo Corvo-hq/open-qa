@@ -28,11 +28,19 @@ const keys = [
 
 /** Snapshot the configured gateway's prices once per session, never a bundled catalog. */
 export async function loadPiPrices(
-  start: AgentStartOptions,
+  start: Pick<AgentStartOptions, "access" | "model">,
   signal?: AbortSignal
 ): Promise<PiPriceSnapshot | undefined> {
-  if (start.access?.mode !== "env") return;
-  const { OPENAI_API_KEY: key, OPENAI_BASE_URL: base } = start.access.env;
+  const catalog = await loadPiPriceCatalog(start.access, signal);
+  return catalog?.(start.model);
+}
+
+export async function loadPiPriceCatalog(
+  access: AgentStartOptions["access"],
+  signal?: AbortSignal
+) {
+  if (access?.mode !== "env") return;
+  const { OPENAI_API_KEY: key, OPENAI_BASE_URL: base } = access.env;
   if (!key || !base) return;
   try {
     const response = await fetch(`${base.replace(/\/$/, "")}/model/info`, {
@@ -71,18 +79,19 @@ export async function loadPiPrices(
         prices: parsePrices(model.model_info),
       };
     });
-    const aliases = models.filter((model) => model.name === start.model);
-    let alias = aliases[0]?.prices;
-    if (
-      aliases.some(
-        (model) => !model.prices || keys.some((key) => alias?.[key] !== model.prices![key])
-      )
-    )
-      alias = undefined;
     const deployments = models.flatMap((model) =>
       model.id ? [{ id: model.id, prices: model.prices }] : []
     );
-    return alias || deployments.length ? { alias, deployments } : undefined;
+    return (name?: string): PiPriceSnapshot | undefined => {
+      const aliases = models.filter((model) => model.name === name);
+      const first = aliases[0]?.prices;
+      const alias =
+        first &&
+        aliases.every(({ prices }) => prices && keys.every((key) => prices[key] === first[key]))
+          ? first
+          : undefined;
+      return alias || deployments.length ? { alias, deployments } : undefined;
+    };
   } catch {
     signal?.throwIfAborted();
     // Pricing failure must not leak credentials, response bodies or stop the QA session.

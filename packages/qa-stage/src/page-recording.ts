@@ -38,7 +38,7 @@ const messageSchema = z.discriminatedUnion("kind", [
 type ViewManifest = Extract<ReplayManifest, { schemaVersion: 2 }>["views"][number];
 interface RecordingView {
   entry: PageView;
-  active: boolean;
+  state: "idle" | "starting" | "recording" | "interrupted";
   writer?: ReplayWriter;
   manifest?: ViewManifest;
   document?: string;
@@ -46,7 +46,12 @@ interface RecordingView {
   budget: ReplayBudget;
   limited?: boolean;
 }
+function isActive(view: RecordingView) {
+  return view.state === "starting" || view.state === "recording";
+}
+
 export class PageRecording implements PageViewLifecycle {
+  private readonly stopping = new WeakMap<RecordingView, Promise<void>>();
   private readonly signedSnapshots = new SignedArtifactSnapshots();
   private readonly views = new Map<string, RecordingView>();
   private readonly steps = new Map<string, string>();
@@ -67,7 +72,8 @@ export class PageRecording implements PageViewLifecycle {
   constructor(
     private readonly dir: string,
     private readonly clock: Clock,
-    secrets: readonly string[] = []
+    secrets: readonly string[] = [],
+    private readonly sensitiveSelectors: readonly string[] = []
   ) {
     this.privacy = new ReplayPrivacy(secrets);
     this.assets = new ReplayAssetCache(dir, this.privacy);
@@ -90,38 +96,29 @@ export class PageRecording implements PageViewLifecycle {
       recordStart: async (request, context) => {
         context.signal.throwIfAborted();
         const selected = this.select(request.views, false);
-        if (selected.some((view) => view.active))
+        if (selected.some(isActive))
           throw new StageError(409, "already_recording", "View is already recording");
         for (const view of selected) {
           view.entry.emit = context.emit;
           await this.start(view);
-          context.emit({
-            kind: "record_started",
-            by: "conductor",
-            view: view.entry.info.view,
-            format: "rrweb",
-            index: view.writer!.path,
-          });
         }
         this.persist();
         return this.response(selected);
       },
       recordStop: async (request, context) => {
         const selected = this.select(request.views, true);
-        if (selected.some((view) => !view.active && !view.limited))
+        if (selected.some((view) => view.state === "idle" && !view.limited))
           throw new StageError(409, "not_recording", "View is not recording");
         for (const view of selected) {
           view.entry.emit = context.emit;
           await this.stop(view);
         }
         await this.save();
+        for (const view of selected) if (view.state === "interrupted") view.state = "idle";
         return this.response(selected);
       },
       flushArtifacts: async ({ destination }, context) => {
-        if (
-          destination.type === "directory" &&
-          [...this.views.values()].some((view) => view.active)
-        )
+        if (destination.type === "directory" && [...this.views.values()].some(isActive))
           throw new StageError(409, "still_recording", "Stop recordings before flushing artifacts");
         if (destination.type === "signed-urls") {
           if (destination.snapshot || Object.keys(destination.urls).length) {
@@ -155,12 +152,12 @@ export class PageRecording implements PageViewLifecycle {
       budget: new ReplayBudget(),
       ...previous,
       entry,
-      active: false,
+      state: "idle",
     };
     this.views.set(entry.info.view, view);
     this.diagnostics(view);
     await entry.context.exposeBinding(this.binding, (source, raw: unknown) => {
-      if (source.page !== entry.page || source.frame !== entry.page.mainFrame() || !view.active)
+      if (source.page !== entry.page || source.frame !== entry.page.mainFrame() || !isActive(view))
         return false;
       const size = Buffer.byteLength(JSON.stringify(raw) ?? "");
       const admission = view.budget.admit(
@@ -192,6 +189,9 @@ export class PageRecording implements PageViewLifecycle {
           view.bases.set(next, message.url ?? source.frame.url());
           view.manifest!.segments.push({
             document: next,
+            ...(entry.info.isolation !== view.manifest!.isolation && {
+              isolation: entry.info.isolation,
+            }),
             firstSeq: view.writer!.seq + 1,
             lastSeq: view.writer!.seq,
             missing: [],
@@ -226,23 +226,25 @@ export class PageRecording implements PageViewLifecycle {
         for (const event of events) this.coverage(view, event);
       });
     });
-    await entry.context.addInitScript({ content: recordingScript(this.binding, this.control) });
+    await entry.context.addInitScript({
+      content: recordingScript(this.binding, this.control, this.sensitiveSelectors),
+    });
   }
   async closing(name: string) {
     const view = this.views.get(name);
-    if (view?.active) await this.stop(view);
+    if (view && isActive(view)) await this.stop(view);
   }
   async close() {
     this.signedSnapshots.clear();
     clearInterval(this.timer);
     clearTimeout(this.persistTimer);
-    for (const view of this.views.values()) if (view.active) await this.stop(view);
+    for (const view of this.views.values()) if (isActive(view)) await this.stop(view);
     await this.save();
   }
   private select(names: RecordStartRequest["views"], stopping: boolean) {
     if (names === "all")
       return [...this.views.values()].filter((view) =>
-        stopping ? view.active : !view.entry.page.isClosed()
+        stopping ? isActive(view) : !view.entry.page.isClosed()
       );
     return [...new Set(names)].map((name) => {
       const view = this.views.get(name);
@@ -273,6 +275,7 @@ export class PageRecording implements PageViewLifecycle {
     view.manifest ??= {
       view: view.entry.info.view,
       index: view.writer.path,
+      isolation: view.entry.info.isolation,
       browser: `Chromium ${view.entry.browser.version()}`,
       viewport: view.entry.info.viewport!,
       ...(view.entry.info.browserSettings && {
@@ -283,7 +286,7 @@ export class PageRecording implements PageViewLifecycle {
       }),
       segments: [],
     };
-    view.active = true;
+    view.state = "starting";
     try {
       await this.bounded(
         view,
@@ -294,8 +297,9 @@ export class PageRecording implements PageViewLifecycle {
         }, this.control),
         false
       );
+      if (view.entry.page.isClosed()) throw new Error("Page closed during recording start");
     } catch (cause) {
-      view.active = false;
+      view.state = "idle";
       this.missing(view, "unflushed-tail");
       this.warn(cause);
       view.writer.flush();
@@ -304,9 +308,24 @@ export class PageRecording implements PageViewLifecycle {
         cause,
       });
     }
+    if (!view.limited) view.state = "recording";
+    view.entry.emit({
+      kind: "record_started",
+      by: "conductor",
+      view: view.entry.info.view,
+      format: "rrweb",
+      index: view.writer.path,
+    });
   }
-  private async stop(view: RecordingView) {
-    if (!view.active) return;
+  private stop(view: RecordingView) {
+    const pending = this.stopping.get(view);
+    if (pending) return pending;
+    const work = this.finishStop(view).finally(() => this.stopping.delete(view));
+    this.stopping.set(view, work);
+    return work;
+  }
+  private async finishStop(view: RecordingView) {
+    if (!isActive(view)) return;
     try {
       await this.bounded(
         view,
@@ -320,8 +339,12 @@ export class PageRecording implements PageViewLifecycle {
       this.warn(cause);
       this.missing(view, "unflushed-tail");
     }
-    view.active = false;
+    const started = view.state === "recording";
+    view.state = "idle";
     await this.save();
+    if (started) this.emitStopped(view);
+  }
+  private emitStopped(view: RecordingView) {
     view.entry.emit({
       kind: "record_stopped",
       by: "conductor",
@@ -341,7 +364,7 @@ export class PageRecording implements PageViewLifecycle {
   private async bounded<T>(
     view: RecordingView,
     operation: Promise<T>,
-    closeBrowser = true
+    closeView = true
   ): Promise<T> {
     let timer: NodeJS.Timeout | undefined;
     try {
@@ -349,8 +372,7 @@ export class PageRecording implements PageViewLifecycle {
         operation,
         new Promise<never>((_, reject) => {
           timer = setTimeout(() => {
-            if (closeBrowser)
-              void view.entry.browser.close().catch((error: unknown) => this.warn(error));
+            if (closeView) void view.entry.close().catch((error: unknown) => this.warn(error));
             reject(new Error("Replay browser deadline exceeded"));
           }, 5000);
         }),
@@ -450,13 +472,18 @@ export class PageRecording implements PageViewLifecycle {
       this.missing(view, "page-crash");
       emit({ ...base, kind: "page_crash" });
     });
-    page.on("close", () =>
+    page.on("close", () => {
       this.captureFailure(() => {
-        if (view.active) this.missing(view, "unflushed-tail");
+        if (isActive(view)) this.missing(view, "unflushed-tail");
         view.writer?.flush();
         this.persist();
-      })
-    );
+      });
+      if (view.state === "recording" && !this.stopping.has(view)) {
+        // Keep the index available for a hook that explicitly stops this view.
+        view.state = "interrupted";
+        this.captureFailure(() => this.emitStopped(view));
+      }
+    });
   }
   private diagnostic(
     view: RecordingView,
@@ -522,7 +549,7 @@ export class PageRecording implements PageViewLifecycle {
     } catch (error) {
       this.warn(error);
       for (const view of this.views.values())
-        if (view.active) this.missing(view, "recording-failed");
+        if (isActive(view)) this.missing(view, "recording-failed");
       return false;
     }
   }
@@ -548,7 +575,7 @@ export class PageRecording implements PageViewLifecycle {
   private limit(view: RecordingView) {
     if (view.limited) return;
     view.limited = true;
-    view.active = false;
+    view.state = "idle";
     this.missing(view, "resource-limit");
     this.assets.warnings.add(`Replay limit reached for ${view.entry.info.view}`);
     this.captureFailure(() => {

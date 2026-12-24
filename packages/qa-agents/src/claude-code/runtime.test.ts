@@ -217,6 +217,7 @@ describe("ClaudeCodeRuntime", () => {
   it.each(["unsupported", "error", "hang"] as const)(
     "falls back without a cap when help is %s",
     async (help) => {
+      const warning = vi.spyOn(console, "warn");
       const { runtime, readRecord, readHelp } = await fake({ help, turns: [{ lines: pong }] });
       const session = await runtime.start({
         ...start,
@@ -226,8 +227,12 @@ describe("ClaudeCodeRuntime", () => {
       try {
         expect((await collect(session, "Continue")).at(-1)).toMatchObject({ reason: "done" });
         expect((await readRecord()).args).not.toContain("--max-budget-usd");
+        expect(warning).toHaveBeenCalledWith(
+          expect.stringContaining("could not apply --max-budget-usd")
+        );
         expect(alive((await readHelp()).pid)).toBe(false);
       } finally {
+        warning.mockRestore();
         await session.close();
       }
     }
@@ -646,12 +651,18 @@ exec "$command" "$@"
       ...start,
       access: {
         mode: "env",
-        env: { ANTHROPIC_BASE_URL: "https://litellm.example", ANTHROPIC_AUTH_TOKEN: "team-key" },
+        env: {
+          ANTHROPIC_BASE_URL: "https://litellm.example",
+          ANTHROPIC_AUTH_TOKEN: "team-key",
+          OPENAI_API_KEY: "unrelated",
+        },
       },
     });
     await collect(session, "Call read_screen.");
     await session.close();
-    const { env } = await readRecord();
+    const { env, args } = await readRecord();
+    expect(env.OPENAI_API_KEY).toBeUndefined();
+    expect(JSON.stringify(args)).not.toContain("team-key");
     expect(env.ANTHROPIC_BASE_URL).toBe("https://litellm.example");
     expect(env.ANTHROPIC_AUTH_TOKEN).toBe("team-key");
     expect(env).not.toHaveProperty("CLAUDE_CODE_OAUTH_TOKEN");

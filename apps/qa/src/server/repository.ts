@@ -2,7 +2,7 @@ import { publicRunUsage } from "@corvo/qa-engine";
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import { readExecutionSnapshot } from "@corvo/qa-engine/protocol";
+import { readExecutionSnapshot, readResultTrace } from "@corvo/qa-engine/protocol";
 import type { SecretRedactor, RunUsage } from "@corvo/qa-engine";
 import {
   batchDtoSchema,
@@ -43,7 +43,10 @@ export interface ServerRepository {
   publish(kind: PublicationKind, input: Publication): Promise<void>;
   published(kind: PublicationKind): Promise<PublishedRead>;
   snapshot(id: string): Promise<SnapshotRead | undefined>;
-  artifact(id: string, path: string): Promise<Uint8Array | undefined>;
+  artifact(
+    id: string,
+    path: string
+  ): Promise<{ data: Uint8Array; shotMasked?: boolean } | undefined>;
 }
 export class PgServerRepository implements ServerRepository {
   private readonly runs: PgRunStore;
@@ -279,7 +282,15 @@ export class PgServerRepository implements ServerRepository {
       this.redactor.contains(Buffer.from(data).toString("utf8"))
     )
       throw new Error("Artifact is unavailable");
-    return data;
+    if (path.endsWith(".png")) {
+      const trace = readResultTrace(run?.run.metadata?.resultTrace);
+      const shotMasked =
+        trace.status === "recorded" &&
+        trace.trace.attemptId === id &&
+        trace.trace.evidence?.find((ref) => ref.path === path)?.shotMasked === true;
+      return { data, shotMasked };
+    }
+    return { data };
   }
 }
 function publicBatch(input: unknown): BatchDto {

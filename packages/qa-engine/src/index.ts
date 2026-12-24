@@ -58,6 +58,7 @@ export type {
   TogetherCall,
 } from "./program-flow";
 export { PUBLIC_LEASE_FIELDS, credentialSecrets } from "./lease-variables";
+export { PUBLIC_ENV_KEYS, privateEnvSecrets } from "./private-env";
 export { StaleLeaseError } from "./stale-lease";
 
 export * from "./replay-cache";
@@ -97,3 +98,7 @@ export {
   type ProjectClassificationRegistry,
 } from "./classification-registry";
 export { loadClassificationRegistry } from "./load-classification-registry";
+
+export { measureUsage } from "./measure-usage";
+
+export { exploreFindings } from "./explore-findings";

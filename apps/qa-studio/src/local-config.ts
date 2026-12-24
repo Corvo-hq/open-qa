@@ -11,6 +11,7 @@ const configSchema = z.object({
   protocol: z.literal(1),
   fingerprint: z.string(),
   readyToken: z.string(),
+  lockRoot: z.string().optional(),
 });
 let cached: z.infer<typeof configSchema> | undefined;
 export function localConfig() {

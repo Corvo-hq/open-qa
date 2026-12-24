@@ -1,7 +1,6 @@
 import { ViewPlayer } from "@corvo/qa-replay/player";
-import type { CursorPoint, ReplayView } from "@corvo/qa-replay";
+import type { OverlayFrame, OverlayOptions, ReplayView } from "@corvo/qa-replay";
 import { materializeResources, type ReportAssets } from "@corvo/qa-replay/resources";
-import { inIsolatedSurface } from "@corvo/qa-replay/isolated-surface";
 declare global {
   interface Window {
     frameNonce: string;
@@ -22,13 +21,14 @@ type Presentation = {
   recording: Recording;
   checkpoint: number;
   viewport?: ReplayView["viewport"];
-  point?: Omit<CursorPoint, "t">;
+  overlay?: OverlayFrame;
   wait: AbortController;
 };
 let recording: Recording | undefined;
 let active: Presentation | undefined;
 let pending: Presentation | undefined;
 let speed = 1;
+let options: Partial<OverlayOptions> = {};
 
 function dispose(frame: Presentation | undefined) {
   if (!frame) return;
@@ -94,11 +94,13 @@ function present({ t, playing }: Position) {
       frame.viewport = { width, height };
       if (frame === active) send("viewport", frame.viewport);
     },
-    (point) => {
-      frame.point = point;
-      if (frame === active) send("cursor", { point });
+    (overlay) => {
+      frame.overlay = overlay;
+      if (frame === active) send("overlay", { frame: overlay });
     },
-    active?.player.cursorBefore(t)
+    active?.player.cursorBefore(t),
+    options,
+    "shadow"
   );
   const frame: Presentation = {
     host,
@@ -109,7 +111,7 @@ function present({ t, playing }: Position) {
   };
   pending = frame;
   player.setSpeed(speed);
-  inIsolatedSurface(() => player.seek(t, playing));
+  player.seek(t, playing);
   void readyToPaint(frame).then(() => {
     if (frame !== pending) return;
     pending = undefined;
@@ -117,8 +119,10 @@ function present({ t, playing }: Position) {
     active = frame;
     delete host.dataset.staging;
     if (frame.viewport) send("viewport", frame.viewport);
-    if (frame.point) send("cursor", { point: frame.point });
     dispose(previous);
+    // Stylesheets are in place now: target boxes and the paused frame can be measured again.
+    player.refresh();
+    if (frame.overlay) send("overlay", { frame: frame.overlay });
     send("loaded");
   });
 }
@@ -129,6 +133,10 @@ window.addEventListener("message", (event: MessageEvent) => {
   try {
     if (data.kind === "load") {
       speed = data.speed;
+      options = {
+        effects: data.options?.effects !== false,
+        camera: data.options?.camera !== false,
+      };
       replaceRecording(data.view, data.resources);
       present(data);
     } else if (data.kind === "seek") {
@@ -139,12 +147,19 @@ window.addEventListener("message", (event: MessageEvent) => {
       if (target.player.checkpointAt(data.t) !== target.checkpoint) {
         present({ t: data.t, playing: true });
       } else if (target.checkpoint !== -1) {
-        inIsolatedSurface(() => target.player.advance(data.t));
+        target.player.advance(data.t);
       }
     } else if (data.kind === "speed") {
       speed = data.speed;
       active?.player.setSpeed(speed);
       pending?.player.setSpeed(speed);
+    } else if (data.kind === "options") {
+      options = {
+        effects: data.options?.effects !== false,
+        camera: data.options?.camera !== false,
+      };
+      active?.player.setOptions(options);
+      pending?.player.setOptions(options);
     } else if (data.kind === "destroy") {
       recording = undefined;
       dispose(pending);
