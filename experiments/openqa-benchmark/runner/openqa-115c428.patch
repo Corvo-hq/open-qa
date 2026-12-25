@@ -1,0 +1,282 @@
+diff --git a/apps/qa/docs/flow-schema.md b/apps/qa/docs/flow-schema.md
+index 3c0d8353e4fef1b9c1451b765a26c08e0a64ed3b..d8a666df7dc97538b94acb6034edf5084dbeb9f4 100644
+--- a/apps/qa/docs/flow-schema.md
++++ b/apps/qa/docs/flow-schema.md
+@@ -550,3 +550,5 @@ Gateway deployment aliases remain in `judge.model`, `reviewer.model`, and `class
+ Local defaults apply to CLI and Studio runs. Queued server runs use the operator's credential resolver and team gateway configuration.
+ 
+ Inline credential detection recognizes provider prefixes and opaque legacy `sk-` keys with at least 32 payload characters. Short gateway credentials must also come from the environment. Their registered values are masked during runs.
++
++Local runs also support `--runtime pi --model <id>` with environment credentials.
+diff --git a/apps/qa/src/cli-program.ts b/apps/qa/src/cli-program.ts
+index f5c15ae1635c0a9a90451a7da66ab21f942ba5da..35451ffd2d8a5fb733e220433048883c0760e1d2 100644
+--- a/apps/qa/src/cli-program.ts
++++ b/apps/qa/src/cli-program.ts
+@@ -83,7 +83,7 @@ export function createCli(
+     .option("--root <directory>", ".qa configuration directory")
+     .option("--target <name>", "Target from config.yaml", "local")
+     .option("--model <model>", "Local QA model identifier")
+-    .option("--runtime <runtime>", "Agent runtime (claude-code|codex)")
++    .option("--runtime <runtime>", "Agent runtime (claude-code|codex|pi)")
+     .option("--model-access <mode>", "Local login/env (default login) or remote personal/team")
+     .option("--agent-at <placement>", "Agent placement (host|stage); CLI defaults to host")
+     .option("--remote", "Queue a published flow ID on qa-server")
+diff --git a/apps/qa/src/engine.ts b/apps/qa/src/engine.ts
+index 94ecdc077934a7ec03660d226de348a072a86c6f..46b04e2b03a95147b1ef140acd68aa7aab0b14ae 100644
+--- a/apps/qa/src/engine.ts
++++ b/apps/qa/src/engine.ts
+@@ -129,7 +129,7 @@ export interface EngineOptions extends EngineAdapters {
+   stage?: LocalHostExecutorOptions;
+   env?: NodeJS.ProcessEnv;
+   subscriptionToken?: string;
+-  runtimeId?: "claude-code" | "codex";
++  runtimeId?: "claude-code" | "codex" | "pi";
+   retries?: 0 | 1;
+   level?: ConductorDeps["level"];
+   replay?: "off";
+@@ -189,8 +189,12 @@ export function createEngine(options: EngineOptions) {
+   ]);
+   const runtime =
+     options.runtime ??
+-    (options.runtimeId === "codex" ? new CodexRuntime() : new ClaudeCodeRuntime());
+-  const provider = (options.runtimeId ?? runtime.id) === "codex" ? "openai" : "anthropic";
++    (options.runtimeId === "codex"
++      ? new CodexRuntime()
++      : options.runtimeId === "pi"
++        ? new PiRuntime()
++        : new ClaudeCodeRuntime());
++  const provider = (options.runtimeId ?? runtime.id) === "claude-code" ? "anthropic" : "openai";
+   const credentials = options.credentials ?? new LocalCredentialResolver();
+   const observation: ExecutionObservation = {
+     runtime: null,
+@@ -428,7 +432,8 @@ export function createEngine(options: EngineOptions) {
+     },
+     runtime: wrapRuntime(runtime),
+     healRuntime: wrapRuntime(healRuntime, false),
+-    healModel: options.heal?.model,
++    model: options.model,
++    healModel: options.heal?.model ?? (options.heal?.runtime ? undefined : options.model),
+     healModelAccess: healRuntime.id === "pi" ? "env" : modelAccess,
+     principalId: options.principalId,
+     store: classifying?.store ?? store,
+diff --git a/apps/qa/src/run-command.test.ts b/apps/qa/src/run-command.test.ts
+index 0ee7514ce89d9fc0d170c5ab8cc48a6304cfbfa6..c382697ab94b8e4d9af9763631ae7d44e870c933 100644
+--- a/apps/qa/src/run-command.test.ts
++++ b/apps/qa/src/run-command.test.ts
+@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
+ import { LocalHostExecutor, type LocalHostStageHandle } from "./local-host-executor";
+ import { afterEach, expect, it, vi } from "vitest";
+ import { FakeExecutor, FakeStage, FakeClock, ScriptedRuntime } from "@corvo/qa-engine/testing";
+-import { CodexRuntime } from "@corvo/qa-agents";
++import { CodexRuntime, PiRuntime } from "@corvo/qa-agents";
+ import { runCommand } from "./run-command";
+ import { createCli } from "./cli-program";
+ import { openCommand } from "./open-command";
+@@ -850,6 +850,62 @@ it("selects Codex and records its runtime without forwarding Claude credentials"
+   );
+ });
+ 
++it("selects Pi with an explicit model and OpenAI-compatible env credentials", async () => {
++  vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", "fake-claude-token");
++  vi.stubEnv("ANTHROPIC_AUTH_TOKEN", "");
++  vi.stubEnv("OPENAI_API_KEY", "fake-openai-key");
++  vi.stubEnv("OPENAI_BASE_URL", "https://gateway.example.test/v1");
++  const root = await fixture();
++  const scripted = new ScriptedRuntime([[{ kind: "turn_end", reason: "done" }]]);
++  const started = vi
++    .spyOn(PiRuntime.prototype, "start")
++    .mockImplementation((options) => scripted.start(options));
++  const lines: string[] = [];
++  expect(
++    await runCommand(
++      root,
++      { root, runtime: "pi", model: "Kimi-K3.1-Pro" },
++      {
++        executor: new FakeExecutor(),
++        connectStage: () => new FakeStage(undefined, [{ passed: true, evidence: {} }]),
++        output: (line) => lines.push(line),
++      }
++    )
++  ).toBe(0);
++  expect(started).toHaveBeenCalledOnce();
++  expect(scripted.starts[0].model).toBe("Kimi-K3.1-Pro");
++  expect(scripted.starts[0].access).toEqual({
++    mode: "env",
++    env: { OPENAI_API_KEY: "fake-openai-key", OPENAI_BASE_URL: "https://gateway.example.test/v1" },
++  });
++  expect(lines.join("\n")).toContain("pi (API key) · model Kimi-K3.1-Pro");
++  expect(lines.join("\n")).not.toContain("fake-claude-token");
++  const [run] = await new FileRunStore(root).listRuns();
++  expect(run.run.metadata).toMatchObject({ runtime: "pi", modelAccess: "env" });
++});
++
++it.each([
++  [{ runtime: "pi" }, /--runtime pi requires --model/],
++  [{ runtime: "pi", model: "Kimi-K3.1-Pro", modelAccess: "login" }, /Pi supports env/],
++])("rejects invalid Pi options %o before provisioning", async (options, message) => {
++  vi.stubEnv("OPENAI_API_KEY", "fake-openai-key");
++  const root = await fixture();
++  const executor = new FakeExecutor();
++  await expect(runCommand(root, { root, ...options }, { executor })).rejects.toThrow(message);
++  expect(executor.provisions).toEqual([]);
++});
++
++it("requires a Pi API key before provisioning", async () => {
++  vi.stubEnv("OPENAI_API_KEY", "");
++  vi.stubEnv("ANTHROPIC_API_KEY", "");
++  const root = await fixture();
++  const executor = new FakeExecutor();
++  await expect(
++    runCommand(root, { root, runtime: "pi", model: "Kimi-K3.1-Pro" }, { executor })
++  ).rejects.toThrow(/OPENAI_API_KEY/);
++  expect(executor.provisions).toEqual([]);
++});
++
+ it("requires an explicit persistent projectId before provisioning", async () => {
+   const root = await fixture();
+   const file = join(root, "config.yaml");
+diff --git a/apps/qa/src/run-command.ts b/apps/qa/src/run-command.ts
+index f5f4555519d0a4ba051a8da7e4b360eb311dfafd..2d89878403ee3be2d6518a67116d602ee404c5a4 100644
+--- a/apps/qa/src/run-command.ts
++++ b/apps/qa/src/run-command.ts
+@@ -103,8 +103,13 @@ export async function runCommand(
+     throw new Error("--executor must be local-host or e2b");
+   const placement = options.executor === "e2b" ? "e2b" : "local-host";
+   const notificationChannel = healNotificationChannel(process.env);
+-  if (options.runtime && options.runtime !== "claude-code" && options.runtime !== "codex")
+-    throw new Error("--runtime must be claude-code or codex");
++  if (
++    options.runtime &&
++    options.runtime !== "claude-code" &&
++    options.runtime !== "codex" &&
++    options.runtime !== "pi"
++  )
++    throw new Error("--runtime must be claude-code, codex or pi");
+   if (options.agentAt && options.agentAt !== "host" && options.agentAt !== "stage")
+     throw new Error("--agent-at must be host or stage");
+   if (options.modelAccess && options.modelAccess !== "login" && options.modelAccess !== "env")
+diff --git a/apps/qa/src/run-model.ts b/apps/qa/src/run-model.ts
+index ec8878a844a184a85499b02998611f67bfad0e64..d5ea3181d2ea853dfea21eb31277a7b895977e63 100644
+--- a/apps/qa/src/run-model.ts
++++ b/apps/qa/src/run-model.ts
+@@ -42,6 +42,29 @@ export function resolveRunModel(
+   injected = false,
+   envFile = ".env"
+ ) {
++  if (cli.runtime === "pi") {
++    const model = cli.model?.trim();
++    if (!model) throw new ModelConfigError("--runtime pi requires --model");
++    if (cli.modelAccess === "login")
++      throw new ModelConfigError("Pi supports env model access only");
++    const { OPENAI_API_KEY, OPENAI_BASE_URL } = process.env;
++    if (!OPENAI_API_KEY && !injected)
++      throw new ModelConfigError("--runtime pi requires OPENAI_API_KEY");
++    return {
++      provider: "openai" as const,
++      auth: "api-key" as const,
++      model,
++      runtimeId: "pi" as const,
++      modelAccess: "env" as const,
++      modelCredentials: {
++        mode: "env" as const,
++        env: {
++          ...(OPENAI_API_KEY && { OPENAI_API_KEY }),
++          ...(OPENAI_BASE_URL && { OPENAI_BASE_URL }),
++        },
++      } as Extract<ModelAccess, { mode: "env" }>,
++    };
++  }
+   const stored = modelSettingsSchema.safeParse({
+     provider: env.QA_MODEL_PROVIDER || undefined,
+     model: env.QA_MODEL_ID || undefined,
+@@ -129,7 +152,10 @@ export function resolveRoleModels(
+     throw new ModelConfigError("Heal runtime must match the API key provider");
+   let healCredentials;
+   let healModel = config.heal?.model;
+-  if (healRuntime === "pi") {
++  if (healRuntime === "pi" && selection.runtimeId === "pi") {
++    healCredentials = selection.modelCredentials;
++    healModel ??= selection.model;
++  } else if (healRuntime === "pi") {
+     const provider = modelEnv.OPENAI_API_KEY ? "openai" : "anthropic";
+     const name = provider === "openai" ? "OPENAI_API_KEY" : "ANTHROPIC_API_KEY";
+     const key = modelEnv[name];
+diff --git a/packages/qa-agents/src/pi/environment.ts b/packages/qa-agents/src/pi/environment.ts
+index 54ed0f72053700d8c31716f61eed1f091422a9c2..9d3332a3f64bf8822ab253baf5d3650defc9a8e6 100644
+--- a/packages/qa-agents/src/pi/environment.ts
++++ b/packages/qa-agents/src/pi/environment.ts
+@@ -62,7 +62,7 @@ export async function preparePiEnvironment(start: AgentStartOptions, host: NodeJ
+         JSON.stringify({
+           providers: {
+             qa: {
+-              baseUrl: baseUrl ?? "https://api.openai.com/v1",
++              baseUrl: baseUrl ? "http://127.0.0.1:1/v1" : "https://api.openai.com/v1",
+               api: "openai-completions",
+               apiKey: "$OPENAI_API_KEY",
+               authHeader: true,
+@@ -89,6 +89,7 @@ export async function preparePiEnvironment(start: AgentStartOptions, host: NodeJ
+       PI_CODING_AGENT_DIR: agent,
+       OPEN_QA_PI_CONFIG: configPath,
+       [key]: access.env[key]!,
++      ...(baseUrl && { OPENAI_BASE_URL: baseUrl }),
+     };
+     for (const name of ["PATH", "LANG", "LC_ALL", "TZ"]) if (host[name]) env[name] = host[name];
+     // Resolve relative pnpm PATH entries before switching to the private cwd.
+diff --git a/packages/qa-agents/src/pi/extension.ts b/packages/qa-agents/src/pi/extension.ts
+index 428638a7b25aa79d09b1b01ec42aa79ee3134325..8a0d07bd5adc4efa92e7cb6e9912256167c54117 100644
+--- a/packages/qa-agents/src/pi/extension.ts
++++ b/packages/qa-agents/src/pi/extension.ts
+@@ -2,6 +2,7 @@ import { readFileSync, writeSync } from "node:fs";
+ import { z } from "zod";
+ 
+ interface PiApi {
++  registerProvider?(id: string, options: { baseUrl: string }): void;
+   getActiveTools(): string[];
+   setActiveTools(names: string[]): void;
+   registerTool(tool: {
+@@ -251,6 +252,8 @@ export async function qaPiExtension(
+ }
+ 
+ export default function extension(pi: PiApi) {
++  if (process.env.OPENAI_BASE_URL)
++    pi.registerProvider?.("qa", { baseUrl: process.env.OPENAI_BASE_URL });
+   return qaPiExtension(
+     pi,
+     JSON.parse(readFileSync(process.env.OPEN_QA_PI_CONFIG!, "utf8")),
+diff --git a/packages/qa-engine/src/conductor.ts b/packages/qa-engine/src/conductor.ts
+index eae7b368004c2fed4d0abf4699feb54b9589643d..de4df4c44be2f874753d82acf04cde13e06137d1 100644
+--- a/packages/qa-engine/src/conductor.ts
++++ b/packages/qa-engine/src/conductor.ts
+@@ -145,6 +145,8 @@ export interface ConductorDeps {
+   leases: LeasePool;
+   runtime: AgentRuntime;
+   healRuntime?: AgentRuntime;
++  /** Model for the main agent runtime; heal sessions use healModel. */
++  model?: string;
+   healModel?: string;
+   healModelAccess?: "login" | "env";
+   principalId?: string;
+@@ -1510,7 +1512,9 @@ class Attempt {
+       this.track(
+         (healing ? (this.deps.healRuntime ?? this.deps.runtime) : this.deps.runtime).start(
+           {
+-            ...(healing && this.deps.healModel && { model: this.deps.healModel }),
++            ...(healing
++              ? this.deps.healModel && { model: this.deps.healModel }
++              : this.deps.model && { model: this.deps.model }),
+             ...(maxBudgetUsd !== undefined && { maxBudgetUsd }),
+             actor,
+             mcp: { url: `${handle.endpoint.replace(/\/+$/, "")}/mcp`, token },
+diff --git a/packages/qa-stage/src/tool-gateway.ts b/packages/qa-stage/src/tool-gateway.ts
+index c591c8e87ab23fc98993d32ef486bc3da70e2090..ed9a6d74eaca3837ce856d2ebbb001991ae4699a 100644
+--- a/packages/qa-stage/src/tool-gateway.ts
++++ b/packages/qa-stage/src/tool-gateway.ts
+@@ -323,7 +323,7 @@ export class ToolGateway {
+         .map((command) => ({
+           name: command.name,
+           description: command.description,
+-          inputSchema: z.toJSONSchema(command.inputSchema, { target: "draft-7", io: "input" }),
++          inputSchema: z.toJSONSchema(command.inputSchema, { target: "draft-2020-12", io: "input" }),
+         })),
+     }));
+     // Own dispatch so invalid and unknown calls are audited before the SDK can reject them.
