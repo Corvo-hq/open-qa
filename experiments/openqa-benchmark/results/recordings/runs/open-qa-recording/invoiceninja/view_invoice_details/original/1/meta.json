@@ -1,0 +1,79 @@
+{
+  "startedAt": "2026-12-21T19:21:13.379Z",
+  "finishedAt": "2026-12-21T19:21:46.645Z",
+  "wallMs": 33266,
+  "runId": "run_9901083e-db7e-4eea-b543-b83369b1f6a5",
+  "failedStep": null,
+  "sha": "115c428bf499bdac5fc87ded1df6ba4266b48d33",
+  "runtime": "pi",
+  "retries": 0,
+  "tier": "T1",
+  "judge": false,
+  "viewport": [
+    1280,
+    720
+  ],
+  "flow": "view_invoice_details.flow.yaml",
+  "verdict": "passed",
+  "replayCounts": {
+    "replayAttempted": [],
+    "replayed": [],
+    "agentExecuted": [
+      "s1",
+      "s2"
+    ],
+    "fallbackAfterAttempt": [],
+    "validationOrLookupFallback": [],
+    "warnings": []
+  },
+  "classifier": null,
+  "classifierSource": null,
+  "reviewer": [
+    {
+      "status": "skipped",
+      "reason": "T1 passed; reviewer runs only on failure"
+    }
+  ],
+  "heals": [],
+  "flowSha": "6d61c24654d7295e7dffeca1a8aebb9200a32bf6",
+  "flowFileSha256": "a214d2f53b3ea9cb581205bf54acfe56b534d80018e48967699f31167ea8d6ee",
+  "harnessSha": "d2513219126d04a7ded37258d19bed3a9de37636",
+  "tool": "open-qa-recording",
+  "scenario": "invoiceninja/view_invoice_details",
+  "variant": "original",
+  "rep": 1,
+  "lane": "invoiceninja-1",
+  "expected": "pass",
+  "observed": "pass",
+  "bugStep": 2,
+  "exitCode": 0,
+  "loadAverage": {
+    "start": {
+      "oneMinute": 5.2,
+      "fiveMinutes": 4.82,
+      "fifteenMinutes": 4.93
+    },
+    "finish": {
+      "oneMinute": 5.7,
+      "fiveMinutes": 5,
+      "fifteenMinutes": 4.99
+    }
+  },
+  "model": "Kimi-K3.1-Pro",
+  "usage": {
+    "input": 113446,
+    "cache_read": 55104,
+    "output": 783,
+    "modelCalls": 10,
+    "roles": {
+      "main": {
+        "wallMs": 23259.748692,
+        "modelCalls": 10,
+        "uncachedInput": 58342,
+        "cachedInput": 55104,
+        "output": 783
+      }
+    },
+    "costUsd": 0.13553479999999998
+  }
+}

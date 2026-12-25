@@ -1,0 +1,4 @@
+{
+  "truth": "product-bug",
+  "evidence": "Round 2 recorded DOM 000012.ndjson.gz independently matches the reviewed defect and same failed requirement as round 1. Reference evidence: Run records the new book description as Bad Description; the step 7 assertion compares the expected book list."
+}

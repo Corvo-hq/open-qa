@@ -1,0 +1,77 @@
+{
+  "startedAt": "2026-12-21T19:27:26.097Z",
+  "finishedAt": "2026-12-21T19:28:14.330Z",
+  "wallMs": 48233,
+  "runId": "run_736382b6-568d-460b-954c-b549cf31dd17",
+  "failedStep": null,
+  "sha": "115c428bf499bdac5fc87ded1df6ba4266b48d33",
+  "runtime": "pi",
+  "retries": 0,
+  "tier": "T1",
+  "judge": false,
+  "viewport": [
+    1280,
+    720
+  ],
+  "flow": "stop_recurring_invoice.flow.yaml",
+  "verdict": "passed",
+  "replayCounts": {
+    "replayAttempted": [
+      "s1",
+      "s2",
+      "s3",
+      "s4",
+      "s5"
+    ],
+    "replayed": [
+      "s1",
+      "s4",
+      "s5"
+    ],
+    "agentExecuted": [
+      "s2",
+      "s3"
+    ],
+    "fallbackAfterAttempt": [
+      "s2",
+      "s3"
+    ],
+    "validationOrLookupFallback": [],
+    "warnings": [
+      {
+        "step": "s2",
+        "reason": "Replay stopped at command index 0 (zero-based); 0 of 1 commands completed successfully. Failure: Replay target changed or is ambiguous"
+      },
+      {
+        "step": "s3",
+        "reason": "Replay stopped at command index 0 (zero-based); 0 of 1 commands completed successfully. Failure: Replay target changed or is ambiguous"
+      }
+    ],
+    "coverage": "partial"
+  },
+  "classifier": null,
+  "classifierSource": null,
+  "reviewer": [
+    {
+      "status": "skipped",
+      "reason": "T1 passed; reviewer runs only on failure"
+    }
+  ],
+  "heals": [
+    {
+      "step": "s2",
+      "outcome": "passed",
+      "cache": "pending",
+      "mode": "review"
+    },
+    {
+      "step": "s3",
+      "outcome": "passed",
+      "cache": "pending",
+      "mode": "review"
+    }
+  ],
+  "flowSha": "6d61c24654d7295e7dffeca1a8aebb9200a32bf6",
+  "flowFileSha256": "c9b4528de8b139969f728ecfb3a3ab74e986e1f3fba197794762ef16a7c61283",
+  "harnessSha": "d2513219126d04a7ded37258d19bed3a9de37636"
+}

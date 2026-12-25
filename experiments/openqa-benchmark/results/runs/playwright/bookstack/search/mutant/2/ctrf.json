@@ -1,0 +1,66 @@
+{
+  "reportFormat": "CTRF",
+  "specVersion": "0.3.0",
+  "reportId": "613cf0a9-e23f-43bf-9e8e-d69c807184d0",
+  "timestamp": "2026-12-21T20:21:35.330Z",
+  "generatedBy": "playwright-ctrf-json-reporter",
+  "results": {
+    "tool": {
+      "name": "playwright",
+      "version": "1.66.1"
+    },
+    "summary": {
+      "tests": 1,
+      "passed": 0,
+      "failed": 1,
+      "pending": 0,
+      "skipped": 0,
+      "other": 0,
+      "start": 1797884495345,
+      "stop": 1797884500591,
+      "duration": 5246,
+      "suites": 1
+    },
+    "tests": [
+      {
+        "testId": "e8f355db822470c95923-9a2c918347ebb024f376",
+        "executionId": "63b81c53-3fe4-4686-a374-6d8b52f59aa4",
+        "attemptId": "fbcd321c-cb99-4e50-b553-3ec954f81e1f",
+        "name": "Search",
+        "status": "failed",
+        "duration": 4939,
+        "start": 1797884495558,
+        "stop": 1797884500497,
+        "message": "Error: expect(received).toEqual(expected) // deep equality\n\n- Expected  - 1\n+ Received  + 1\n\n@@ -6,9 +6,9 @@\n    Object {\n      \"name\": \"Chapter 2\",\n      \"type\": \"chapter\",\n    },\n    Object {\n-     \"name\": \"Page 1\",\n+     \"name\": \"Page 3\",\n      \"type\": \"page\",\n    },\n  ]\n\nCall Log:\n- Timeout 5000ms exceeded while waiting on the predicate",
+        "trace": "Error: expect(received).toEqual(expected) // deep equality\n\n- Expected  - 1\n+ Received  + 1\n\n@@ -6,9 +6,9 @@\n    Object {\n      \"name\": \"Chapter 2\",\n      \"type\": \"chapter\",\n    },\n    Object {\n-     \"name\": \"Page 1\",\n+     \"name\": \"Page 3\",\n      \"type\": \"page\",\n    },\n  ]\n\nCall Log:\n- Timeout 5000ms exceeded while waiting on the predicate\n    at <workdir>\n    at <workdir>",
+        "snippet": "  41 |     await expect(page.getByRole(\"main\").getByRole(\"heading\", { level: 1 })).toHaveText(\"Book2\");\n  42 |     const contents = page.getByRole(\"main\").locator(\".book-contents .entity-list-item\");\n> 43 |     await expect.poll(() => readItems(contents)).toEqual(fromSearch);\n     |                                                  ^\n  44 |   });\n  45 | });\n  46 |",
+        "rawStatus": "failed",
+        "tags": [],
+        "type": "e2e",
+        "filePath": "<workdir>",
+        "retries": 0,
+        "threadId": "worker-0",
+        "flaky": false,
+        "steps": [
+          {
+            "name": "1. Click on search icon button",
+            "status": "passed"
+          },
+          {
+            "name": "2. Click on 'Books' link in navigation",
+            "status": "passed"
+          },
+          {
+            "name": "3. Click on book title 'Book2'",
+            "status": "failed"
+          }
+        ],
+        "suite": [
+          "playwright/bookstack/search.spec.ts"
+        ],
+        "stdout": [],
+        "stderr": []
+      }
+    ]
+  }
+}

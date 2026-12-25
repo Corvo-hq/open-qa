@@ -1,0 +1,94 @@
+{
+  "startedAt": "2026-12-21T19:45:30.492Z",
+  "finishedAt": "2026-12-21T19:48:00.035Z",
+  "wallMs": 149543,
+  "runId": "run_3fc3aaf0-a7b0-45c8-b3ed-b4d7178df034",
+  "failedStep": 8,
+  "sha": "115c428bf499bdac5fc87ded1df6ba4266b48d33",
+  "runtime": "pi",
+  "retries": 0,
+  "tier": "T1",
+  "judge": false,
+  "viewport": [
+    1280,
+    720
+  ],
+  "flow": "update_book.flow.yaml",
+  "verdict": "failed",
+  "replayCounts": {
+    "replayAttempted": [
+      "s1",
+      "s2",
+      "s3",
+      "s4",
+      "s5",
+      "s6",
+      "s7",
+      "s8"
+    ],
+    "replayed": [
+      "s1",
+      "s2",
+      "s3",
+      "s4",
+      "s7"
+    ],
+    "agentExecuted": [
+      "s5",
+      "s6",
+      "s8"
+    ],
+    "fallbackAfterAttempt": [
+      "s5",
+      "s6",
+      "s8"
+    ],
+    "validationOrLookupFallback": [],
+    "warnings": [
+      {
+        "step": "s5",
+        "reason": "Replay stopped at command index 0 (zero-based); 0 of 3 commands completed successfully. Failure: Replay cache failed safety validation"
+      },
+      {
+        "step": "s6",
+        "reason": "Replay stopped at command index 0 (zero-based); 0 of 1 commands completed successfully. Failure: Browser action timed out"
+      },
+      {
+        "step": "s8",
+        "reason": "Replay stopped at command index 0 (zero-based); 0 of 1 commands completed successfully. Failure: Replay target changed or is ambiguous"
+      }
+    ],
+    "coverage": "partial"
+  },
+  "classifier": "agent",
+  "classifierSource": "rule",
+  "reviewer": [
+    {
+      "status": "incomplete",
+      "reason": "Reviewer call interrupted or timed out"
+    }
+  ],
+  "heals": [
+    {
+      "step": "s5",
+      "outcome": "passed",
+      "cache": "unavailable",
+      "mode": "review"
+    },
+    {
+      "step": "s6",
+      "outcome": "passed",
+      "cache": "unavailable",
+      "mode": "review"
+    },
+    {
+      "step": "s8",
+      "outcome": "failed",
+      "cache": "unavailable",
+      "mode": "review"
+    }
+  ],
+  "flowSha": "00dbfe40a3190fe3997d761689d387a74b45325d",
+  "flowFileSha256": "c78143b5391b94cd62291575eb13f1acf5bcd4e79e299cc0aedce26162a2dc44",
+  "harnessSha": "d2513219126d04a7ded37258d19bed3a9de37636"
+}

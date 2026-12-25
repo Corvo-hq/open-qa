@@ -1,0 +1,232 @@
+{
+  "reportFormat": "CTRF",
+  "specVersion": "0.3.0",
+  "runId": "run_d8981981-b963-4fd1-bf04-11a5b6d61f04",
+  "extra": {
+    "openQa": {
+      "schemaVersion": 2,
+      "trials": [],
+      "quarantine": [],
+      "acceptance": []
+    }
+  },
+  "results": {
+    "tool": {
+      "name": "open-qa"
+    },
+    "summary": {
+      "tests": 1,
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "pending": 0,
+      "other": 0,
+      "flaky": 0,
+      "start": 1797882237302,
+      "stop": 1797882325022,
+      "extra": {
+        "openQa": {
+          "uniqueCases": 1,
+          "unidentifiedExecutions": 0
+        }
+      }
+    },
+    "tests": [
+      {
+        "attemptId": "run_d8981981-b963-4fd1-bf04-11a5b6d61f04",
+        "status": "passed",
+        "start": 1797882237302,
+        "stop": 1797882325022,
+        "duration": 87720,
+        "extra": {
+          "openQa": {
+            "traceStatus": "recorded",
+            "projectId": "6b0d6c3e-4f1c-4a57-9a53-0f7c1f2b9d10",
+            "caseId": "case:6b0d6c3e-4f1c-4a57-9a53-0f7c1f2b9d10:bookstack.update_book-yaml",
+            "caseRevision": "c78143b5391b94cd62291575eb13f1acf5bcd4e79e299cc0aedce26162a2dc44",
+            "retryOf": null,
+            "batchId": "batch_8cc851aa-7695-405f-aec0-7117d521e059",
+            "trial": null,
+            "quarantined": null,
+            "attemptAudit": {
+              "schemaVersion": 1,
+              "environment": {
+                "image": {
+                  "template": null,
+                  "digest": null
+                },
+                "runtime": null,
+                "views": [
+                  {
+                    "view": "web",
+                    "browser": "Chromium 156.0.8078.4",
+                    "viewport": {
+                      "width": 1280,
+                      "height": 720
+                    },
+                    "device": "desktop"
+                  }
+                ]
+              },
+              "usage": [
+                {
+                  "role": "heal",
+                  "actor": "tester",
+                  "step": "s5",
+                  "billing": "metered",
+                  "inputTokens": 46554,
+                  "outputTokens": 1010,
+                  "cacheReadTokens": 14848,
+                  "cacheWriteTokens": 0,
+                  "costUnknown": true,
+                  "model": {
+                    "provider": "qa",
+                    "model": "Kimi-K3.1-Pro",
+                    "promptVersion": "heal-brief-v1",
+                    "promptHash": "1de163a5488c2ccd77164abaa7a05ead3c88c51a9959420bd0e24a04890c8ad5",
+                    "parameters": {
+                      "thinking": "off",
+                      "level": "hybrid"
+                    },
+                    "seed": "unsupported",
+                    "billingVersion": null
+                  },
+                  "costUnknownReason": "unpriced"
+                },
+                {
+                  "role": "heal",
+                  "actor": "tester",
+                  "step": "s6",
+                  "billing": "metered",
+                  "inputTokens": 78473,
+                  "outputTokens": 472,
+                  "cacheReadTokens": 0,
+                  "cacheWriteTokens": 0,
+                  "costUnknown": true,
+                  "model": {
+                    "provider": "qa",
+                    "model": "Kimi-K3.1-Pro",
+                    "promptVersion": "heal-brief-v1",
+                    "promptHash": "1de163a5488c2ccd77164abaa7a05ead3c88c51a9959420bd0e24a04890c8ad5",
+                    "parameters": {
+                      "thinking": "off",
+                      "level": "hybrid"
+                    },
+                    "seed": "unsupported",
+                    "billingVersion": null
+                  },
+                  "costUnknownReason": "unpriced"
+                },
+                {
+                  "role": "heal",
+                  "actor": "tester",
+                  "step": "s8",
+                  "billing": "metered",
+                  "inputTokens": 46847,
+                  "outputTokens": 507,
+                  "cacheReadTokens": 41728,
+                  "cacheWriteTokens": 0,
+                  "costUnknown": true,
+                  "model": {
+                    "provider": "qa",
+                    "model": "Kimi-K3.1-Pro",
+                    "promptVersion": "heal-brief-v1",
+                    "promptHash": "1de163a5488c2ccd77164abaa7a05ead3c88c51a9959420bd0e24a04890c8ad5",
+                    "parameters": {
+                      "thinking": "off",
+                      "level": "hybrid"
+                    },
+                    "seed": "unsupported",
+                    "billingVersion": null
+                  },
+                  "costUnknownReason": "unpriced"
+                }
+              ],
+              "judges": [],
+              "reviewer": [
+                {
+                  "eventSeq": 170,
+                  "status": "skipped",
+                  "reason": "T1 passed; reviewer runs only on failure",
+                  "failureType": null,
+                  "rubricVersion": null,
+                  "rubricHash": null
+                }
+              ],
+              "knownCostUsd": null,
+              "costUnknown": true,
+              "roles": {
+                "main": "no-usage-recorded",
+                "heal": "recorded",
+                "judge": "no-usage-recorded",
+                "reviewer": "no-usage-recorded",
+                "classifier": "no-usage-recorded"
+              }
+            },
+            "target": "bookstack",
+            "targetRevision": null,
+            "commit": null,
+            "parameters": {
+              "runtime": "pi",
+              "modelAccess": "env",
+              "placement": "local-host",
+              "agentAt": "host",
+              "headed": false,
+              "level": null,
+              "device": null,
+              "persona": null,
+              "replay": "enabled"
+            },
+            "parameterFingerprint": "cee1c532ce890e2cfd5afa3fac01a0ac414dcf0bb8f42bc383b1305f02b4b7c7",
+            "environmentFingerprint": "a0d18217f7913ec9049a2ab5c371f25cb1c246e62b422025f57f3d980685caee",
+            "rawVerdict": "passed",
+            "rawReason": null,
+            "covers": [],
+            "risk": null,
+            "owner": null,
+            "acceptanceSuite": null,
+            "ci": {
+              "pipeline": null,
+              "task": null,
+              "runId": null,
+              "runUrl": null
+            },
+            "build": {
+              "id": null,
+              "url": null
+            },
+            "correlation": {
+              "trace_id": null,
+              "span_id": null,
+              "request_id": null
+            },
+            "productPr": null,
+            "qa": {
+              "issue": null,
+              "pr": null
+            },
+            "defects": [],
+            "findings": [],
+            "engineResult": {
+              "verdict": "passed",
+              "reason": null,
+              "finishedAt": 1797882325022
+            },
+            "errorReason": null,
+            "outcome": "passed",
+            "startedAt": 1797882237302,
+            "queuedAt": null,
+            "finishedAt": 1797882325022,
+            "durationMs": 87720,
+            "attempt": 1,
+            "missingPredecessor": null
+          }
+        },
+        "name": "bookstack.update_book-yaml",
+        "testId": "case:6b0d6c3e-4f1c-4a57-9a53-0f7c1f2b9d10:bookstack.update_book-yaml",
+        "executionId": "execution:run_d8981981-b963-4fd1-bf04-11a5b6d61f04",
+        "rawStatus": "passed"
+      }
+    ]
+  }
+}

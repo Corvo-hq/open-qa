@@ -1,0 +1,32 @@
+{
+  "reportFormat": "CTRF",
+  "specVersion": "0.3.0",
+  "results": {
+    "tool": {
+      "name": "browser-use",
+      "version": "1.0.12"
+    },
+    "summary": {
+      "tests": 1,
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "pending": 0,
+      "other": 0,
+      "start": 1797887003004,
+      "stop": 1797887158824
+    },
+    "tests": [
+      {
+        "name": "Update Book",
+        "status": "passed",
+        "duration": 155820,
+        "message": "All 8 steps passed. The Books listing opened; the book named 'Book' opened; its Edit form contained 'Book'; Name and Description were replaced with 'Updated Book' and 'Updated Book Description'; scrolling revealed visible 'Cancel' and enabled 'Save Book' controls; saving redirected to /books/updated-book with document title 'Updated Book | BookStack' and a 'Book successfully updated' message. Returning to Books showed the expected three-book list: Book1 and Book2 unchanged, and the original book now listed as 'Updated Book' with 'Updated Book Description'.",
+        "extra": {
+          "agentStatus": "completed",
+          "steps": 22
+        }
+      }
+    ]
+  }
+}

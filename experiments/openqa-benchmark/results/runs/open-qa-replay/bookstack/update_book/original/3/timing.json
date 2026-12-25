@@ -1,0 +1,66 @@
+{
+  "startedAt": "2026-12-21T20:01:00.399Z",
+  "finishedAt": "2026-12-21T20:02:25.834Z",
+  "wallMs": 85435,
+  "runId": "run_886a7244-b66d-4597-b85e-424ab353193d",
+  "failedStep": 5,
+  "sha": "115c428bf499bdac5fc87ded1df6ba4266b48d33",
+  "runtime": "pi",
+  "retries": 0,
+  "tier": "T1",
+  "judge": false,
+  "viewport": [
+    1280,
+    720
+  ],
+  "flow": "update_book.flow.yaml",
+  "verdict": "error",
+  "replayCounts": {
+    "replayAttempted": [
+      "s1",
+      "s2",
+      "s3",
+      "s4",
+      "s5"
+    ],
+    "replayed": [
+      "s1",
+      "s2",
+      "s3",
+      "s4"
+    ],
+    "agentExecuted": [
+      "s5"
+    ],
+    "fallbackAfterAttempt": [
+      "s5"
+    ],
+    "validationOrLookupFallback": [],
+    "warnings": [
+      {
+        "step": "s5",
+        "reason": "Replay stopped at command index 0 (zero-based); 0 of 3 commands completed successfully. Failure: Replay cache failed safety validation"
+      }
+    ],
+    "coverage": "partial"
+  },
+  "classifier": "agent",
+  "classifierSource": "rule",
+  "reviewer": [
+    {
+      "status": "incomplete",
+      "reason": "Reviewer call interrupted or timed out"
+    }
+  ],
+  "heals": [
+    {
+      "step": "s5",
+      "outcome": "failed",
+      "cache": "unavailable",
+      "mode": "review"
+    }
+  ],
+  "flowSha": "00dbfe40a3190fe3997d761689d387a74b45325d",
+  "flowFileSha256": "c78143b5391b94cd62291575eb13f1acf5bcd4e79e299cc0aedce26162a2dc44",
+  "harnessSha": "d2513219126d04a7ded37258d19bed3a9de37636"
+}

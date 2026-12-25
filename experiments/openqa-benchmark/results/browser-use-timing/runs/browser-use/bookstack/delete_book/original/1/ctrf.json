@@ -1,0 +1,32 @@
+{
+  "reportFormat": "CTRF",
+  "specVersion": "0.3.0",
+  "results": {
+    "tool": {
+      "name": "browser-use",
+      "version": "1.0.12"
+    },
+    "summary": {
+      "tests": 1,
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "pending": 0,
+      "other": 0,
+      "start": 1797886758955,
+      "stop": 1797886838080
+    },
+    "tests": [
+      {
+        "name": "Delete Book",
+        "status": "passed",
+        "duration": 79125,
+        "message": "All steps passed. Books listing appeared; Book2 detail page showed title Book2; Delete opened the confirmation page; Confirm returned to the books list. Before: ['Book', 'Book1', 'Book2']; after: ['Book', 'Book1']; after plus exactly Book2 equals before.",
+        "extra": {
+          "agentStatus": "completed",
+          "steps": 11
+        }
+      }
+    ]
+  }
+}

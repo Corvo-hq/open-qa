@@ -1,0 +1,32 @@
+{
+  "reportFormat": "CTRF",
+  "specVersion": "0.3.0",
+  "results": {
+    "tool": {
+      "name": "browser-use",
+      "version": "1.0.12"
+    },
+    "summary": {
+      "tests": 1,
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "pending": 0,
+      "other": 0,
+      "start": 1797886844501,
+      "stop": 1797886943968
+    },
+    "tests": [
+      {
+        "name": "Search",
+        "status": "passed",
+        "duration": 99467,
+        "message": "All steps passed. Step 1 opened Search Results (14 results) with an 'Update Search' button. Step 2 opened the Books listing at /books. Step 3 opened Book2 and showed Chapter 1, Chapter 2, and Page 1, exactly matching the Book2 chapters and page in the preceding search results.",
+        "extra": {
+          "agentStatus": "completed",
+          "steps": 9
+        }
+      }
+    ]
+  }
+}

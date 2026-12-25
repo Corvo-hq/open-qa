@@ -1,0 +1,67 @@
+{
+  "reportFormat": "CTRF",
+  "specVersion": "0.3.0",
+  "reportId": "7830df80-a5c6-4900-8c73-88a8877bf428",
+  "timestamp": "2026-12-21T20:17:23.908Z",
+  "generatedBy": "playwright-ctrf-json-reporter",
+  "results": {
+    "tool": {
+      "name": "playwright",
+      "version": "1.66.1"
+    },
+    "summary": {
+      "tests": 1,
+      "passed": 1,
+      "failed": 0,
+      "pending": 0,
+      "skipped": 0,
+      "other": 0,
+      "start": 1797884243961,
+      "stop": 1797884245012,
+      "duration": 1051,
+      "suites": 1
+    },
+    "tests": [
+      {
+        "testId": "82cb469f1206a66e5829-45df41a33b60360289ad",
+        "executionId": "54df1d3f-8e0b-4306-baec-566473defc42",
+        "attemptId": "ff982f4f-b0c1-400f-8e89-b35a49c9a3e3",
+        "name": "Settings",
+        "status": "passed",
+        "duration": 782,
+        "start": 1797884244164,
+        "stop": 1797884244946,
+        "rawStatus": "passed",
+        "tags": [],
+        "type": "e2e",
+        "filePath": "<workdir>",
+        "retries": 0,
+        "threadId": "worker-0",
+        "flaky": false,
+        "steps": [
+          {
+            "name": "1. From the dashboard click 'Settings' in navigation",
+            "status": "passed"
+          },
+          {
+            "name": "2. Click on 'Customization' in sidebar",
+            "status": "passed"
+          },
+          {
+            "name": "3. Click on 'Registration' in sidebar",
+            "status": "passed"
+          },
+          {
+            "name": "4. Click on 'Sorting' in sidebar",
+            "status": "passed"
+          }
+        ],
+        "suite": [
+          "playwright/bookstack/settings.spec.ts"
+        ],
+        "stdout": [],
+        "stderr": []
+      }
+    ]
+  }
+}

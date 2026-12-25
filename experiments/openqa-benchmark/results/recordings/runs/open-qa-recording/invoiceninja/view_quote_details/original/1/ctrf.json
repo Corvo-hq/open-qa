@@ -1,0 +1,208 @@
+{
+  "reportFormat": "CTRF",
+  "specVersion": "0.3.0",
+  "runId": "run_8fadc630-6b0a-47d9-9b91-2f40cbe981d8",
+  "extra": {
+    "openQa": {
+      "schemaVersion": 2,
+      "trials": [],
+      "quarantine": [],
+      "acceptance": []
+    }
+  },
+  "results": {
+    "tool": {
+      "name": "open-qa"
+    },
+    "summary": {
+      "tests": 1,
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "pending": 0,
+      "other": 0,
+      "flaky": 0,
+      "start": 1797880912274,
+      "stop": 1797880940971,
+      "extra": {
+        "openQa": {
+          "uniqueCases": 1,
+          "unidentifiedExecutions": 0
+        }
+      }
+    },
+    "tests": [
+      {
+        "attemptId": "run_8fadc630-6b0a-47d9-9b91-2f40cbe981d8",
+        "status": "passed",
+        "start": 1797880912274,
+        "stop": 1797880940971,
+        "duration": 28697,
+        "extra": {
+          "openQa": {
+            "traceStatus": "recorded",
+            "projectId": "6b0d6c3e-4f1c-4a57-9a53-0f7c1f2b9d10",
+            "caseId": "case:6b0d6c3e-4f1c-4a57-9a53-0f7c1f2b9d10:invoiceninja.view_quote_details-yaml",
+            "caseRevision": "2dbaafa630f198847cc99d0e3ed4c915b80d555126aa6b26dcf75e10e33d286b",
+            "retryOf": null,
+            "batchId": "batch_a83b4485-9775-4946-98fc-eb4c462f44ec",
+            "trial": null,
+            "quarantined": null,
+            "attemptAudit": {
+              "schemaVersion": 1,
+              "environment": {
+                "image": {
+                  "template": null,
+                  "digest": null
+                },
+                "runtime": null,
+                "views": [
+                  {
+                    "view": "web",
+                    "browser": "Chromium 156.0.8078.4",
+                    "viewport": {
+                      "width": 1280,
+                      "height": 720
+                    },
+                    "device": "desktop"
+                  }
+                ]
+              },
+              "usage": [
+                {
+                  "role": "main",
+                  "actor": "tester",
+                  "step": "s1",
+                  "billing": "metered",
+                  "inputTokens": 12570,
+                  "outputTokens": 393,
+                  "cacheReadTokens": 21312,
+                  "cacheWriteTokens": 0,
+                  "costUnknown": true,
+                  "model": {
+                    "provider": "qa",
+                    "model": "Kimi-K3.1-Pro",
+                    "promptVersion": "agent-brief-v1",
+                    "promptHash": "1de163a5488c2ccd77164abaa7a05ead3c88c51a9959420bd0e24a04890c8ad5",
+                    "parameters": {
+                      "thinking": "off",
+                      "level": "hybrid"
+                    },
+                    "seed": "unsupported",
+                    "billingVersion": null
+                  },
+                  "costUnknownReason": "unpriced"
+                },
+                {
+                  "role": "main",
+                  "actor": "tester",
+                  "step": "s2",
+                  "billing": "metered",
+                  "inputTokens": 40201,
+                  "outputTokens": 511,
+                  "cacheReadTokens": 36864,
+                  "cacheWriteTokens": 0,
+                  "costUnknown": true,
+                  "model": {
+                    "provider": "qa",
+                    "model": "Kimi-K3.1-Pro",
+                    "promptVersion": "agent-brief-v1",
+                    "promptHash": "1de163a5488c2ccd77164abaa7a05ead3c88c51a9959420bd0e24a04890c8ad5",
+                    "parameters": {
+                      "thinking": "off",
+                      "level": "hybrid"
+                    },
+                    "seed": "unsupported",
+                    "billingVersion": null
+                  },
+                  "costUnknownReason": "unpriced"
+                }
+              ],
+              "judges": [],
+              "reviewer": [
+                {
+                  "eventSeq": 154,
+                  "status": "skipped",
+                  "reason": "T1 passed; reviewer runs only on failure",
+                  "failureType": null,
+                  "rubricVersion": null,
+                  "rubricHash": null
+                }
+              ],
+              "knownCostUsd": null,
+              "costUnknown": true,
+              "roles": {
+                "main": "recorded",
+                "heal": "no-usage-recorded",
+                "judge": "no-usage-recorded",
+                "reviewer": "no-usage-recorded",
+                "classifier": "no-usage-recorded"
+              }
+            },
+            "target": "invoiceninja",
+            "targetRevision": null,
+            "commit": null,
+            "parameters": {
+              "runtime": "pi",
+              "modelAccess": "env",
+              "placement": "local-host",
+              "agentAt": "host",
+              "headed": false,
+              "level": null,
+              "device": null,
+              "persona": null,
+              "replay": "off"
+            },
+            "parameterFingerprint": "a9a819251dc807dde72644481119afe3feec6727b3899176c99a0ed77499dd14",
+            "environmentFingerprint": "5703f019d788233d848b65ff4da7694c8238dccd1512f5a972e79cd4fcd6d7c3",
+            "rawVerdict": "passed",
+            "rawReason": null,
+            "covers": [],
+            "risk": null,
+            "owner": null,
+            "acceptanceSuite": null,
+            "ci": {
+              "pipeline": null,
+              "task": null,
+              "runId": null,
+              "runUrl": null
+            },
+            "build": {
+              "id": null,
+              "url": null
+            },
+            "correlation": {
+              "trace_id": null,
+              "span_id": null,
+              "request_id": null
+            },
+            "productPr": null,
+            "qa": {
+              "issue": null,
+              "pr": null
+            },
+            "defects": [],
+            "findings": [],
+            "engineResult": {
+              "verdict": "passed",
+              "reason": null,
+              "finishedAt": 1797880940971
+            },
+            "errorReason": null,
+            "outcome": "passed",
+            "startedAt": 1797880912274,
+            "queuedAt": null,
+            "finishedAt": 1797880940971,
+            "durationMs": 28697,
+            "attempt": 1,
+            "missingPredecessor": null
+          }
+        },
+        "name": "invoiceninja.view_quote_details-yaml",
+        "testId": "case:6b0d6c3e-4f1c-4a57-9a53-0f7c1f2b9d10:invoiceninja.view_quote_details-yaml",
+        "executionId": "execution:run_8fadc630-6b0a-47d9-9b91-2f40cbe981d8",
+        "rawStatus": "passed"
+      }
+    ]
+  }
+}

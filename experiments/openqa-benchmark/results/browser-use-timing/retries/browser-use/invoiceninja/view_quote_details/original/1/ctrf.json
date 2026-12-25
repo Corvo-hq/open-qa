@@ -1,0 +1,32 @@
+{
+  "reportFormat": "CTRF",
+  "specVersion": "0.3.0",
+  "results": {
+    "tool": {
+      "name": "browser-use",
+      "version": "1.0.12"
+    },
+    "summary": {
+      "tests": 1,
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "pending": 0,
+      "other": 0,
+      "start": 1797887007736,
+      "stop": 1797887056229
+    },
+    "tests": [
+      {
+        "name": "View Quote Details",
+        "status": "passed",
+        "duration": 48493,
+        "message": "Step 1 passed: clicking Quotes in the sidebar opened /quotes and displayed a quotes table (3 quotes), including quote 123456. Step 2 passed: clicking 123456 opened its quote details; all 10 product line totals matched unit cost × quantity, and their sum was $720,000.00, matching the displayed Subtotal of $720,000.00.",
+        "extra": {
+          "agentStatus": "completed",
+          "steps": 7
+        }
+      }
+    ]
+  }
+}

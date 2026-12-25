@@ -1,0 +1,140 @@
+{
+  "startedAt": "2026-12-21T19:37:37.207Z",
+  "finishedAt": "2026-12-21T19:39:07.782Z",
+  "wallMs": 90575,
+  "runId": "run_95d2beff-9cdf-4667-a903-285361e65c52",
+  "failedStep": 4,
+  "sha": "115c428bf499bdac5fc87ded1df6ba4266b48d33",
+  "runtime": "pi",
+  "retries": 0,
+  "tier": "T1",
+  "judge": false,
+  "viewport": [
+    1280,
+    720
+  ],
+  "flow": "settings.flow.yaml",
+  "verdict": "failed",
+  "replayCounts": {
+    "replayAttempted": [
+      "s1",
+      "s2",
+      "s3",
+      "s4"
+    ],
+    "replayed": [
+      "s1",
+      "s2",
+      "s3"
+    ],
+    "agentExecuted": [
+      "s4"
+    ],
+    "fallbackAfterAttempt": [
+      "s4"
+    ],
+    "validationOrLookupFallback": [],
+    "warnings": [
+      {
+        "step": "s4",
+        "reason": "Replay stopped at command index 1 (zero-based); 1 of 1 commands completed successfully (indices 0 through 0). Failure: Replay postcondition failed"
+      }
+    ],
+    "coverage": "partial"
+  },
+  "classifier": null,
+  "classifierSource": "fallback",
+  "reviewer": [
+    {
+      "status": "completed",
+      "reason": "Steps s1-s3 completed their requested navigation and the final observations show the required controls or headings. In s4, the actor correctly opened Sorting and waited through repeated visibility checks; the Sorting heading appeared, but the stable page and accessibility snapshot contained no Create Sort Rule link. This is a product-result evidence failure rather than an agent action or waiting failure. No separate scope or usability findings were identified."
+    }
+  ],
+  "heals": [
+    {
+      "step": "s4",
+      "outcome": "failed",
+      "cache": "unavailable",
+      "mode": "review"
+    }
+  ],
+  "flowSha": "00dbfe40a3190fe3997d761689d387a74b45325d",
+  "flowFileSha256": "e58f5e6e6161a99b3c53ebb3b49afc8b65291a09954f7b4b6f38d6ade7b95a84",
+  "harnessSha": "d2513219126d04a7ded37258d19bed3a9de37636",
+  "tool": "open-qa-replay",
+  "scenario": "bookstack/settings",
+  "variant": "mutant",
+  "rep": 1,
+  "lane": "bookstack-0",
+  "expected": "fail",
+  "observed": "fail",
+  "bugStep": 4,
+  "exitCode": 1,
+  "loadAverage": {
+    "start": {
+      "oneMinute": 3.12,
+      "fiveMinutes": 3.12,
+      "fifteenMinutes": 3.82,
+      "availableMiB": 11209.4609375,
+      "swapInPages": 689804
+    },
+    "finish": {
+      "oneMinute": 3.53,
+      "fiveMinutes": 3.19,
+      "fifteenMinutes": 3.77,
+      "availableMiB": 11449.50390625,
+      "swapInPages": 689854
+    }
+  },
+  "swapInPagesDuringRun": 50,
+  "model": "Kimi-K3.1-Pro",
+  "usage": {
+    "input": 34696,
+    "cache_read": 12096,
+    "output": 4070,
+    "modelCalls": 5,
+    "roles": {
+      "main": {
+        "wallMs": 11621.177462999998,
+        "modelCalls": 4
+      },
+      "reviewer": {
+        "wallMs": 51010.151145,
+        "modelCalls": 1,
+        "independentCalls": 1,
+        "independentCallDurationsMs": [
+          51010.151145
+        ],
+        "uncachedInput": 18552,
+        "cachedInput": 0,
+        "output": 3612,
+        "runtimeUsageEventCount": 1
+      },
+      "heal": {
+        "wallMs": 0,
+        "modelCalls": 0,
+        "uncachedInput": 4048,
+        "cachedInput": 12096,
+        "output": 458
+      }
+    },
+    "costUsd": 0.0883192
+  },
+  "toFailedTypedCheckMs": 14145,
+  "fullRunMs": 90575,
+  "reviewerInterruptedOrTimedOut": 0,
+  "reviewerIncompleteMs": 0,
+  "missingUsageEvents": 0,
+  "timeAfterFailedCheckMs": 76430,
+  "reviewVerdicts": [
+    {
+      "original": "failed",
+      "final": "failed",
+      "status": "completed"
+    }
+  ],
+  "observedModel429": false,
+  "observedTimeout": false,
+  "concurrentAtStart": 1,
+  "concurrentPeak": 1
+}

@@ -1,0 +1,4 @@
+{
+  "truth": "product-bug",
+  "evidence": "The full recorded DOM snapshot contains the Sorting heading but no link or button named Create Sort Rule. The s4 assertion for that control failed."
+}

@@ -1,0 +1,158 @@
+{
+  "startedAt": "2026-12-21T20:07:02.283Z",
+  "finishedAt": "2026-12-21T20:08:26.500Z",
+  "wallMs": 84217,
+  "runId": "run_a627bbc4-cde4-438f-b319-b551f31e1f30",
+  "failedStep": null,
+  "sha": "115c428bf499bdac5fc87ded1df6ba4266b48d33",
+  "runtime": "pi",
+  "retries": 0,
+  "tier": "T1",
+  "judge": false,
+  "viewport": [
+    1280,
+    720
+  ],
+  "flow": "create_book.flow.yaml",
+  "verdict": "passed",
+  "replayCounts": {
+    "replayAttempted": [
+      "s2",
+      "s3",
+      "s4",
+      "s5",
+      "s6",
+      "s7"
+    ],
+    "replayed": [
+      "s2",
+      "s3",
+      "s6"
+    ],
+    "agentExecuted": [
+      "s1",
+      "s4",
+      "s5",
+      "s7"
+    ],
+    "fallbackAfterAttempt": [
+      "s4",
+      "s5",
+      "s7"
+    ],
+    "validationOrLookupFallback": [],
+    "warnings": [
+      {
+        "step": "s4",
+        "reason": "Replay stopped at command index 0 (zero-based); 0 of 1 commands completed successfully. Failure: Browser action timed out"
+      },
+      {
+        "step": "s5",
+        "reason": "Replay stopped at command index 0 (zero-based); 0 of 1 commands completed successfully. Failure: Browser action timed out"
+      },
+      {
+        "step": "s7",
+        "reason": "Replay stopped at command index 0 (zero-based); 0 of 1 commands completed successfully. Failure: Replay target changed or is ambiguous"
+      }
+    ],
+    "coverage": "partial"
+  },
+  "classifier": null,
+  "classifierSource": null,
+  "reviewer": [
+    {
+      "status": "skipped",
+      "reason": "T1 passed; reviewer runs only on failure"
+    }
+  ],
+  "heals": [
+    {
+      "step": "s4",
+      "outcome": "passed",
+      "cache": "unavailable",
+      "mode": "review"
+    },
+    {
+      "step": "s5",
+      "outcome": "passed",
+      "cache": "unavailable",
+      "mode": "review"
+    },
+    {
+      "step": "s7",
+      "outcome": "passed",
+      "cache": "pending",
+      "mode": "review"
+    }
+  ],
+  "flowSha": "00dbfe40a3190fe3997d761689d387a74b45325d",
+  "flowFileSha256": "759122a1cb7edb635583ccb6303083695c6807a7691773492863af59a2beffe6",
+  "harnessSha": "d2513219126d04a7ded37258d19bed3a9de37636",
+  "tool": "open-qa-replay",
+  "scenario": "bookstack/create_book",
+  "variant": "original",
+  "rep": 3,
+  "lane": "bookstack-0",
+  "expected": "pass",
+  "observed": "pass",
+  "bugStep": 7,
+  "exitCode": 0,
+  "loadAverage": {
+    "start": {
+      "oneMinute": 3.1,
+      "fiveMinutes": 3.3,
+      "fifteenMinutes": 3.5,
+      "availableMiB": 12846.8046875,
+      "swapInPages": 704585
+    },
+    "finish": {
+      "oneMinute": 2.35,
+      "fiveMinutes": 3.08,
+      "fifteenMinutes": 3.41,
+      "availableMiB": 12732.30859375,
+      "swapInPages": 708037
+    }
+  },
+  "swapInPagesDuringRun": 3452,
+  "model": "Kimi-K3.1-Pro",
+  "usage": {
+    "input": 186655,
+    "cache_read": 84096,
+    "output": 1919,
+    "modelCalls": 22,
+    "roles": {
+      "main": {
+        "wallMs": 63273.232143999994,
+        "modelCalls": 22,
+        "uncachedInput": 14489,
+        "cachedInput": 14720,
+        "output": 362
+      },
+      "heal": {
+        "wallMs": 0,
+        "modelCalls": 0,
+        "uncachedInput": 88070,
+        "cachedInput": 69376,
+        "output": 1557
+      }
+    },
+    "costUsd": 0.2411272
+  },
+  "toFailedTypedCheckMs": null,
+  "fullRunMs": 84217,
+  "reviewerInterruptedOrTimedOut": 0,
+  "reviewerIncompleteMs": null,
+  "missingUsageEvents": 0,
+  "timeAfterFailedCheckMs": null,
+  "reviewVerdicts": [
+    {
+      "original": "passed",
+      "final": "passed",
+      "status": "skipped"
+    }
+  ],
+  "observedModel429": false,
+  "observedTimeout": false,
+  "concurrentAtStart": 1,
+  "concurrentPeak": 1
+}

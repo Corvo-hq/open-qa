@@ -1,0 +1,86 @@
+{
+  "reportFormat": "CTRF",
+  "specVersion": "0.3.0",
+  "reportId": "b22d98ec-ba36-4690-812f-486aada90515",
+  "timestamp": "2026-12-21T20:24:43.074Z",
+  "generatedBy": "playwright-ctrf-json-reporter",
+  "results": {
+    "tool": {
+      "name": "playwright",
+      "version": "1.66.1"
+    },
+    "summary": {
+      "tests": 1,
+      "passed": 0,
+      "failed": 1,
+      "pending": 0,
+      "skipped": 0,
+      "other": 0,
+      "start": 1797884683089,
+      "stop": 1797884688955,
+      "duration": 5866,
+      "suites": 1
+    },
+    "tests": [
+      {
+        "testId": "c2361274f5d8a24c36f2-e9dbc94e7360f06cd27a",
+        "executionId": "23f00111-1620-46a0-b46e-f73da849b388",
+        "attemptId": "e94374a8-42fb-4b43-bb38-0565c0ec323c",
+        "name": "Update Book",
+        "status": "failed",
+        "duration": 5556,
+        "start": 1797884683284,
+        "stop": 1797884688840,
+        "message": "Error: expect(received).toEqual(expected) // deep equality\n\n- Expected  - 1\n+ Received  + 1\n\n@@ -7,8 +7,8 @@\n      \"description\": \"Description\",\n      \"title\": \"Book2\",\n    },\n    Object {\n      \"description\": \"Updated Book Description\",\n-     \"title\": \"Updated Book\",\n+     \"title\": \"Book2\",\n    },\n  ]\n\nCall Log:\n- Timeout 5000ms exceeded while waiting on the predicate",
+        "trace": "Error: expect(received).toEqual(expected) // deep equality\n\n- Expected  - 1\n+ Received  + 1\n\n@@ -7,8 +7,8 @@\n      \"description\": \"Description\",\n      \"title\": \"Book2\",\n    },\n    Object {\n      \"description\": \"Updated Book Description\",\n-     \"title\": \"Updated Book\",\n+     \"title\": \"Book2\",\n    },\n  ]\n\nCall Log:\n- Timeout 5000ms exceeded while waiting on the predicate\n    at <workdir>\n    at <workdir>",
+        "snippet": "  77 |       { title: \"Updated Book\", description: \"Updated Book Description\" },\n  78 |     ].sort(byTitle);\n> 79 |     await expect.poll(() => readBooks(page)).toEqual(expected);\n     |                                              ^\n  80 |   });\n  81 | });\n  82 |",
+        "rawStatus": "failed",
+        "tags": [],
+        "type": "e2e",
+        "filePath": "<workdir>",
+        "retries": 0,
+        "threadId": "worker-0",
+        "flaky": false,
+        "steps": [
+          {
+            "name": "1. From the dashboard click 'Books' link in navigation",
+            "status": "passed"
+          },
+          {
+            "name": "2. Click on book title 'Book'",
+            "status": "passed"
+          },
+          {
+            "name": "3. Click on 'Edit' link",
+            "status": "passed"
+          },
+          {
+            "name": "4. Replace Name field with 'Updated Book'",
+            "status": "passed"
+          },
+          {
+            "name": "5. Replace Description field with 'Updated Book Description'",
+            "status": "passed"
+          },
+          {
+            "name": "6. Scroll the page down",
+            "status": "passed"
+          },
+          {
+            "name": "7. Click 'Save Book' button",
+            "status": "passed"
+          },
+          {
+            "name": "8. Click 'Books' link in navigation",
+            "status": "failed"
+          }
+        ],
+        "suite": [
+          "playwright/bookstack/update_book.spec.ts"
+        ],
+        "stdout": [],
+        "stderr": []
+      }
+    ]
+  }
+}

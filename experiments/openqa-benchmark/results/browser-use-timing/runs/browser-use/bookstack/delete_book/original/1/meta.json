@@ -1,0 +1,40 @@
+{
+  "tool": "browser-use",
+  "scenario": "bookstack/delete_book",
+  "variant": "original",
+  "rep": 1,
+  "lane": "bookstack-1",
+  "expected": "pass",
+  "observed": "pass",
+  "failedStep": null,
+  "bugStep": 4,
+  "exitCode": 0,
+  "loadAverage": {
+    "start": {
+      "oneMinute": 4.31,
+      "fiveMinutes": 3.99,
+      "fifteenMinutes": 3.8,
+      "availableMiB": 11338.24609375,
+      "swapInPages": 729915
+    },
+    "finish": {
+      "oneMinute": 3.1,
+      "fiveMinutes": 3.83,
+      "fifteenMinutes": 3.77,
+      "availableMiB": 12825.9765625,
+      "swapInPages": 730361
+    }
+  },
+  "swapInPagesDuringRun": 446,
+  "wallMs": 80494,
+  "finishedAt": "2026-12-21T21:00:38.233Z",
+  "model": "Kimi-K3.1-Pro",
+  "startedAt": "2026-12-21T20:59:17.739Z",
+  "usage": {
+    "input": 80323,
+    "output": 4689,
+    "cache_read": 50176,
+    "cache_write": 0,
+    "requests": 11
+  }
+}

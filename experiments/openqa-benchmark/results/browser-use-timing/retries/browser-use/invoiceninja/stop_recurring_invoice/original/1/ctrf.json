@@ -1,0 +1,32 @@
+{
+  "reportFormat": "CTRF",
+  "specVersion": "0.3.0",
+  "results": {
+    "tool": {
+      "name": "browser-use",
+      "version": "1.0.12"
+    },
+    "summary": {
+      "tests": 1,
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "pending": 0,
+      "other": 0,
+      "start": 1797887066618,
+      "stop": 1797887122818
+    },
+    "tests": [
+      {
+        "name": "Stop Recurring Invoice",
+        "status": "passed",
+        "duration": 56200,
+        "message": "All 5 steps passed: the recurring invoices table loaded; invoice 123456 was selected and enabled Actions; the Actions menu showed Stop; stopping it changed its status to Paused with a success message; and the dashboard's Upcoming Recurring Invoices panel showed 'No records found'.",
+        "extra": {
+          "agentStatus": "completed",
+          "steps": 9
+        }
+      }
+    ]
+  }
+}

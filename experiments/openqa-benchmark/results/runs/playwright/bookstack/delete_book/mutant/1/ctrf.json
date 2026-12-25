@@ -1,0 +1,70 @@
+{
+  "reportFormat": "CTRF",
+  "specVersion": "0.3.0",
+  "reportId": "397bd7e4-1cf5-466d-a506-dd6610cadf1b",
+  "timestamp": "2026-12-21T20:16:23.589Z",
+  "generatedBy": "playwright-ctrf-json-reporter",
+  "results": {
+    "tool": {
+      "name": "playwright",
+      "version": "1.66.1"
+    },
+    "summary": {
+      "tests": 1,
+      "passed": 0,
+      "failed": 1,
+      "pending": 0,
+      "skipped": 0,
+      "other": 0,
+      "start": 1797884183604,
+      "stop": 1797884189783,
+      "duration": 6179,
+      "suites": 1
+    },
+    "tests": [
+      {
+        "testId": "1d434366007534391885-1fe0158dc25b8bc334a9",
+        "executionId": "3a3e338c-0ebe-473e-809a-25d630f618ed",
+        "attemptId": "a0e1b97a-49fd-45aa-94a0-160f24faaedc",
+        "name": "Delete Book",
+        "status": "failed",
+        "duration": 5869,
+        "start": 1797884183803,
+        "stop": 1797884189672,
+        "message": "Error: expect(received).toEqual(expected) // deep equality\n\n- Expected  - 0\n+ Received  + 1\n\n  Array [\n    \"Book\",\n+   \"Book\",\n    \"Book1\",\n    \"Book2\",\n  ]\n\nCall Log:\n- Timeout 5000ms exceeded while waiting on the predicate",
+        "trace": "Error: expect(received).toEqual(expected) // deep equality\n\n- Expected  - 0\n+ Received  + 1\n\n  Array [\n    \"Book\",\n+   \"Book\",\n    \"Book1\",\n    \"Book2\",\n  ]\n\nCall Log:\n- Timeout 5000ms exceeded while waiting on the predicate\n    at <workdir>\n    at <workdir>",
+        "snippet": "  33 |     await expect(page.getByRole(\"main\").getByRole(\"heading\", { level: 1 })).toHaveText(\"Books\");\n  34 |     // before == after + exactly the deleted book (titles only)\n> 35 |     await expect.poll(async () => [...(await readTitles(page)), \"Book2\"].sort()).toEqual(before);\n     |                                                                                  ^\n  36 |   });\n  37 | });\n  38 |",
+        "rawStatus": "failed",
+        "tags": [],
+        "type": "e2e",
+        "filePath": "<workdir>",
+        "retries": 0,
+        "threadId": "worker-0",
+        "flaky": false,
+        "steps": [
+          {
+            "name": "1. From the dashboard click 'Books' link in navigation",
+            "status": "passed"
+          },
+          {
+            "name": "2. Click on book title 'Book2'",
+            "status": "passed"
+          },
+          {
+            "name": "3. Click on 'Delete''",
+            "status": "passed"
+          },
+          {
+            "name": "4. Click on 'Confirm''",
+            "status": "failed"
+          }
+        ],
+        "suite": [
+          "playwright/bookstack/delete_book.spec.ts"
+        ],
+        "stdout": [],
+        "stderr": []
+      }
+    ]
+  }
+}

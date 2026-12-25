@@ -1,0 +1,48 @@
+{
+  "startedAt": "2026-12-21T20:49:02.797Z",
+  "finishedAt": "2026-12-21T20:52:40.538Z",
+  "wallMs": 217741,
+  "runId": "run_e0042a47-7918-4cca-a4c7-5d1ce17a7ca1",
+  "failedStep": 1,
+  "sha": "115c428bf499bdac5fc87ded1df6ba4266b48d33",
+  "runtime": "pi",
+  "retries": 0,
+  "tier": "T1",
+  "judge": false,
+  "viewport": [
+    1280,
+    720
+  ],
+  "flow": "view_products.flow.ts",
+  "verdict": "failed",
+  "replayCounts": {
+    "replayAttempted": [],
+    "replayed": [],
+    "agentExecuted": [
+      "step-1"
+    ],
+    "fallbackAfterAttempt": [],
+    "validationOrLookupFallback": [],
+    "warnings": []
+  },
+  "classifier": "agent",
+  "classifierSource": "rule",
+  "reviewer": [
+    {
+      "status": "incomplete",
+      "reason": "Reviewer call interrupted or timed out"
+    },
+    {
+      "status": "incomplete",
+      "reason": "Reviewer call interrupted or timed out"
+    },
+    {
+      "status": "incomplete",
+      "reason": "Reviewer call interrupted or timed out"
+    }
+  ],
+  "heals": [],
+  "flowSha": "1ce6f4b0f2f1c7e47a62a5a4572640070b314074",
+  "flowFileSha256": "997430f1e13062033d761a2602392b26793bd07700d3c24443fcf7fcf45f413e",
+  "harnessSha": "d2513219126d04a7ded37258d19bed3a9de37636"
+}

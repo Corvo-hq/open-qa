@@ -1,0 +1,55 @@
+{
+  "reportFormat": "CTRF",
+  "specVersion": "0.3.0",
+  "reportId": "8e792262-6700-4319-b7dd-37f9f2e49ab2",
+  "timestamp": "2026-12-21T20:28:29.297Z",
+  "generatedBy": "playwright-ctrf-json-reporter",
+  "results": {
+    "tool": {
+      "name": "playwright",
+      "version": "1.66.1"
+    },
+    "summary": {
+      "tests": 1,
+      "passed": 1,
+      "failed": 0,
+      "pending": 0,
+      "skipped": 0,
+      "other": 0,
+      "start": 1797884909312,
+      "stop": 1797884911248,
+      "duration": 1936,
+      "suites": 1
+    },
+    "tests": [
+      {
+        "testId": "ddaab5b1aca8d2eb68b4-82f589674a530ec1e922",
+        "executionId": "7d9e636a-aaf9-405d-88aa-b902ccfa6d1c",
+        "attemptId": "ccc40bee-4dd4-4f0a-a8a9-3de9b4acd34f",
+        "name": "View Products",
+        "status": "passed",
+        "duration": 1645,
+        "start": 1797884909522,
+        "stop": 1797884911167,
+        "rawStatus": "passed",
+        "tags": [],
+        "type": "e2e",
+        "filePath": "<workdir>",
+        "retries": 0,
+        "threadId": "worker-0",
+        "flaky": false,
+        "steps": [
+          {
+            "name": "1. Click 'Products' in the sidebar",
+            "status": "passed"
+          }
+        ],
+        "suite": [
+          "playwright/invoiceninja/view_products.spec.ts"
+        ],
+        "stdout": [],
+        "stderr": []
+      }
+    ]
+  }
+}

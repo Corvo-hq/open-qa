@@ -1,0 +1,59 @@
+{
+  "reportFormat": "CTRF",
+  "specVersion": "0.3.0",
+  "reportId": "282f9477-9f45-4b14-ae65-3dedc40cc062",
+  "timestamp": "2026-12-21T20:23:05.220Z",
+  "generatedBy": "playwright-ctrf-json-reporter",
+  "results": {
+    "tool": {
+      "name": "playwright",
+      "version": "1.66.1"
+    },
+    "summary": {
+      "tests": 1,
+      "passed": 1,
+      "failed": 0,
+      "pending": 0,
+      "skipped": 0,
+      "other": 0,
+      "start": 1797884585235,
+      "stop": 1797884587414,
+      "duration": 2179,
+      "suites": 1
+    },
+    "tests": [
+      {
+        "testId": "760a81f0310247353dcb-91daf8f87bda7d9c3986",
+        "executionId": "2121ae66-174a-4046-a4ea-3f0c6d68c39f",
+        "attemptId": "52afd903-cca8-4681-95c1-16a1ade19a7d",
+        "name": "View Invoice Details",
+        "status": "passed",
+        "duration": 1903,
+        "start": 1797884585435,
+        "stop": 1797884587338,
+        "rawStatus": "passed",
+        "tags": [],
+        "type": "e2e",
+        "filePath": "<workdir>",
+        "retries": 0,
+        "threadId": "worker-0",
+        "flaky": false,
+        "steps": [
+          {
+            "name": "1. From the dashboard click 'Invoices' in the sidebar",
+            "status": "passed"
+          },
+          {
+            "name": "2. Click the invoice number '123456'",
+            "status": "passed"
+          }
+        ],
+        "suite": [
+          "playwright/invoiceninja/view_invoice_details.spec.ts"
+        ],
+        "stdout": [],
+        "stderr": []
+      }
+    ]
+  }
+}

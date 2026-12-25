@@ -1,0 +1,4 @@
+{
+  "truth": "product-bug",
+  "evidence": "Round 2 recorded DOM 000009.ndjson.gz independently matches the reviewed defect and same failed requirement as round 1. Reference evidence: The recorded quote view shows the injected $730,000.00 subtotal. The failed s2 check compares the product lines with that subtotal; the independent proof confirms a $720,000.00 sum."
+}

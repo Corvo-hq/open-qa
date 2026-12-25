@@ -1,0 +1,91 @@
+{
+  "startedAt": "2026-12-21T19:31:40.349Z",
+  "finishedAt": "2026-12-21T19:33:00.998Z",
+  "wallMs": 80649,
+  "runId": "run_67459ec0-d11b-4968-a6fa-4ba0e06bd2fc",
+  "failedStep": null,
+  "sha": "115c428bf499bdac5fc87ded1df6ba4266b48d33",
+  "runtime": "pi",
+  "retries": 0,
+  "tier": "T1",
+  "judge": false,
+  "viewport": [
+    1280,
+    720
+  ],
+  "flow": "create_book.flow.yaml",
+  "verdict": "passed",
+  "replayCounts": {
+    "replayAttempted": [
+      "s2",
+      "s3",
+      "s4",
+      "s5",
+      "s6",
+      "s7"
+    ],
+    "replayed": [
+      "s2",
+      "s3",
+      "s6"
+    ],
+    "agentExecuted": [
+      "s1",
+      "s4",
+      "s5",
+      "s7"
+    ],
+    "fallbackAfterAttempt": [
+      "s4",
+      "s5",
+      "s7"
+    ],
+    "validationOrLookupFallback": [],
+    "warnings": [
+      {
+        "step": "s4",
+        "reason": "Replay stopped at command index 0 (zero-based); 0 of 1 commands completed successfully. Failure: Browser action timed out"
+      },
+      {
+        "step": "s5",
+        "reason": "Replay stopped at command index 0 (zero-based); 0 of 1 commands completed successfully. Failure: Browser action timed out"
+      },
+      {
+        "step": "s7",
+        "reason": "Replay stopped at command index 0 (zero-based); 0 of 1 commands completed successfully. Failure: Replay target changed or is ambiguous"
+      }
+    ],
+    "coverage": "partial"
+  },
+  "classifier": null,
+  "classifierSource": null,
+  "reviewer": [
+    {
+      "status": "skipped",
+      "reason": "T1 passed; reviewer runs only on failure"
+    }
+  ],
+  "heals": [
+    {
+      "step": "s4",
+      "outcome": "passed",
+      "cache": "unavailable",
+      "mode": "review"
+    },
+    {
+      "step": "s5",
+      "outcome": "passed",
+      "cache": "unavailable",
+      "mode": "review"
+    },
+    {
+      "step": "s7",
+      "outcome": "passed",
+      "cache": "pending",
+      "mode": "review"
+    }
+  ],
+  "flowSha": "00dbfe40a3190fe3997d761689d387a74b45325d",
+  "flowFileSha256": "759122a1cb7edb635583ccb6303083695c6807a7691773492863af59a2beffe6",
+  "harnessSha": "d2513219126d04a7ded37258d19bed3a9de37636"
+}

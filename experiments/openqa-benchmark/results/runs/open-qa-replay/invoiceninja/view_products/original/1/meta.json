@@ -1,0 +1,95 @@
+{
+  "startedAt": "2026-12-21T19:29:23.856Z",
+  "finishedAt": "2026-12-21T19:29:29.928Z",
+  "wallMs": 6072,
+  "runId": "run_04476c69-8629-443f-9063-e4a79ae0b771",
+  "failedStep": null,
+  "sha": "115c428bf499bdac5fc87ded1df6ba4266b48d33",
+  "runtime": "pi",
+  "retries": 0,
+  "tier": "T1",
+  "judge": false,
+  "viewport": [
+    1280,
+    720
+  ],
+  "flow": "view_products.flow.yaml",
+  "verdict": "passed",
+  "replayCounts": {
+    "replayAttempted": [
+      "s1"
+    ],
+    "replayed": [
+      "s1"
+    ],
+    "agentExecuted": [],
+    "fallbackAfterAttempt": [],
+    "validationOrLookupFallback": [],
+    "warnings": [],
+    "coverage": "full"
+  },
+  "classifier": null,
+  "classifierSource": null,
+  "reviewer": [
+    {
+      "status": "skipped",
+      "reason": "T1 passed; reviewer runs only on failure"
+    }
+  ],
+  "heals": [],
+  "flowSha": "6d61c24654d7295e7dffeca1a8aebb9200a32bf6",
+  "flowFileSha256": "0323e9e645923ee033496a186951b31d00666f49634e4955d674e569c0cf6098",
+  "harnessSha": "d2513219126d04a7ded37258d19bed3a9de37636",
+  "tool": "open-qa-replay",
+  "scenario": "invoiceninja/view_products",
+  "variant": "original",
+  "rep": 1,
+  "lane": "invoiceninja-0",
+  "expected": "pass",
+  "observed": "pass",
+  "bugStep": 1,
+  "exitCode": 0,
+  "loadAverage": {
+    "start": {
+      "oneMinute": 3.05,
+      "fiveMinutes": 3.85,
+      "fifteenMinutes": 4.5,
+      "availableMiB": 10942.08984375,
+      "swapInPages": 689184
+    },
+    "finish": {
+      "oneMinute": 3.77,
+      "fiveMinutes": 3.99,
+      "fifteenMinutes": 4.54,
+      "availableMiB": 11063.328125,
+      "swapInPages": 689184
+    }
+  },
+  "swapInPagesDuringRun": 0,
+  "model": "Kimi-K3.1-Pro",
+  "usage": {
+    "input": 0,
+    "cache_read": 0,
+    "output": 0,
+    "modelCalls": 0,
+    "roles": {},
+    "costUsd": 0
+  },
+  "toFailedTypedCheckMs": null,
+  "fullRunMs": 6072,
+  "reviewerInterruptedOrTimedOut": 0,
+  "reviewerIncompleteMs": null,
+  "missingUsageEvents": 0,
+  "timeAfterFailedCheckMs": null,
+  "reviewVerdicts": [
+    {
+      "original": "passed",
+      "final": "passed",
+      "status": "skipped"
+    }
+  ],
+  "observedModel429": false,
+  "observedTimeout": false,
+  "concurrentAtStart": 2,
+  "concurrentPeak": 2
+}

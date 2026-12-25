@@ -1,0 +1,4 @@
+{
+  "truth": "env",
+  "evidence": "Model stream terminated at s6 after 33.0s, before a failed typed check."
+}

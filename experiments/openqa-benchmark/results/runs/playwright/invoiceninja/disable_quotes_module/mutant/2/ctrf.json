@@ -1,0 +1,78 @@
+{
+  "reportFormat": "CTRF",
+  "specVersion": "0.3.0",
+  "reportId": "2c5cd2f2-5621-4087-bae5-e84420382615",
+  "timestamp": "2026-12-21T20:22:42.052Z",
+  "generatedBy": "playwright-ctrf-json-reporter",
+  "results": {
+    "tool": {
+      "name": "playwright",
+      "version": "1.66.1"
+    },
+    "summary": {
+      "tests": 1,
+      "passed": 0,
+      "failed": 1,
+      "pending": 0,
+      "skipped": 0,
+      "other": 0,
+      "start": 1797884562067,
+      "stop": 1797884569520,
+      "duration": 7453,
+      "suites": 1
+    },
+    "tests": [
+      {
+        "testId": "de1e74db857326e727f5-6e1b7f61b263966e8684",
+        "executionId": "bd7bf367-bc65-4759-9480-9ec0b9c438a8",
+        "attemptId": "5974a90f-2353-47b5-a95e-d92743ef24cb",
+        "name": "Disable Quotes Module",
+        "status": "failed",
+        "duration": 7083,
+        "start": 1797884562267,
+        "stop": 1797884569350,
+        "message": "Error: expect(locator).toBeHidden() failed\n\nLocator:  getByRole('heading', { name: 'Upcoming Quotes' })\nExpected: hidden\nReceived: visible\nTimeout:  5000ms\n\nCall log:\n  - Expect \"toBeHidden\" getByRole('heading', { name: 'Upcoming Quotes' }) with timeout 5000ms\n  - waiting for getByRole('heading', { name: 'Upcoming Quotes' })\n    14 × locator resolved to <h3 class=\"leading-6 font-medium text-lg\">…</h3>\n       - unexpected value \"visible\"\n",
+        "trace": "Error: expect(locator).toBeHidden() failed\n\nLocator:  getByRole('heading', { name: 'Upcoming Quotes' })\nExpected: hidden\nReceived: visible\nTimeout:  5000ms\n\nCall log:\n  - Expect \"toBeHidden\" getByRole('heading', { name: 'Upcoming Quotes' }) with timeout 5000ms\n  - waiting for getByRole('heading', { name: 'Upcoming Quotes' })\n    14 × locator resolved to <h3 class=\"leading-6 font-medium text-lg\">…</h3>\n       - unexpected value \"visible\"\n\n    at <workdir>\n    at <workdir>",
+        "snippet": "  50 |     await expect(page.getByRole(\"heading\", { name: \"Upcoming Invoices\" })).toBeVisible();\n  51 |     await expect(page.getByRole(\"heading\", { name: \"Upcoming Recurring Invoices\" })).toBeVisible();\n> 52 |     await expect(page.getByRole(\"heading\", { name: \"Upcoming Quotes\" })).toBeHidden();\n     |                                                                          ^\n  53 |     await expect(page.getByRole(\"heading\", { name: \"Expired Quotes\" })).toBeHidden();\n  54 |   });\n  55 | });",
+        "rawStatus": "failed",
+        "tags": [],
+        "type": "e2e",
+        "filePath": "<workdir>",
+        "retries": 0,
+        "threadId": "worker-0",
+        "flaky": false,
+        "steps": [
+          {
+            "name": "1. From the dashboard click the company logo on the top left",
+            "status": "passed"
+          },
+          {
+            "name": "2. Click on 'Account Management' option",
+            "status": "passed"
+          },
+          {
+            "name": "3. Click on 'Enabled Modules' tab",
+            "status": "passed"
+          },
+          {
+            "name": "4. Click on the third toggle button ('Quotes') in 'Enabled Modules'",
+            "status": "passed"
+          },
+          {
+            "name": "5. Click on 'Save' button",
+            "status": "passed"
+          },
+          {
+            "name": "6. Click on 'Dashboard' in the sidebar",
+            "status": "failed"
+          }
+        ],
+        "suite": [
+          "playwright/invoiceninja/disable_quotes_module.spec.ts"
+        ],
+        "stdout": [],
+        "stderr": []
+      }
+    ]
+  }
+}

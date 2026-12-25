@@ -1,0 +1,40 @@
+{
+  "tool": "browser-use",
+  "scenario": "invoiceninja/view_products",
+  "variant": "original",
+  "rep": 1,
+  "lane": "invoiceninja-1",
+  "expected": "pass",
+  "observed": "pass",
+  "failedStep": null,
+  "bugStep": 1,
+  "exitCode": 0,
+  "loadAverage": {
+    "start": {
+      "oneMinute": 5.39,
+      "fiveMinutes": 4.24,
+      "fifteenMinutes": 3.88,
+      "availableMiB": 11631.6328125,
+      "swapInPages": 729917
+    },
+    "finish": {
+      "oneMinute": 4.22,
+      "fiveMinutes": 4.08,
+      "fifteenMinutes": 3.85,
+      "availableMiB": 12338.890625,
+      "swapInPages": 730352
+    }
+  },
+  "swapInPagesDuringRun": 435,
+  "wallMs": 39735,
+  "finishedAt": "2026-12-21T21:00:09.043Z",
+  "model": "Kimi-K3.1-Pro",
+  "startedAt": "2026-12-21T20:59:29.308Z",
+  "usage": {
+    "input": 33781,
+    "output": 1667,
+    "cache_read": 5760,
+    "cache_write": 0,
+    "requests": 5
+  }
+}

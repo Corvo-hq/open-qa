@@ -1,0 +1,40 @@
+{
+  "tool": "browser-use",
+  "scenario": "invoiceninja/stop_recurring_invoice",
+  "variant": "original",
+  "rep": 1,
+  "lane": "invoiceninja-1",
+  "expected": "pass",
+  "observed": "error",
+  "failedStep": null,
+  "bugStep": 5,
+  "exitCode": 0,
+  "loadAverage": {
+    "start": {
+      "oneMinute": 3.93,
+      "fiveMinutes": 3.16,
+      "fifteenMinutes": 3.51,
+      "availableMiB": 11260.7265625,
+      "swapInPages": 729550
+    },
+    "finish": {
+      "oneMinute": 4.01,
+      "fiveMinutes": 3.19,
+      "fifteenMinutes": 3.51,
+      "availableMiB": 11575.54296875,
+      "swapInPages": 729552
+    }
+  },
+  "swapInPagesDuringRun": 2,
+  "wallMs": 3850,
+  "finishedAt": "2026-12-21T20:56:03.724Z",
+  "model": "Kimi-K3.1-Pro",
+  "startedAt": "2026-12-21T20:55:59.874Z",
+  "usage": {
+    "input": 0,
+    "output": 0,
+    "cache_read": 0,
+    "cache_write": 0,
+    "requests": 0
+  }
+}

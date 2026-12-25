@@ -1,0 +1,4 @@
+{
+  "truth": "product-bug",
+  "evidence": "The formal dashboard capture includes both Expired Quotes and Upcoming Quotes after module deactivation. Requirement s6 checks for removal of the quote panels."
+}

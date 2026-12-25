@@ -1,0 +1,106 @@
+{
+  "startedAt": "2026-12-21T20:30:06.807Z",
+  "finishedAt": "2026-12-21T20:31:51.013Z",
+  "wallMs": 104206,
+  "runId": "run_81dc977a-2a49-46e0-9375-01c073c909cd",
+  "failedStep": null,
+  "sha": "115c428bf499bdac5fc87ded1df6ba4266b48d33",
+  "runtime": "pi",
+  "retries": 0,
+  "tier": "T1",
+  "judge": false,
+  "viewport": [
+    1280,
+    720
+  ],
+  "flow": "create_book.flow.ts",
+  "verdict": "passed",
+  "replayCounts": {
+    "replayAttempted": [],
+    "replayed": [],
+    "agentExecuted": [
+      "step-1",
+      "step-3",
+      "step-5",
+      "step-7",
+      "step-9",
+      "step-12",
+      "step-14"
+    ],
+    "fallbackAfterAttempt": [],
+    "validationOrLookupFallback": [],
+    "warnings": []
+  },
+  "classifier": null,
+  "classifierSource": null,
+  "reviewer": [
+    {
+      "status": "skipped",
+      "reason": "T1 passed; reviewer runs only on failure"
+    }
+  ],
+  "heals": [],
+  "flowSha": "22e35492cd435661ec5e39f9b64b6940c005d43c",
+  "flowFileSha256": "afbf57d78332e619e2e7ac1aea142422009b1f4a584f5a75f878250abb2fc5cb",
+  "harnessSha": "d2513219126d04a7ded37258d19bed3a9de37636",
+  "tool": "open-qa",
+  "scenario": "bookstack/create_book",
+  "variant": "benign",
+  "rep": 2,
+  "lane": "bookstack-0",
+  "expected": "pass",
+  "observed": "pass",
+  "bugStep": 7,
+  "exitCode": 0,
+  "loadAverage": {
+    "start": {
+      "oneMinute": 4.83,
+      "fiveMinutes": 4.73,
+      "fifteenMinutes": 4.28,
+      "availableMiB": 9861.6875,
+      "swapInPages": 710118
+    },
+    "finish": {
+      "oneMinute": 5.04,
+      "fiveMinutes": 4.75,
+      "fifteenMinutes": 4.33,
+      "availableMiB": 8976.875,
+      "swapInPages": 713439
+    }
+  },
+  "swapInPagesDuringRun": 3321,
+  "model": "Kimi-K3.1-Pro",
+  "usage": {
+    "input": 334615,
+    "cache_read": 202624,
+    "output": 2294,
+    "modelCalls": 26,
+    "roles": {
+      "main": {
+        "wallMs": 97128.951662,
+        "modelCalls": 26,
+        "uncachedInput": 131991,
+        "cachedInput": 202624,
+        "output": 2294
+      }
+    },
+    "costUsd": 0.3274468
+  },
+  "toFailedTypedCheckMs": null,
+  "fullRunMs": 104206,
+  "reviewerInterruptedOrTimedOut": 0,
+  "reviewerIncompleteMs": null,
+  "missingUsageEvents": 0,
+  "timeAfterFailedCheckMs": null,
+  "reviewVerdicts": [
+    {
+      "original": "passed",
+      "final": "passed",
+      "status": "skipped"
+    }
+  ],
+  "observedModel429": false,
+  "observedTimeout": false,
+  "concurrentAtStart": 4,
+  "concurrentPeak": 4
+}

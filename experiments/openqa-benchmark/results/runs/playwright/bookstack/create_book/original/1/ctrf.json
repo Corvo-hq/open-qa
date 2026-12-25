@@ -1,0 +1,79 @@
+{
+  "reportFormat": "CTRF",
+  "specVersion": "0.3.0",
+  "reportId": "6fef4609-98c9-43f0-b16f-1b9c14303836",
+  "timestamp": "2026-12-21T20:15:05.864Z",
+  "generatedBy": "playwright-ctrf-json-reporter",
+  "results": {
+    "tool": {
+      "name": "playwright",
+      "version": "1.66.1"
+    },
+    "summary": {
+      "tests": 1,
+      "passed": 1,
+      "failed": 0,
+      "pending": 0,
+      "skipped": 0,
+      "other": 0,
+      "start": 1797884105925,
+      "stop": 1797884107336,
+      "duration": 1411,
+      "suites": 1
+    },
+    "tests": [
+      {
+        "testId": "acb33f8131181672e43d-f5978fd9d5164661ccc0",
+        "executionId": "c65fe2d9-d607-4204-9877-902b8839a0b3",
+        "attemptId": "2a5bdb57-dc73-4111-9204-ed414fb6d043",
+        "name": "Create Book",
+        "status": "passed",
+        "duration": 1145,
+        "start": 1797884106126,
+        "stop": 1797884107271,
+        "rawStatus": "passed",
+        "tags": [],
+        "type": "e2e",
+        "filePath": "<workdir>",
+        "retries": 0,
+        "threadId": "worker-0",
+        "flaky": false,
+        "steps": [
+          {
+            "name": "1. From the dashboard click 'Books' link in navigation",
+            "status": "passed"
+          },
+          {
+            "name": "2. Click 'Create New Book' link",
+            "status": "passed"
+          },
+          {
+            "name": "3. Type 'New Book' in the Name field",
+            "status": "passed"
+          },
+          {
+            "name": "4. Type 'New Book Description' in the Description textarea",
+            "status": "passed"
+          },
+          {
+            "name": "5. Scroll the page down",
+            "status": "passed"
+          },
+          {
+            "name": "6. Click 'Save Book' button",
+            "status": "passed"
+          },
+          {
+            "name": "7. Click 'Books' link in navigation",
+            "status": "passed"
+          }
+        ],
+        "suite": [
+          "playwright/bookstack/create_book.spec.ts"
+        ],
+        "stdout": [],
+        "stderr": []
+      }
+    ]
+  }
+}

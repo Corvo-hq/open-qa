@@ -1,0 +1,216 @@
+{
+  "reportFormat": "CTRF",
+  "specVersion": "0.3.0",
+  "runId": "run_95d2beff-9cdf-4667-a903-285361e65c52",
+  "extra": {
+    "openQa": {
+      "schemaVersion": 2,
+      "trials": [],
+      "quarantine": [],
+      "acceptance": []
+    }
+  },
+  "results": {
+    "tool": {
+      "name": "open-qa"
+    },
+    "summary": {
+      "tests": 1,
+      "passed": 0,
+      "failed": 1,
+      "skipped": 0,
+      "pending": 0,
+      "other": 0,
+      "flaky": 0,
+      "start": 1797881858157,
+      "stop": 1797881945841,
+      "extra": {
+        "openQa": {
+          "uniqueCases": 1,
+          "unidentifiedExecutions": 0
+        }
+      }
+    },
+    "tests": [
+      {
+        "attemptId": "run_95d2beff-9cdf-4667-a903-285361e65c52",
+        "status": "failed",
+        "message": "Step s4 failed with expect: No matching element is visible in the viewport",
+        "start": 1797881858157,
+        "stop": 1797881945841,
+        "duration": 87684,
+        "extra": {
+          "openQa": {
+            "traceStatus": "recorded",
+            "projectId": "6b0d6c3e-4f1c-4a57-9a53-0f7c1f2b9d10",
+            "caseId": "case:6b0d6c3e-4f1c-4a57-9a53-0f7c1f2b9d10:bookstack.settings-yaml",
+            "caseRevision": "e58f5e6e6161a99b3c53ebb3b49afc8b65291a09954f7b4b6f38d6ade7b95a84",
+            "retryOf": null,
+            "batchId": "batch_1a577716-646b-4fde-84d3-22701fae1fe3",
+            "trial": null,
+            "quarantined": null,
+            "attemptAudit": {
+              "schemaVersion": 1,
+              "environment": {
+                "image": {
+                  "template": null,
+                  "digest": null
+                },
+                "runtime": null,
+                "views": [
+                  {
+                    "view": "web",
+                    "browser": "Chromium 156.0.8078.4",
+                    "viewport": {
+                      "width": 1280,
+                      "height": 720
+                    },
+                    "device": "desktop"
+                  }
+                ]
+              },
+              "usage": [
+                {
+                  "role": "heal",
+                  "actor": "tester",
+                  "step": "s4",
+                  "billing": "metered",
+                  "inputTokens": 4048,
+                  "outputTokens": 458,
+                  "cacheReadTokens": 12096,
+                  "cacheWriteTokens": 0,
+                  "costUnknown": true,
+                  "model": {
+                    "provider": "qa",
+                    "model": "Kimi-K3.1-Pro",
+                    "promptVersion": "heal-brief-v1",
+                    "promptHash": "1de163a5488c2ccd77164abaa7a05ead3c88c51a9959420bd0e24a04890c8ad5",
+                    "parameters": {
+                      "thinking": "off",
+                      "level": "hybrid"
+                    },
+                    "seed": "unsupported",
+                    "billingVersion": null
+                  },
+                  "costUnknownReason": "unpriced"
+                },
+                {
+                  "role": "reviewer",
+                  "actor": "reviewer",
+                  "billing": "metered",
+                  "inputTokens": 18552,
+                  "outputTokens": 3612,
+                  "cacheReadTokens": 0,
+                  "cacheWriteTokens": 0,
+                  "costUnknown": true,
+                  "model": {
+                    "provider": "qa",
+                    "model": "Kimi-K3.1-Pro",
+                    "promptVersion": "reviewer-rubric-v1",
+                    "promptHash": "063bbeafcfe657af536b306ed0b919bdd9561853a51449ef52b2a74840da51e9",
+                    "parameters": {
+                      "thinking": "off",
+                      "timeoutMs": 60000,
+                      "confidenceThreshold": 0.7,
+                      "screenshots": true
+                    },
+                    "seed": "unsupported",
+                    "billingVersion": null
+                  },
+                  "costUnknownReason": "unpriced"
+                }
+              ],
+              "judges": [],
+              "reviewer": [
+                {
+                  "eventSeq": 80,
+                  "status": "completed",
+                  "reason": "Steps s1-s3 completed their requested navigation and the final observations show the required controls or headings. In s4, the actor correctly opened Sorting and waited through repeated visibility checks; the Sorting heading appeared, but the stable page and accessibility snapshot contained no Create Sort Rule link. This is a product-result evidence failure rather than an agent action or waiting failure. No separate scope or usability findings were identified.",
+                  "failureType": null,
+                  "rubricVersion": "reviewer-rubric-v1",
+                  "rubricHash": "063bbeafcfe657af536b306ed0b919bdd9561853a51449ef52b2a74840da51e9"
+                }
+              ],
+              "knownCostUsd": null,
+              "costUnknown": true,
+              "roles": {
+                "main": "no-usage-recorded",
+                "heal": "recorded",
+                "judge": "no-usage-recorded",
+                "reviewer": "recorded",
+                "classifier": "no-usage-recorded"
+              }
+            },
+            "target": "bookstack",
+            "targetRevision": null,
+            "commit": null,
+            "parameters": {
+              "runtime": "pi",
+              "modelAccess": "env",
+              "placement": "local-host",
+              "agentAt": "host",
+              "headed": false,
+              "level": null,
+              "device": null,
+              "persona": null,
+              "replay": "enabled"
+            },
+            "parameterFingerprint": "cee1c532ce890e2cfd5afa3fac01a0ac414dcf0bb8f42bc383b1305f02b4b7c7",
+            "environmentFingerprint": "29428dd473b85398146a80a36248cd9bc699cf949b0249b59733d701c6e6bc29",
+            "rawVerdict": "failed",
+            "rawReason": "Step s4 failed with expect: No matching element is visible in the viewport",
+            "covers": [],
+            "risk": null,
+            "owner": null,
+            "acceptanceSuite": null,
+            "ci": {
+              "pipeline": null,
+              "task": null,
+              "runId": null,
+              "runUrl": null
+            },
+            "build": {
+              "id": null,
+              "url": null
+            },
+            "correlation": {
+              "trace_id": null,
+              "span_id": null,
+              "request_id": null
+            },
+            "productPr": null,
+            "qa": {
+              "issue": null,
+              "pr": null
+            },
+            "defects": [],
+            "findings": [],
+            "engineResult": {
+              "verdict": "failed",
+              "reason": "Step s4 failed with expect: No matching element is visible in the viewport",
+              "finishedAt": 1797881945841
+            },
+            "errorReason": null,
+            "outcome": "failed",
+            "startedAt": 1797881858157,
+            "queuedAt": null,
+            "finishedAt": 1797881945841,
+            "durationMs": 87684,
+            "attempt": 1,
+            "missingPredecessor": null
+          }
+        },
+        "name": "bookstack.settings-yaml",
+        "testId": "case:6b0d6c3e-4f1c-4a57-9a53-0f7c1f2b9d10:bookstack.settings-yaml",
+        "executionId": "execution:run_95d2beff-9cdf-4667-a903-285361e65c52",
+        "rawStatus": "failed",
+        "steps": [
+          {
+            "name": "4. Requirement step",
+            "status": "failed"
+          }
+        ]
+      }
+    ]
+  }
+}

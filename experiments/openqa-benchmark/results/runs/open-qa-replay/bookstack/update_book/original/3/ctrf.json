@@ -1,0 +1,213 @@
+{
+  "reportFormat": "CTRF",
+  "specVersion": "0.3.0",
+  "runId": "run_886a7244-b66d-4597-b85e-424ab353193d",
+  "extra": {
+    "openQa": {
+      "schemaVersion": 2,
+      "trials": [],
+      "quarantine": [],
+      "acceptance": []
+    }
+  },
+  "results": {
+    "tool": {
+      "name": "open-qa"
+    },
+    "summary": {
+      "tests": 1,
+      "passed": 0,
+      "failed": 0,
+      "skipped": 0,
+      "pending": 0,
+      "other": 1,
+      "flaky": 0,
+      "start": 1797883260474,
+      "stop": 1797883344871,
+      "extra": {
+        "openQa": {
+          "uniqueCases": 1,
+          "unidentifiedExecutions": 0
+        }
+      }
+    },
+    "tests": [
+      {
+        "attemptId": "run_886a7244-b66d-4597-b85e-424ab353193d",
+        "status": "other",
+        "message": "Step s5 failed with error: terminated",
+        "start": 1797883260474,
+        "stop": 1797883344871,
+        "duration": 84397,
+        "extra": {
+          "openQa": {
+            "traceStatus": "recorded",
+            "projectId": "6b0d6c3e-4f1c-4a57-9a53-0f7c1f2b9d10",
+            "caseId": "case:6b0d6c3e-4f1c-4a57-9a53-0f7c1f2b9d10:bookstack.update_book-yaml",
+            "caseRevision": "c78143b5391b94cd62291575eb13f1acf5bcd4e79e299cc0aedce26162a2dc44",
+            "retryOf": null,
+            "batchId": "batch_ecc538d2-f713-4fcd-a9d2-4b6857a8ffd6",
+            "trial": null,
+            "quarantined": null,
+            "attemptAudit": {
+              "schemaVersion": 1,
+              "environment": {
+                "image": {
+                  "template": null,
+                  "digest": null
+                },
+                "runtime": null,
+                "views": [
+                  {
+                    "view": "web",
+                    "browser": "Chromium 156.0.8078.4",
+                    "viewport": {
+                      "width": 1280,
+                      "height": 720
+                    },
+                    "device": "desktop"
+                  }
+                ]
+              },
+              "usage": [
+                {
+                  "role": "heal",
+                  "actor": "tester",
+                  "step": "s5",
+                  "billing": "metered",
+                  "inputTokens": 1548,
+                  "outputTokens": 517,
+                  "cacheReadTokens": 9344,
+                  "cacheWriteTokens": 0,
+                  "costUnknown": true,
+                  "model": {
+                    "provider": "qa",
+                    "model": "Kimi-K3.1-Pro",
+                    "promptVersion": "heal-brief-v1",
+                    "promptHash": "1de163a5488c2ccd77164abaa7a05ead3c88c51a9959420bd0e24a04890c8ad5",
+                    "parameters": {
+                      "thinking": "off",
+                      "level": "hybrid"
+                    },
+                    "seed": "unsupported",
+                    "billingVersion": null
+                  },
+                  "costUnknownReason": "unpriced"
+                },
+                {
+                  "role": "reviewer",
+                  "actor": "reviewer",
+                  "billing": "metered",
+                  "inputTokens": 0,
+                  "outputTokens": 0,
+                  "costUnknown": true,
+                  "model": {
+                    "provider": null,
+                    "model": null,
+                    "promptVersion": "reviewer-rubric-v1",
+                    "promptHash": "063bbeafcfe657af536b306ed0b919bdd9561853a51449ef52b2a74840da51e9",
+                    "parameters": {
+                      "timeoutMs": 60000,
+                      "confidenceThreshold": 0.7,
+                      "screenshots": true
+                    },
+                    "seed": "unknown",
+                    "billingVersion": null
+                  },
+                  "costUnknownReason": "usage-unavailable"
+                }
+              ],
+              "judges": [],
+              "reviewer": [
+                {
+                  "eventSeq": 94,
+                  "status": "incomplete",
+                  "reason": "Reviewer call interrupted or timed out",
+                  "failureType": null,
+                  "rubricVersion": "reviewer-rubric-v1",
+                  "rubricHash": "063bbeafcfe657af536b306ed0b919bdd9561853a51449ef52b2a74840da51e9"
+                }
+              ],
+              "knownCostUsd": null,
+              "costUnknown": true,
+              "roles": {
+                "main": "no-usage-recorded",
+                "heal": "recorded",
+                "judge": "no-usage-recorded",
+                "reviewer": "recorded",
+                "classifier": "no-usage-recorded"
+              }
+            },
+            "target": "bookstack",
+            "targetRevision": null,
+            "commit": null,
+            "parameters": {
+              "runtime": "pi",
+              "modelAccess": "env",
+              "placement": "local-host",
+              "agentAt": "host",
+              "headed": false,
+              "level": null,
+              "device": null,
+              "persona": null,
+              "replay": "enabled"
+            },
+            "parameterFingerprint": "cee1c532ce890e2cfd5afa3fac01a0ac414dcf0bb8f42bc383b1305f02b4b7c7",
+            "environmentFingerprint": "a0d18217f7913ec9049a2ab5c371f25cb1c246e62b422025f57f3d980685caee",
+            "rawVerdict": "error",
+            "rawReason": "Step s5 failed with error: terminated",
+            "covers": [],
+            "risk": null,
+            "owner": null,
+            "acceptanceSuite": null,
+            "ci": {
+              "pipeline": null,
+              "task": null,
+              "runId": null,
+              "runUrl": null
+            },
+            "build": {
+              "id": null,
+              "url": null
+            },
+            "correlation": {
+              "trace_id": null,
+              "span_id": null,
+              "request_id": null
+            },
+            "productPr": null,
+            "qa": {
+              "issue": null,
+              "pr": null
+            },
+            "defects": [],
+            "findings": [],
+            "engineResult": {
+              "verdict": "error",
+              "reason": "Step s5 failed with error: terminated",
+              "finishedAt": 1797883344871
+            },
+            "errorReason": null,
+            "outcome": "error",
+            "startedAt": 1797883260474,
+            "queuedAt": null,
+            "finishedAt": 1797883344871,
+            "durationMs": 84397,
+            "attempt": 1,
+            "missingPredecessor": null
+          }
+        },
+        "name": "bookstack.update_book-yaml",
+        "testId": "case:6b0d6c3e-4f1c-4a57-9a53-0f7c1f2b9d10:bookstack.update_book-yaml",
+        "executionId": "execution:run_886a7244-b66d-4597-b85e-424ab353193d",
+        "rawStatus": "error",
+        "steps": [
+          {
+            "name": "5. Requirement step",
+            "status": "failed"
+          }
+        ]
+      }
+    ]
+  }
+}

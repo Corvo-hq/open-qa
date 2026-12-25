@@ -1,0 +1,32 @@
+{
+  "reportFormat": "CTRF",
+  "specVersion": "0.3.0",
+  "results": {
+    "tool": {
+      "name": "browser-use",
+      "version": "1.0.12"
+    },
+    "summary": {
+      "tests": 1,
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "pending": 0,
+      "other": 0,
+      "start": 1797886772807,
+      "stop": 1797886808886
+    },
+    "tests": [
+      {
+        "name": "View Products",
+        "status": "passed",
+        "duration": 36079,
+        "message": "Step 1 passed: Clicking 'Products' opened the Products page with a table containing exactly 10 product rows. Pagination is visible at the bottom, showing 'Page 1 of 2' and 'Total results: 11' with page-navigation controls.",
+        "extra": {
+          "agentStatus": "completed",
+          "steps": 5
+        }
+      }
+    ]
+  }
+}

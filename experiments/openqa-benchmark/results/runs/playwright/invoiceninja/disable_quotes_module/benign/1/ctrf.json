@@ -1,0 +1,75 @@
+{
+  "reportFormat": "CTRF",
+  "specVersion": "0.3.0",
+  "reportId": "8056dcd9-8c36-4598-8867-05881797c2ff",
+  "timestamp": "2026-12-21T20:18:26.472Z",
+  "generatedBy": "playwright-ctrf-json-reporter",
+  "results": {
+    "tool": {
+      "name": "playwright",
+      "version": "1.66.1"
+    },
+    "summary": {
+      "tests": 1,
+      "passed": 1,
+      "failed": 0,
+      "pending": 0,
+      "skipped": 0,
+      "other": 0,
+      "start": 1797884306487,
+      "stop": 1797884308924,
+      "duration": 2437,
+      "suites": 1
+    },
+    "tests": [
+      {
+        "testId": "de1e74db857326e727f5-6e1b7f61b263966e8684",
+        "executionId": "9c8f955a-1576-43db-ae45-b1d5ee5a6296",
+        "attemptId": "e5a809ab-fbb1-4219-a26d-5b2ea0251213",
+        "name": "Disable Quotes Module",
+        "status": "passed",
+        "duration": 2149,
+        "start": 1797884306694,
+        "stop": 1797884308843,
+        "rawStatus": "passed",
+        "tags": [],
+        "type": "e2e",
+        "filePath": "<workdir>",
+        "retries": 0,
+        "threadId": "worker-0",
+        "flaky": false,
+        "steps": [
+          {
+            "name": "1. From the dashboard click the company logo on the top left",
+            "status": "passed"
+          },
+          {
+            "name": "2. Click on 'Account Management' option",
+            "status": "passed"
+          },
+          {
+            "name": "3. Click on 'Enabled Modules' tab",
+            "status": "passed"
+          },
+          {
+            "name": "4. Click on the third toggle button ('Quotes') in 'Enabled Modules'",
+            "status": "passed"
+          },
+          {
+            "name": "5. Click on 'Save' button",
+            "status": "passed"
+          },
+          {
+            "name": "6. Click on 'Dashboard' in the sidebar",
+            "status": "passed"
+          }
+        ],
+        "suite": [
+          "playwright/invoiceninja/disable_quotes_module.spec.ts"
+        ],
+        "stdout": [],
+        "stderr": []
+      }
+    ]
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "input": 445372,
+  "cache_read": 305152,
+  "output": 1927,
+  "modelCalls": 26,
+  "roles": {
+    "main": {
+      "wallMs": 58347.27702600001,
+      "modelCalls": 21,
+      "uncachedInput": 140220,
+      "cachedInput": 305152,
+      "output": 1927
+    },
+    "reviewer": {
+      "wallMs": 300252.265476,
+      "modelCalls": 5,
+      "independentCalls": 5,
+      "independentCallDurationsMs": [
+        60051.206261,
+        60065.95062800002,
+        60051.414089,
+        60025.44682999997,
+        60058.247667999996
+      ],
+      "uncachedInput": 0,
+      "cachedInput": 0,
+      "output": 0,
+      "runtimeUsageEventCount": 3
+    }
+  },
+  "costUsd": 0.3607404
+}

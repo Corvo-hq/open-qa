@@ -1,0 +1,4 @@
+{
+  "truth": "product-bug",
+  "evidence": "Round 2 recorded DOM 000014.ndjson.gz independently matches the reviewed defect and same failed requirement as round 1. Reference evidence: The step 8 book-grid snapshot shows Book2 directly above Updated Book Description."
+}

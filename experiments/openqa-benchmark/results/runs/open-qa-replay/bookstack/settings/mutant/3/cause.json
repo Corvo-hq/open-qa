@@ -1,0 +1,4 @@
+{
+  "truth": "product-bug",
+  "evidence": "000007.ndjson.gz: The s4 check expects Create Sort Rule. The recorded Sorting page has no link or button with that name."
+}

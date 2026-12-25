@@ -1,0 +1,4 @@
+{
+  "truth": "product-bug",
+  "evidence": "000003.ndjson.gz has the Products column and ten tbody rows, but lacks the page count and ten-row selector. The s1 check explicitly requires pagination. The product classified the failure as agent."
+}

@@ -1,0 +1,62 @@
+{
+  "startedAt": "2026-12-21T19:42:12.325Z",
+  "finishedAt": "2026-12-21T19:43:47.174Z",
+  "wallMs": 94849,
+  "runId": "run_9e58341e-8c78-42fe-affa-9eab648d3656",
+  "failedStep": 3,
+  "sha": "115c428bf499bdac5fc87ded1df6ba4266b48d33",
+  "runtime": "pi",
+  "retries": 0,
+  "tier": "T1",
+  "judge": false,
+  "viewport": [
+    1280,
+    720
+  ],
+  "flow": "search.flow.yaml",
+  "verdict": "failed",
+  "replayCounts": {
+    "replayAttempted": [
+      "s1",
+      "s2",
+      "s3"
+    ],
+    "replayed": [
+      "s1",
+      "s2"
+    ],
+    "agentExecuted": [
+      "s3"
+    ],
+    "fallbackAfterAttempt": [
+      "s3"
+    ],
+    "validationOrLookupFallback": [],
+    "warnings": [
+      {
+        "step": "s3",
+        "reason": "Replay stopped at command index 1 (zero-based); 1 of 1 commands completed successfully (indices 0 through 0). Failure: Replay postcondition failed"
+      }
+    ],
+    "coverage": "partial"
+  },
+  "classifier": "agent",
+  "classifierSource": "rule",
+  "reviewer": [
+    {
+      "status": "incomplete",
+      "reason": "Reviewer call interrupted or timed out"
+    }
+  ],
+  "heals": [
+    {
+      "step": "s3",
+      "outcome": "failed",
+      "cache": "unavailable",
+      "mode": "review"
+    }
+  ],
+  "flowSha": "00dbfe40a3190fe3997d761689d387a74b45325d",
+  "flowFileSha256": "1279e37e68b43b66e04ec4e9f3e43ba6633c0878f76bcb50e0f336ca2be7010b",
+  "harnessSha": "d2513219126d04a7ded37258d19bed3a9de37636"
+}

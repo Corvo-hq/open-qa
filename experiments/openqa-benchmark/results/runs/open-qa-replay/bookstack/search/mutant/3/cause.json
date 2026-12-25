@@ -1,0 +1,4 @@
+{
+  "truth": "product-bug",
+  "evidence": "000006.ndjson.gz: The s3 check expects a Page 1 link, while the recorded Book2 content link is named Page 3."
+}

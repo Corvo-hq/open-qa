@@ -1,0 +1,4 @@
+{
+  "truth": "product-bug",
+  "evidence": "Round 2 recorded DOM 000007.ndjson.gz independently matches the reviewed defect and same failed requirement as round 1. Reference evidence: The Book2 recording labels a content link Page 3. Requirement s3 fails when comparing the book contents with the earlier search results, consistent with the independently verified Page 1 replacement."
+}

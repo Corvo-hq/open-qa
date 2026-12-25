@@ -1,0 +1,36 @@
+{
+  "tool": "playwright",
+  "scenario": "invoiceninja/stop_recurring_invoice",
+  "variant": "original",
+  "rep": 3,
+  "lane": "invoiceninja-1",
+  "expected": "pass",
+  "observed": "pass",
+  "failedStep": null,
+  "bugStep": 5,
+  "exitCode": 0,
+  "loadAverage": {
+    "start": {
+      "oneMinute": 5.53,
+      "fiveMinutes": 4.63,
+      "fifteenMinutes": 4.14,
+      "availableMiB": 12579.609375,
+      "swapInPages": 709564
+    },
+    "finish": {
+      "oneMinute": 5.53,
+      "fiveMinutes": 4.63,
+      "fifteenMinutes": 4.14,
+      "availableMiB": 12114.0625,
+      "swapInPages": 709575
+    }
+  },
+  "swapInPagesDuringRun": 11,
+  "wallMs": 2481,
+  "finishedAt": "2026-12-21T20:26:11.581Z",
+  "model": null,
+  "startedAt": "2026-12-21T20:26:09.100Z",
+  "usage": null,
+  "concurrentAtStart": 1,
+  "concurrentPeak": 1
+}

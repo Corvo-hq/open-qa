@@ -1,0 +1,32 @@
+{
+  "reportFormat": "CTRF",
+  "specVersion": "0.3.0",
+  "results": {
+    "tool": {
+      "name": "browser-use",
+      "version": "1.0.12"
+    },
+    "summary": {
+      "tests": 1,
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "pending": 0,
+      "other": 0,
+      "start": 1797886579527,
+      "stop": 1797886752809
+    },
+    "tests": [
+      {
+        "name": "Create Sort Rule",
+        "status": "passed",
+        "duration": 173282,
+        "message": "All 7 expected results held. 'New Sort Rule' was created with 'Name - Alphabetical (Asc)'. After Save, the page showed 'Sort rule successfully created' and the sort rules list contained the new rule alongside the pre-existing 'Rule' ('Name - Alphabetical (Asc), Created Date (Asc)'), each assigned to 0 books.",
+        "extra": {
+          "agentStatus": "completed",
+          "steps": 25
+        }
+      }
+    ]
+  }
+}

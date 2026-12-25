@@ -1,0 +1,4 @@
+{
+  "truth": "product-bug",
+  "evidence": "000014.ndjson.gz: The typed check expects Updated Book Updated Book Description. The same formal run's recorded grid card shows Book2 with Updated Book Description."
+}

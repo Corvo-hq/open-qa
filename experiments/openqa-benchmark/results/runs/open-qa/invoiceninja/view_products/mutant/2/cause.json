@@ -1,0 +1,4 @@
+{
+  "truth": "product-bug",
+  "evidence": "Round 2 recorded DOM 000003.ndjson.gz independently matches the reviewed defect and same failed requirement as round 1. Reference evidence: 000003.ndjson.gz has the Products column and ten tbody rows, but lacks the page count and ten-row selector. The s1 check explicitly requires pagination."
+}

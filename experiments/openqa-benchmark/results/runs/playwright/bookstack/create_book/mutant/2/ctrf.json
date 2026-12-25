@@ -1,0 +1,82 @@
+{
+  "reportFormat": "CTRF",
+  "specVersion": "0.3.0",
+  "reportId": "159b5c5c-5032-4cdc-a417-233e7f755d1d",
+  "timestamp": "2026-12-21T20:19:57.048Z",
+  "generatedBy": "playwright-ctrf-json-reporter",
+  "results": {
+    "tool": {
+      "name": "playwright",
+      "version": "1.66.1"
+    },
+    "summary": {
+      "tests": 1,
+      "passed": 0,
+      "failed": 1,
+      "pending": 0,
+      "skipped": 0,
+      "other": 0,
+      "start": 1797884397065,
+      "stop": 1797884402654,
+      "duration": 5589,
+      "suites": 1
+    },
+    "tests": [
+      {
+        "testId": "acb33f8131181672e43d-f5978fd9d5164661ccc0",
+        "executionId": "7e22da9f-3180-4de8-a01d-bc6ba5e3b085",
+        "attemptId": "4a6d832c-d2d3-4eb1-b9f1-b4d6328c7b48",
+        "name": "Create Book",
+        "status": "failed",
+        "duration": 5275,
+        "start": 1797884397274,
+        "stop": 1797884402549,
+        "message": "Error: expect(received).toEqual(expected) // deep equality\n\n- Expected  - 1\n+ Received  + 1\n\n@@ -10,9 +10,9 @@\n    Object {\n      \"description\": \"Description\",\n      \"title\": \"Book2\",\n    },\n    Object {\n-     \"description\": \"New Book Description\",\n+     \"description\": \"Bad Description\",\n      \"title\": \"New Book\",\n    },\n  ]\n\nCall Log:\n- Timeout 5000ms exceeded while waiting on the predicate",
+        "trace": "Error: expect(received).toEqual(expected) // deep equality\n\n- Expected  - 1\n+ Received  + 1\n\n@@ -10,9 +10,9 @@\n    Object {\n      \"description\": \"Description\",\n      \"title\": \"Book2\",\n    },\n    Object {\n-     \"description\": \"New Book Description\",\n+     \"description\": \"Bad Description\",\n      \"title\": \"New Book\",\n    },\n  ]\n\nCall Log:\n- Timeout 5000ms exceeded while waiting on the predicate\n    at <workdir>\n    at <workdir>",
+        "snippet": "  63 |       (a, b) => a.title.localeCompare(b.title) || a.description.localeCompare(b.description),\n  64 |     );\n> 65 |     await expect.poll(() => readBooks(page)).toEqual(expected);\n     |                                              ^\n  66 |   });\n  67 | });\n  68 |",
+        "rawStatus": "failed",
+        "tags": [],
+        "type": "e2e",
+        "filePath": "<workdir>",
+        "retries": 0,
+        "threadId": "worker-0",
+        "flaky": false,
+        "steps": [
+          {
+            "name": "1. From the dashboard click 'Books' link in navigation",
+            "status": "passed"
+          },
+          {
+            "name": "2. Click 'Create New Book' link",
+            "status": "passed"
+          },
+          {
+            "name": "3. Type 'New Book' in the Name field",
+            "status": "passed"
+          },
+          {
+            "name": "4. Type 'New Book Description' in the Description textarea",
+            "status": "passed"
+          },
+          {
+            "name": "5. Scroll the page down",
+            "status": "passed"
+          },
+          {
+            "name": "6. Click 'Save Book' button",
+            "status": "passed"
+          },
+          {
+            "name": "7. Click 'Books' link in navigation",
+            "status": "failed"
+          }
+        ],
+        "suite": [
+          "playwright/bookstack/create_book.spec.ts"
+        ],
+        "stdout": [],
+        "stderr": []
+      }
+    ]
+  }
+}

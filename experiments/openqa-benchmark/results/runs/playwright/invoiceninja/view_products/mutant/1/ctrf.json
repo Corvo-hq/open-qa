@@ -1,0 +1,58 @@
+{
+  "reportFormat": "CTRF",
+  "specVersion": "0.3.0",
+  "reportId": "ecf1dfc6-ed23-41be-b8f5-c92d4f275bf7",
+  "timestamp": "2026-12-21T20:19:24.904Z",
+  "generatedBy": "playwright-ctrf-json-reporter",
+  "results": {
+    "tool": {
+      "name": "playwright",
+      "version": "1.66.1"
+    },
+    "summary": {
+      "tests": 1,
+      "passed": 0,
+      "failed": 1,
+      "pending": 0,
+      "skipped": 0,
+      "other": 0,
+      "start": 1797884364918,
+      "stop": 1797884371912,
+      "duration": 6994,
+      "suites": 1
+    },
+    "tests": [
+      {
+        "testId": "ddaab5b1aca8d2eb68b4-82f589674a530ec1e922",
+        "executionId": "c7cd4bd5-282d-4a84-b2f3-53c4ac950465",
+        "attemptId": "59d4e05b-62eb-4937-8f50-49787c5c8ce5",
+        "name": "View Products",
+        "status": "failed",
+        "duration": 6667,
+        "start": 1797884365116,
+        "stop": 1797884371783,
+        "message": "Error: expect(locator).toBeVisible() failed\n\nLocator: getByText(/Page \\d+ of \\d+/)\nExpected: visible\nTimeout: 5000ms\nError: element(s) not found\n\nCall log:\n  - Expect \"toBeVisible\" getByText(/Page \\d+ of \\d+/) with timeout 5000ms\n  - waiting for getByText(/Page \\d+ of \\d+/)\n",
+        "trace": "Error: expect(locator).toBeVisible() failed\n\nLocator: getByText(/Page \\d+ of \\d+/)\nExpected: visible\nTimeout: 5000ms\nError: element(s) not found\n\nCall log:\n  - Expect \"toBeVisible\" getByText(/Page \\d+ of \\d+/) with timeout 5000ms\n  - waiting for getByText(/Page \\d+ of \\d+/)\n\n    at <workdir>\n    at <workdir>",
+        "snippet": "  23 |     // ... and pagination at the bottom.\n  24 |     const pageInfo = page.getByText(/Page \\d+ of \\d+/);\n> 25 |     await expect(pageInfo).toBeVisible();\n     |                            ^\n  26 |     const rowsPerPage = page.getByRole(\"main\").getByRole(\"combobox\").filter({ has: page.getByRole(\"option\", { name: \"10\" }) });\n  27 |     await expect(rowsPerPage).toHaveValue(\"10\");\n  28 |     const pager = page.getByRole(\"main\").getByRole(\"navigation\").filter({ has: page.getByRole(\"button\", { name: \"Columns\" }) });",
+        "rawStatus": "failed",
+        "tags": [],
+        "type": "e2e",
+        "filePath": "<workdir>",
+        "retries": 0,
+        "threadId": "worker-0",
+        "flaky": false,
+        "steps": [
+          {
+            "name": "1. Click 'Products' in the sidebar",
+            "status": "failed"
+          }
+        ],
+        "suite": [
+          "playwright/invoiceninja/view_products.spec.ts"
+        ],
+        "stdout": [],
+        "stderr": []
+      }
+    ]
+  }
+}

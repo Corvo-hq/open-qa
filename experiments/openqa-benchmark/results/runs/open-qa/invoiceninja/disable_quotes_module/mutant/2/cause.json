@@ -1,0 +1,4 @@
+{
+  "truth": "product-bug",
+  "evidence": "Round 2 recorded DOM 000008.ndjson.gz independently matches the reviewed defect and same failed requirement as round 1. Reference evidence: The formal dashboard capture includes both Expired Quotes and Upcoming Quotes after module deactivation. Requirement s6 checks for removal of the quote panels."
+}

@@ -1,0 +1,62 @@
+{
+  "reportFormat": "CTRF",
+  "specVersion": "0.3.0",
+  "reportId": "0571ace8-994f-44f4-bdd5-1a0d185d253e",
+  "timestamp": "2026-12-21T20:20:49.920Z",
+  "generatedBy": "playwright-ctrf-json-reporter",
+  "results": {
+    "tool": {
+      "name": "playwright",
+      "version": "1.66.1"
+    },
+    "summary": {
+      "tests": 1,
+      "passed": 0,
+      "failed": 1,
+      "pending": 0,
+      "skipped": 0,
+      "other": 0,
+      "start": 1797884449935,
+      "stop": 1797884462020,
+      "duration": 12085,
+      "suites": 1
+    },
+    "tests": [
+      {
+        "testId": "357aecee7f5c4d521c1a-3d346ce832b0248ca8b4",
+        "executionId": "9e706225-46e5-43db-9082-fc780a9504e0",
+        "attemptId": "f1a6b464-0fc9-4dfb-af74-8c19b4d4b658",
+        "name": "View quote details",
+        "status": "failed",
+        "duration": 11685,
+        "start": 1797884450142,
+        "stop": 1797884461827,
+        "message": "Error: sum of line totals vs subtotal\n\nexpect(received).toBeCloseTo(expected, precision)\n\nExpected: 720000\nReceived: 730000\n\nExpected precision:    2\nExpected difference: < 0.005\nReceived difference:   10000\n\nCall Log:\n- Timeout 10000ms exceeded while waiting on the predicate",
+        "trace": "Error: sum of line totals vs subtotal\n\nexpect(received).toBeCloseTo(expected, precision)\n\nExpected: 720000\nReceived: 730000\n\nExpected precision:    2\nExpected difference: < 0.005\nReceived difference:   10000\n\nCall Log:\n- Timeout 10000ms exceeded while waiting on the predicate\n    at <workdir>\n    at <workdir>",
+        "snippet": "  63 |       }\n  64 |       expect(money(await subtotal.innerText()), \"sum of line totals vs subtotal\").toBeCloseTo(sum, 2);\n> 65 |     }).toPass({ timeout: 10_000 });\n     |        ^\n  66 |   });\n  67 | });\n  68 |",
+        "rawStatus": "failed",
+        "tags": [],
+        "type": "e2e",
+        "filePath": "<workdir>",
+        "retries": 0,
+        "threadId": "worker-0",
+        "flaky": false,
+        "steps": [
+          {
+            "name": "1. From the dashboard click 'Quotes' in the sidebar",
+            "status": "passed"
+          },
+          {
+            "name": "2. Click on the quote number '123456'",
+            "status": "failed"
+          }
+        ],
+        "suite": [
+          "playwright/invoiceninja/view_quote_details.spec.ts"
+        ],
+        "stdout": [],
+        "stderr": []
+      }
+    ]
+  }
+}

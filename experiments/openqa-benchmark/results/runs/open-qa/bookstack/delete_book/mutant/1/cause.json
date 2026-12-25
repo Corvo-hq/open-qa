@@ -1,0 +1,4 @@
+{
+  "truth": "product-bug",
+  "evidence": "The recorded Books grid includes duplicate Book cards after deleting Book2; the failing requirement checks that only the selected entry disappeared."
+}

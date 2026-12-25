@@ -1,0 +1,71 @@
+{
+  "reportFormat": "CTRF",
+  "specVersion": "0.3.0",
+  "reportId": "96ec3cdb-0964-4817-8636-cce75c487386",
+  "timestamp": "2026-12-21T20:16:59.114Z",
+  "generatedBy": "playwright-ctrf-json-reporter",
+  "results": {
+    "tool": {
+      "name": "playwright",
+      "version": "1.66.1"
+    },
+    "summary": {
+      "tests": 1,
+      "passed": 1,
+      "failed": 0,
+      "pending": 0,
+      "skipped": 0,
+      "other": 0,
+      "start": 1797884219180,
+      "stop": 1797884221806,
+      "duration": 2626,
+      "suites": 1
+    },
+    "tests": [
+      {
+        "testId": "702653952b6fbc2d0ce6-53a4f6f979c3d8c62b76",
+        "executionId": "b294b95c-0691-4295-8e0f-6b407b1be5e3",
+        "attemptId": "cfe695fb-51f8-441b-bd63-6b52bcf0bf1f",
+        "name": "Stop Recurring Invoice",
+        "status": "passed",
+        "duration": 2325,
+        "start": 1797884219402,
+        "stop": 1797884221727,
+        "rawStatus": "passed",
+        "tags": [],
+        "type": "e2e",
+        "filePath": "<workdir>",
+        "retries": 0,
+        "threadId": "worker-0",
+        "flaky": false,
+        "steps": [
+          {
+            "name": "1. From the dashboard click 'Recurring Invoices' in the sidebar",
+            "status": "passed"
+          },
+          {
+            "name": "2. Check the checkbox of recurring invoice number '123456' in the table",
+            "status": "passed"
+          },
+          {
+            "name": "3. Click on the 'Actions' dropdown button",
+            "status": "passed"
+          },
+          {
+            "name": "4. Click on the 'Stop' button",
+            "status": "passed"
+          },
+          {
+            "name": "5. Click on 'Dashboard' in the sidebar",
+            "status": "passed"
+          }
+        ],
+        "suite": [
+          "playwright/invoiceninja/stop_recurring_invoice.spec.ts"
+        ],
+        "stdout": [],
+        "stderr": []
+      }
+    ]
+  }
+}

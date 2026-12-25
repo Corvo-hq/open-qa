@@ -1,0 +1,20 @@
+{
+  "input": 76540,
+  "cache_read": 51264,
+  "output": 731,
+  "modelCalls": 9,
+  "roles": {
+    "main": {
+      "wallMs": 18267.019367,
+      "modelCalls": 9
+    },
+    "heal": {
+      "wallMs": 0,
+      "modelCalls": 0,
+      "uncachedInput": 25276,
+      "cachedInput": 51264,
+      "output": 731
+    }
+  },
+  "costUsd": 0.0681148
+}

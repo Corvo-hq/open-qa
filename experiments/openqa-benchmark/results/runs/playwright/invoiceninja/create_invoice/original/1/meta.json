@@ -1,0 +1,36 @@
+{
+  "tool": "playwright",
+  "scenario": "invoiceninja/create_invoice",
+  "variant": "original",
+  "rep": 1,
+  "lane": "invoiceninja-1",
+  "expected": "pass",
+  "observed": "pass",
+  "failedStep": null,
+  "bugStep": 6,
+  "exitCode": 0,
+  "loadAverage": {
+    "start": {
+      "oneMinute": 3.05,
+      "fiveMinutes": 2.84,
+      "fifteenMinutes": 3.2,
+      "availableMiB": 12356.98046875,
+      "swapInPages": 708621
+    },
+    "finish": {
+      "oneMinute": 3.04,
+      "fiveMinutes": 2.84,
+      "fifteenMinutes": 3.2,
+      "availableMiB": 12409.01953125,
+      "swapInPages": 708622
+    }
+  },
+  "swapInPagesDuringRun": 1,
+  "wallMs": 4968,
+  "finishedAt": "2026-12-21T20:15:17.078Z",
+  "model": null,
+  "startedAt": "2026-12-21T20:15:12.110Z",
+  "usage": null,
+  "concurrentAtStart": 2,
+  "concurrentPeak": 2
+}

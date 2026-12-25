@@ -1,0 +1,54 @@
+{
+  "startedAt": "2026-12-21T20:36:27.626Z",
+  "finishedAt": "2026-12-21T20:40:48.401Z",
+  "wallMs": 260775,
+  "runId": "run_ebd7c3f3-ac95-433c-b8cb-66e5ebe5b09d",
+  "failedStep": 7,
+  "sha": "115c428bf499bdac5fc87ded1df6ba4266b48d33",
+  "runtime": "pi",
+  "retries": 0,
+  "tier": "T1",
+  "judge": false,
+  "viewport": [
+    1280,
+    720
+  ],
+  "flow": "create_sort_rule.flow.ts",
+  "verdict": "failed",
+  "replayCounts": {
+    "replayAttempted": [],
+    "replayed": [],
+    "agentExecuted": [
+      "step-1",
+      "step-3",
+      "step-5",
+      "step-7",
+      "step-9",
+      "step-11",
+      "step-13"
+    ],
+    "fallbackAfterAttempt": [],
+    "validationOrLookupFallback": [],
+    "warnings": []
+  },
+  "classifier": "agent",
+  "classifierSource": "rule",
+  "reviewer": [
+    {
+      "status": "incomplete",
+      "reason": "Reviewer call interrupted or timed out"
+    },
+    {
+      "status": "incomplete",
+      "reason": "Reviewer call interrupted or timed out"
+    },
+    {
+      "status": "incomplete",
+      "reason": "Reviewer call interrupted or timed out"
+    }
+  ],
+  "heals": [],
+  "flowSha": "22e35492cd435661ec5e39f9b64b6940c005d43c",
+  "flowFileSha256": "f4395ec39d8f16f8358675d3094485cc0a02cf22be1e0a29c793f46f9d328964",
+  "harnessSha": "d2513219126d04a7ded37258d19bed3a9de37636"
+}

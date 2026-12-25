@@ -1,0 +1,78 @@
+{
+  "reportFormat": "CTRF",
+  "specVersion": "0.3.0",
+  "reportId": "b5534369-5f21-4b35-a038-d5d0396f24ea",
+  "timestamp": "2026-12-21T20:20:08.654Z",
+  "generatedBy": "playwright-ctrf-json-reporter",
+  "results": {
+    "tool": {
+      "name": "playwright",
+      "version": "1.66.1"
+    },
+    "summary": {
+      "tests": 1,
+      "passed": 0,
+      "failed": 1,
+      "pending": 0,
+      "skipped": 0,
+      "other": 0,
+      "start": 1797884408672,
+      "stop": 1797884417833,
+      "duration": 9161,
+      "suites": 1
+    },
+    "tests": [
+      {
+        "testId": "9e37c1fc17bd6991eca0-b25e1be974bd3e2d786c",
+        "executionId": "2824c6d4-78ec-48e9-81a3-33ab08ae6886",
+        "attemptId": "51eb658b-0048-4235-bfd9-88a8a61006ce",
+        "name": "Create Invoice",
+        "status": "failed",
+        "duration": 8747,
+        "start": 1797884408893,
+        "stop": 1797884417640,
+        "message": "Error: expect(received).toBe(expected) // Object.is equality\n\nExpected: 200\nReceived: 20\n\nCall Log:\n- Timeout 5000ms exceeded while waiting on the predicate",
+        "trace": "Error: expect(received).toBe(expected) // Object.is equality\n\nExpected: 200\nReceived: 20\n\nCall Log:\n- Timeout 5000ms exceeded while waiting on the predicate\n    at <workdir>\n    at <workdir>",
+        "snippet": "  68 |     await expect(page).toHaveURL(/\\/invoices\\/[^/]+\\/edit/);\n  69 |     await expect(page.getByRole(\"heading\", { name: \"Edit Invoice\" })).toBeVisible();\n> 70 |     await expect.poll(async () => money(await definitionOf(page, \"Subtotal\").innerText())).toBe(200);\n     |                                                                                            ^\n  71 |\n  72 |     // Re-open the saved invoice from the server to make sure the subtotal persisted.\n  73 |     await page.reload();",
+        "rawStatus": "failed",
+        "tags": [],
+        "type": "e2e",
+        "filePath": "<workdir>",
+        "retries": 0,
+        "threadId": "worker-0",
+        "flaky": false,
+        "steps": [
+          {
+            "name": "1. From the dashboard click 'Invoices' in the sidebar",
+            "status": "passed"
+          },
+          {
+            "name": "2. Click 'New Invoice'",
+            "status": "passed"
+          },
+          {
+            "name": "3. Click 'company_name' in 'Client' dropdown",
+            "status": "passed"
+          },
+          {
+            "name": "4. Click '+ Add Item'",
+            "status": "passed"
+          },
+          {
+            "name": "5. Type '200' in 'Unit Cost'",
+            "status": "passed"
+          },
+          {
+            "name": "6. Click 'Save'",
+            "status": "failed"
+          }
+        ],
+        "suite": [
+          "playwright/invoiceninja/create_invoice.spec.ts"
+        ],
+        "stdout": [],
+        "stderr": []
+      }
+    ]
+  }
+}

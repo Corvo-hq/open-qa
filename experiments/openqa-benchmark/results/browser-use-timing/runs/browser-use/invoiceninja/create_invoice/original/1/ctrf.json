@@ -1,0 +1,32 @@
+{
+  "reportFormat": "CTRF",
+  "specVersion": "0.3.0",
+  "results": {
+    "tool": {
+      "name": "browser-use",
+      "version": "1.0.12"
+    },
+    "summary": {
+      "tests": 1,
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "pending": 0,
+      "other": 0,
+      "start": 1797886446161,
+      "stop": 1797886540860
+    },
+    "tests": [
+      {
+        "name": "Create Invoice",
+        "status": "passed",
+        "duration": 94699,
+        "message": "All six steps passed. The invoice table appeared; the New Invoice form showed the Create tab; selecting company_name displayed its contact; Add Item created a line with quantity 1; Unit Cost became 200; and Save opened the saved Edit Invoice page showing a line total and subtotal of $200.00.",
+        "extra": {
+          "agentStatus": "completed",
+          "steps": 13
+        }
+      }
+    ]
+  }
+}

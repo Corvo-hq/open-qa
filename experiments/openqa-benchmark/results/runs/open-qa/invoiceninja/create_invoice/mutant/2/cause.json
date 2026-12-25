@@ -1,0 +1,4 @@
+{
+  "truth": "product-bug",
+  "evidence": "Round 2 recorded DOM 000017.ndjson.gz independently matches the reviewed defect and same failed requirement as round 1. Reference evidence: Reviewer evidence includes Subtotal $ 20.00, while the failing step 6 asserts 200."
+}

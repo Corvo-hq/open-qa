@@ -1,0 +1,4 @@
+{
+  "truth": "product-bug",
+  "evidence": "The failing s3 expects a link named Page 1 Page Description. The recorded Book2 view has Page 3 instead, matching the independent proof."
+}

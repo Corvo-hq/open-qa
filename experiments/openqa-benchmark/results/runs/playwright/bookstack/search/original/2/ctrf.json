@@ -1,0 +1,63 @@
+{
+  "reportFormat": "CTRF",
+  "specVersion": "0.3.0",
+  "reportId": "3e3f7284-e79e-4d9b-a814-9b4367f1b1a0",
+  "timestamp": "2026-12-21T20:21:26.168Z",
+  "generatedBy": "playwright-ctrf-json-reporter",
+  "results": {
+    "tool": {
+      "name": "playwright",
+      "version": "1.66.1"
+    },
+    "summary": {
+      "tests": 1,
+      "passed": 1,
+      "failed": 0,
+      "pending": 0,
+      "skipped": 0,
+      "other": 0,
+      "start": 1797884486183,
+      "stop": 1797884487180,
+      "duration": 997,
+      "suites": 1
+    },
+    "tests": [
+      {
+        "testId": "e8f355db822470c95923-9a2c918347ebb024f376",
+        "executionId": "584e91fa-5bfa-486e-8337-3a7d8066514d",
+        "attemptId": "897aab29-c504-4c6c-9e1f-27c8aa9e0d06",
+        "name": "Search",
+        "status": "passed",
+        "duration": 713,
+        "start": 1797884486388,
+        "stop": 1797884487101,
+        "rawStatus": "passed",
+        "tags": [],
+        "type": "e2e",
+        "filePath": "<workdir>",
+        "retries": 0,
+        "threadId": "worker-0",
+        "flaky": false,
+        "steps": [
+          {
+            "name": "1. Click on search icon button",
+            "status": "passed"
+          },
+          {
+            "name": "2. Click on 'Books' link in navigation",
+            "status": "passed"
+          },
+          {
+            "name": "3. Click on book title 'Book2'",
+            "status": "passed"
+          }
+        ],
+        "suite": [
+          "playwright/bookstack/search.spec.ts"
+        ],
+        "stdout": [],
+        "stderr": []
+      }
+    ]
+  }
+}

@@ -1,0 +1,74 @@
+{
+  "reportFormat": "CTRF",
+  "specVersion": "0.3.0",
+  "reportId": "e206a4d9-fad2-46d1-9b44-b7d1071bda35",
+  "timestamp": "2026-12-21T20:21:48.878Z",
+  "generatedBy": "playwright-ctrf-json-reporter",
+  "results": {
+    "tool": {
+      "name": "playwright",
+      "version": "1.66.1"
+    },
+    "summary": {
+      "tests": 1,
+      "passed": 0,
+      "failed": 1,
+      "pending": 0,
+      "skipped": 0,
+      "other": 0,
+      "start": 1797884508893,
+      "stop": 1797884516193,
+      "duration": 7300,
+      "suites": 1
+    },
+    "tests": [
+      {
+        "testId": "702653952b6fbc2d0ce6-53a4f6f979c3d8c62b76",
+        "executionId": "6c27a99e-997e-4cd8-8b6b-f5155652fa30",
+        "attemptId": "25efe16c-bb30-4977-af9f-c33d74cccd4d",
+        "name": "Stop Recurring Invoice",
+        "status": "failed",
+        "duration": 6920,
+        "start": 1797884509105,
+        "stop": 1797884516025,
+        "message": "Error: expect(locator).toHaveCount(expected) failed\n\nLocator:  getByRole('heading', { name: 'Upcoming Recurring Invoices' }).locator('xpath=ancestor::*[.//table][1]').getByRole('table').getByRole('link')\nExpected: 0\nReceived: 2\nTimeout:  5000ms\n\nCall log:\n  - Expect \"toHaveCount\" getByRole('heading', { name: 'Upcoming Recurring Invoices' }).locator('xpath=ancestor::*[.//table][1]').getByRole('table').getByRole('link') with timeout 5000ms\n  - waiting for getByRole('heading', { name: 'Upcoming Recurring Invoices' }).locator('xpath=ancestor::*[.//table][1]').getByRole('table').getByRole('link')\n    14 × locator resolved to 2 elements\n       - unexpected value \"2\"\n",
+        "trace": "Error: expect(locator).toHaveCount(expected) failed\n\nLocator:  getByRole('heading', { name: 'Upcoming Recurring Invoices' }).locator('xpath=ancestor::*[.//table][1]').getByRole('table').getByRole('link')\nExpected: 0\nReceived: 2\nTimeout:  5000ms\n\nCall log:\n  - Expect \"toHaveCount\" getByRole('heading', { name: 'Upcoming Recurring Invoices' }).locator('xpath=ancestor::*[.//table][1]').getByRole('table').getByRole('link') with timeout 5000ms\n  - waiting for getByRole('heading', { name: 'Upcoming Recurring Invoices' }).locator('xpath=ancestor::*[.//table][1]').getByRole('table').getByRole('link')\n    14 × locator resolved to 2 elements\n       - unexpected value \"2\"\n\n    at <workdir>\n    at <workdir>",
+        "snippet": "  49 |     // No invoices listed: the body has no invoice links, just the empty-state row.\n  50 |     await expect(panelTable.getByText(\"No records found\")).toBeVisible();\n> 51 |     await expect(panelTable.getByRole(\"link\")).toHaveCount(0);\n     |                                                ^\n  52 |   });\n  53 | });\n  54 |",
+        "rawStatus": "failed",
+        "tags": [],
+        "type": "e2e",
+        "filePath": "<workdir>",
+        "retries": 0,
+        "threadId": "worker-0",
+        "flaky": false,
+        "steps": [
+          {
+            "name": "1. From the dashboard click 'Recurring Invoices' in the sidebar",
+            "status": "passed"
+          },
+          {
+            "name": "2. Check the checkbox of recurring invoice number '123456' in the table",
+            "status": "passed"
+          },
+          {
+            "name": "3. Click on the 'Actions' dropdown button",
+            "status": "passed"
+          },
+          {
+            "name": "4. Click on the 'Stop' button",
+            "status": "passed"
+          },
+          {
+            "name": "5. Click on 'Dashboard' in the sidebar",
+            "status": "failed"
+          }
+        ],
+        "suite": [
+          "playwright/invoiceninja/stop_recurring_invoice.spec.ts"
+        ],
+        "stdout": [],
+        "stderr": []
+      }
+    ]
+  }
+}

@@ -1,0 +1,67 @@
+{
+  "reportFormat": "CTRF",
+  "specVersion": "0.3.0",
+  "reportId": "441592e4-8690-4ca9-a611-506c8beb5c70",
+  "timestamp": "2026-12-21T20:21:16.204Z",
+  "generatedBy": "playwright-ctrf-json-reporter",
+  "results": {
+    "tool": {
+      "name": "playwright",
+      "version": "1.66.1"
+    },
+    "summary": {
+      "tests": 1,
+      "passed": 1,
+      "failed": 0,
+      "pending": 0,
+      "skipped": 0,
+      "other": 0,
+      "start": 1797884476220,
+      "stop": 1797884477419,
+      "duration": 1199,
+      "suites": 1
+    },
+    "tests": [
+      {
+        "testId": "1d434366007534391885-1fe0158dc25b8bc334a9",
+        "executionId": "cf9763a5-649f-4474-af5f-bb9eaf934f95",
+        "attemptId": "0a108672-6bd1-4ecb-85ab-2bacdb037f7c",
+        "name": "Delete Book",
+        "status": "passed",
+        "duration": 926,
+        "start": 1797884476423,
+        "stop": 1797884477349,
+        "rawStatus": "passed",
+        "tags": [],
+        "type": "e2e",
+        "filePath": "<workdir>",
+        "retries": 0,
+        "threadId": "worker-0",
+        "flaky": false,
+        "steps": [
+          {
+            "name": "1. From the dashboard click 'Books' link in navigation",
+            "status": "passed"
+          },
+          {
+            "name": "2. Click on book title 'Book2'",
+            "status": "passed"
+          },
+          {
+            "name": "3. Click on 'Delete''",
+            "status": "passed"
+          },
+          {
+            "name": "4. Click on 'Confirm''",
+            "status": "passed"
+          }
+        ],
+        "suite": [
+          "playwright/bookstack/delete_book.spec.ts"
+        ],
+        "stdout": [],
+        "stderr": []
+      }
+    ]
+  }
+}

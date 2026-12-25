@@ -1,0 +1,42 @@
+{
+  "startedAt": "2026-12-21T18:44:08.593Z",
+  "finishedAt": "2026-12-21T18:50:27.002Z",
+  "wallMs": 378409,
+  "runId": "run_8dd7c1df-3ade-4abc-a786-a4ca73070ee1",
+  "failedStep": 6,
+  "sha": "115c428bf499bdac5fc87ded1df6ba4266b48d33",
+  "runtime": "pi",
+  "retries": 0,
+  "tier": "T1",
+  "judge": false,
+  "viewport": [
+    1280,
+    720
+  ],
+  "flow": "create_invoice.flow.ts",
+  "verdict": "failed",
+  "classifier": "agent",
+  "classifierSource": "rule",
+  "reviewer": [
+    {
+      "status": "incomplete",
+      "reason": "Reviewer call interrupted or timed out"
+    },
+    {
+      "status": "incomplete",
+      "reason": "Reviewer call interrupted or timed out"
+    },
+    {
+      "status": "incomplete",
+      "reason": "Reviewer call interrupted or timed out"
+    },
+    {
+      "status": "incomplete",
+      "reason": "Reviewer call interrupted or timed out"
+    }
+  ],
+  "heals": [],
+  "flowSha": "1ce6f4b0f2f1c7e47a62a5a4572640070b314074",
+  "flowFileSha256": "b99245b87cc8a68bef097919c14588bb86c8a0a6ac3c439abe2137ae59b26c01",
+  "harnessSha": "d2513219126d04a7ded37258d19bed3a9de37636"
+}

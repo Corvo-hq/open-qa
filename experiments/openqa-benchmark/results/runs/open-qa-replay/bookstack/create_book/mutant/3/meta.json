@@ -1,0 +1,170 @@
+{
+  "startedAt": "2026-12-21T20:08:28.382Z",
+  "finishedAt": "2026-12-21T20:10:49.929Z",
+  "wallMs": 141547,
+  "runId": "run_5f0a5e62-5c61-4e76-b290-9c44f102680f",
+  "failedStep": 7,
+  "sha": "115c428bf499bdac5fc87ded1df6ba4266b48d33",
+  "runtime": "pi",
+  "retries": 0,
+  "tier": "T1",
+  "judge": false,
+  "viewport": [
+    1280,
+    720
+  ],
+  "flow": "create_book.flow.yaml",
+  "verdict": "failed",
+  "replayCounts": {
+    "replayAttempted": [
+      "s2",
+      "s3",
+      "s4",
+      "s5",
+      "s6",
+      "s7"
+    ],
+    "replayed": [
+      "s2",
+      "s3",
+      "s6"
+    ],
+    "agentExecuted": [
+      "s1",
+      "s4",
+      "s5",
+      "s7"
+    ],
+    "fallbackAfterAttempt": [
+      "s4",
+      "s5",
+      "s7"
+    ],
+    "validationOrLookupFallback": [],
+    "warnings": [
+      {
+        "step": "s4",
+        "reason": "Replay stopped at command index 0 (zero-based); 0 of 1 commands completed successfully. Failure: Browser action timed out"
+      },
+      {
+        "step": "s5",
+        "reason": "Replay stopped at command index 0 (zero-based); 0 of 1 commands completed successfully. Failure: Browser action timed out"
+      },
+      {
+        "step": "s7",
+        "reason": "Replay stopped at command index 0 (zero-based); 0 of 1 commands completed successfully. Failure: Replay target changed or is ambiguous"
+      }
+    ],
+    "coverage": "partial"
+  },
+  "classifier": "agent",
+  "classifierSource": "rule",
+  "reviewer": [
+    {
+      "status": "incomplete",
+      "reason": "Reviewer call interrupted or timed out"
+    }
+  ],
+  "heals": [
+    {
+      "step": "s4",
+      "outcome": "passed",
+      "cache": "unavailable",
+      "mode": "review"
+    },
+    {
+      "step": "s5",
+      "outcome": "passed",
+      "cache": "unavailable",
+      "mode": "review"
+    },
+    {
+      "step": "s7",
+      "outcome": "failed",
+      "cache": "unavailable",
+      "mode": "review"
+    }
+  ],
+  "flowSha": "00dbfe40a3190fe3997d761689d387a74b45325d",
+  "flowFileSha256": "759122a1cb7edb635583ccb6303083695c6807a7691773492863af59a2beffe6",
+  "harnessSha": "d2513219126d04a7ded37258d19bed3a9de37636",
+  "tool": "open-qa-replay",
+  "scenario": "bookstack/create_book",
+  "variant": "mutant",
+  "rep": 3,
+  "lane": "bookstack-0",
+  "expected": "fail",
+  "observed": "fail",
+  "bugStep": 7,
+  "exitCode": 1,
+  "loadAverage": {
+    "start": {
+      "oneMinute": 2.4,
+      "fiveMinutes": 3.08,
+      "fifteenMinutes": 3.41,
+      "availableMiB": 12954.48828125,
+      "swapInPages": 708037
+    },
+    "finish": {
+      "oneMinute": 2.41,
+      "fiveMinutes": 3.14,
+      "fifteenMinutes": 3.41,
+      "availableMiB": 12297.78515625,
+      "swapInPages": 708367
+    }
+  },
+  "swapInPagesDuringRun": 330,
+  "model": "Kimi-K3.1-Pro",
+  "usage": {
+    "input": 169988,
+    "cache_read": 84032,
+    "output": 2207,
+    "modelCalls": 22,
+    "roles": {
+      "main": {
+        "wallMs": 50954.070232000005,
+        "modelCalls": 21,
+        "uncachedInput": 14483,
+        "cachedInput": 14720,
+        "output": 365
+      },
+      "reviewer": {
+        "wallMs": 60047.773474999995,
+        "modelCalls": 1,
+        "independentCalls": 1,
+        "independentCallDurationsMs": [
+          60047.773474999995
+        ],
+        "uncachedInput": 0,
+        "cachedInput": 0,
+        "output": 0,
+        "runtimeUsageEventCount": 1
+      },
+      "heal": {
+        "wallMs": 0,
+        "modelCalls": 0,
+        "uncachedInput": 71473,
+        "cachedInput": 69312,
+        "output": 1842
+      }
+    },
+    "costUsd": 0.2107884
+  },
+  "toFailedTypedCheckMs": 78243,
+  "fullRunMs": 141547,
+  "reviewerInterruptedOrTimedOut": 1,
+  "reviewerIncompleteMs": 60047.773474999995,
+  "missingUsageEvents": 1,
+  "timeAfterFailedCheckMs": 63304,
+  "reviewVerdicts": [
+    {
+      "original": "failed",
+      "final": "failed",
+      "status": "incomplete"
+    }
+  ],
+  "observedModel429": false,
+  "observedTimeout": true,
+  "concurrentAtStart": 1,
+  "concurrentPeak": 1
+}

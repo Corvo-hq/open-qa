@@ -1,0 +1,32 @@
+{
+  "reportFormat": "CTRF",
+  "specVersion": "0.3.0",
+  "results": {
+    "tool": {
+      "name": "browser-use",
+      "version": "1.0.12"
+    },
+    "summary": {
+      "tests": 1,
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "pending": 0,
+      "other": 0,
+      "start": 1797886574787,
+      "stop": 1797886681541
+    },
+    "tests": [
+      {
+        "name": "Disable Quotes Module",
+        "status": "passed",
+        "duration": 106754,
+        "message": "All 6 steps passed. The company-logo dropdown showed Account Management; Account Management appeared in the top bar; Enabled Modules displayed its toggles; the third (Quotes) switch changed from aria-checked=true to aria-checked=false; Save showed 'Successfully updated settings' and removed Quotes from the sidebar; and the Dashboard contained neither Upcoming Quotes nor Expired Quotes.",
+        "extra": {
+          "agentStatus": "completed",
+          "steps": 12
+        }
+      }
+    ]
+  }
+}

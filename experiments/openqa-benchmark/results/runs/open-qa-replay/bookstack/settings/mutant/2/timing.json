@@ -1,0 +1,64 @@
+{
+  "startedAt": "2026-12-21T19:55:13.104Z",
+  "finishedAt": "2026-12-21T19:56:46.330Z",
+  "wallMs": 93226,
+  "runId": "run_a7335894-0e7b-4912-a470-e347eff30927",
+  "failedStep": 4,
+  "sha": "115c428bf499bdac5fc87ded1df6ba4266b48d33",
+  "runtime": "pi",
+  "retries": 0,
+  "tier": "T1",
+  "judge": false,
+  "viewport": [
+    1280,
+    720
+  ],
+  "flow": "settings.flow.yaml",
+  "verdict": "failed",
+  "replayCounts": {
+    "replayAttempted": [
+      "s1",
+      "s2",
+      "s3",
+      "s4"
+    ],
+    "replayed": [
+      "s1",
+      "s2",
+      "s3"
+    ],
+    "agentExecuted": [
+      "s4"
+    ],
+    "fallbackAfterAttempt": [
+      "s4"
+    ],
+    "validationOrLookupFallback": [],
+    "warnings": [
+      {
+        "step": "s4",
+        "reason": "Replay stopped at command index 1 (zero-based); 1 of 1 commands completed successfully (indices 0 through 0). Failure: Replay postcondition failed"
+      }
+    ],
+    "coverage": "partial"
+  },
+  "classifier": null,
+  "classifierSource": "fallback",
+  "reviewer": [
+    {
+      "status": "completed",
+      "reason": "Steps s1 through s3 were performed correctly and reached stable views satisfying their expectations. In s4, the actor correctly opened Sorting and allowed repeated checks and observations to complete. The Sorting heading was present, but the required Create Sort Rule link was absent from two visibility checks, the final accessibility snapshot, and the final screenshot. This is a stable product result contradicting that expectation, not an agent action or waiting failure. All actions remained within the target application and step scope, and no separate usability findings were identified."
+    }
+  ],
+  "heals": [
+    {
+      "step": "s4",
+      "outcome": "failed",
+      "cache": "unavailable",
+      "mode": "review"
+    }
+  ],
+  "flowSha": "00dbfe40a3190fe3997d761689d387a74b45325d",
+  "flowFileSha256": "e58f5e6e6161a99b3c53ebb3b49afc8b65291a09954f7b4b6f38d6ade7b95a84",
+  "harnessSha": "d2513219126d04a7ded37258d19bed3a9de37636"
+}

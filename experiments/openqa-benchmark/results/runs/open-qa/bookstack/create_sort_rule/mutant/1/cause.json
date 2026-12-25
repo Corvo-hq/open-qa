@@ -1,0 +1,4 @@
+{
+  "truth": "product-bug",
+  "evidence": "The recorded sorting page shows New Sort Rule followed by Name - Alphabetical (Desc). The s7 condition compares the saved rule with the configured ordering."
+}

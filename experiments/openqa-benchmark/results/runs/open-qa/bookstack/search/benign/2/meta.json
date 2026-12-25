@@ -1,0 +1,102 @@
+{
+  "startedAt": "2026-12-21T20:42:26.930Z",
+  "finishedAt": "2026-12-21T20:43:02.258Z",
+  "wallMs": 35328,
+  "runId": "run_133a6d0a-19a9-4551-9c97-00bf49111374",
+  "failedStep": null,
+  "sha": "115c428bf499bdac5fc87ded1df6ba4266b48d33",
+  "runtime": "pi",
+  "retries": 0,
+  "tier": "T1",
+  "judge": false,
+  "viewport": [
+    1280,
+    720
+  ],
+  "flow": "search.flow.ts",
+  "verdict": "passed",
+  "replayCounts": {
+    "replayAttempted": [],
+    "replayed": [],
+    "agentExecuted": [
+      "step-1",
+      "step-3",
+      "step-5"
+    ],
+    "fallbackAfterAttempt": [],
+    "validationOrLookupFallback": [],
+    "warnings": []
+  },
+  "classifier": null,
+  "classifierSource": null,
+  "reviewer": [
+    {
+      "status": "skipped",
+      "reason": "T1 passed; reviewer runs only on failure"
+    }
+  ],
+  "heals": [],
+  "flowSha": "22e35492cd435661ec5e39f9b64b6940c005d43c",
+  "flowFileSha256": "19d00257fe5a5bf33dbb4cd79bc66aa0c39ea26a9ead300ed6657766c6c63f03",
+  "harnessSha": "d2513219126d04a7ded37258d19bed3a9de37636",
+  "tool": "open-qa",
+  "scenario": "bookstack/search",
+  "variant": "benign",
+  "rep": 2,
+  "lane": "bookstack-1",
+  "expected": "pass",
+  "observed": "pass",
+  "bugStep": 3,
+  "exitCode": 0,
+  "loadAverage": {
+    "start": {
+      "oneMinute": 3.18,
+      "fiveMinutes": 3.98,
+      "fifteenMinutes": 4.33,
+      "availableMiB": 10811.78125,
+      "swapInPages": 720676
+    },
+    "finish": {
+      "oneMinute": 4.03,
+      "fiveMinutes": 4.1,
+      "fifteenMinutes": 4.35,
+      "availableMiB": 11340.12109375,
+      "swapInPages": 721229
+    }
+  },
+  "swapInPagesDuringRun": 553,
+  "model": "Kimi-K3.1-Pro",
+  "usage": {
+    "input": 108147,
+    "cache_read": 71488,
+    "output": 894,
+    "modelCalls": 11,
+    "roles": {
+      "main": {
+        "wallMs": 28852.136240999997,
+        "modelCalls": 11,
+        "uncachedInput": 36659,
+        "cachedInput": 71488,
+        "output": 894
+      }
+    },
+    "costUsd": 0.0965556
+  },
+  "toFailedTypedCheckMs": null,
+  "fullRunMs": 35328,
+  "reviewerInterruptedOrTimedOut": 0,
+  "reviewerIncompleteMs": null,
+  "missingUsageEvents": 0,
+  "timeAfterFailedCheckMs": null,
+  "reviewVerdicts": [
+    {
+      "original": "passed",
+      "final": "passed",
+      "status": "skipped"
+    }
+  ],
+  "observedModel429": false,
+  "observedTimeout": false,
+  "concurrentAtStart": 4,
+  "concurrentPeak": 4
+}

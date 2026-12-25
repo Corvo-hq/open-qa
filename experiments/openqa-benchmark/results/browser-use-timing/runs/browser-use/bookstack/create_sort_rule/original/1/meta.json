@@ -1,0 +1,40 @@
+{
+  "tool": "browser-use",
+  "scenario": "bookstack/create_sort_rule",
+  "variant": "original",
+  "rep": 1,
+  "lane": "bookstack-1",
+  "expected": "pass",
+  "observed": "pass",
+  "failedStep": null,
+  "bugStep": 7,
+  "exitCode": 0,
+  "loadAverage": {
+    "start": {
+      "oneMinute": 4.69,
+      "fiveMinutes": 3.38,
+      "fifteenMinutes": 3.57,
+      "availableMiB": 12501.1484375,
+      "swapInPages": 729567
+    },
+    "finish": {
+      "oneMinute": 4.31,
+      "fiveMinutes": 3.99,
+      "fifteenMinutes": 3.8,
+      "availableMiB": 9520.28515625,
+      "swapInPages": 729915
+    }
+  },
+  "swapInPagesDuringRun": 348,
+  "wallMs": 174659,
+  "finishedAt": "2026-12-21T20:59:12.985Z",
+  "model": "Kimi-K3.1-Pro",
+  "startedAt": "2026-12-21T20:56:18.326Z",
+  "usage": {
+    "input": 343308,
+    "output": 7717,
+    "cache_read": 189952,
+    "cache_write": 0,
+    "requests": 25
+  }
+}

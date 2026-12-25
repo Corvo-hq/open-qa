@@ -1,0 +1,36 @@
+{
+  "tool": "playwright",
+  "scenario": "bookstack/delete_book",
+  "variant": "original",
+  "rep": 3,
+  "lane": "bookstack-1",
+  "expected": "pass",
+  "observed": "pass",
+  "failedStep": null,
+  "bugStep": 4,
+  "exitCode": 0,
+  "loadAverage": {
+    "start": {
+      "oneMinute": 4.74,
+      "fiveMinutes": 4.39,
+      "fifteenMinutes": 4.04,
+      "availableMiB": 12482.03125,
+      "swapInPages": 709500
+    },
+    "finish": {
+      "oneMinute": 5.24,
+      "fiveMinutes": 4.5,
+      "fifteenMinutes": 4.08,
+      "availableMiB": 12977.62109375,
+      "swapInPages": 709500
+    }
+  },
+  "swapInPagesDuringRun": 0,
+  "wallMs": 1652,
+  "finishedAt": "2026-12-21T20:25:38.396Z",
+  "model": null,
+  "startedAt": "2026-12-21T20:25:36.744Z",
+  "usage": null,
+  "concurrentAtStart": 1,
+  "concurrentPeak": 1
+}

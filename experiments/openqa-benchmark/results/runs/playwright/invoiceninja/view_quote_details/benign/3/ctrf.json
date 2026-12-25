@@ -1,0 +1,59 @@
+{
+  "reportFormat": "CTRF",
+  "specVersion": "0.3.0",
+  "reportId": "fa334543-b352-410d-8f47-3d00c3e9d96f",
+  "timestamp": "2026-12-21T20:25:50.943Z",
+  "generatedBy": "playwright-ctrf-json-reporter",
+  "results": {
+    "tool": {
+      "name": "playwright",
+      "version": "1.66.1"
+    },
+    "summary": {
+      "tests": 1,
+      "passed": 1,
+      "failed": 0,
+      "pending": 0,
+      "skipped": 0,
+      "other": 0,
+      "start": 1797884750958,
+      "stop": 1797884753484,
+      "duration": 2526,
+      "suites": 1
+    },
+    "tests": [
+      {
+        "testId": "357aecee7f5c4d521c1a-3d346ce832b0248ca8b4",
+        "executionId": "e8d225e9-c33e-454b-9a0f-8048e7b3fb2e",
+        "attemptId": "e5505855-9df7-49cc-bbe6-5ed0a51f3081",
+        "name": "View quote details",
+        "status": "passed",
+        "duration": 2257,
+        "start": 1797884751155,
+        "stop": 1797884753412,
+        "rawStatus": "passed",
+        "tags": [],
+        "type": "e2e",
+        "filePath": "<workdir>",
+        "retries": 0,
+        "threadId": "worker-0",
+        "flaky": false,
+        "steps": [
+          {
+            "name": "1. From the dashboard click 'Quotes' in the sidebar",
+            "status": "passed"
+          },
+          {
+            "name": "2. Click on the quote number '123456'",
+            "status": "passed"
+          }
+        ],
+        "suite": [
+          "playwright/invoiceninja/view_quote_details.spec.ts"
+        ],
+        "stdout": [],
+        "stderr": []
+      }
+    ]
+  }
+}

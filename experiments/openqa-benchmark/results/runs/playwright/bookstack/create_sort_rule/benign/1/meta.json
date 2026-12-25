@@ -1,0 +1,36 @@
+{
+  "tool": "playwright",
+  "scenario": "bookstack/create_sort_rule",
+  "variant": "benign",
+  "rep": 1,
+  "lane": "bookstack-1",
+  "expected": "pass",
+  "observed": "pass",
+  "failedStep": null,
+  "bugStep": 7,
+  "exitCode": 0,
+  "loadAverage": {
+    "start": {
+      "oneMinute": 7.64,
+      "fiveMinutes": 3.99,
+      "fifteenMinutes": 3.57,
+      "availableMiB": 12163.09375,
+      "swapInPages": 708769
+    },
+    "finish": {
+      "oneMinute": 7.64,
+      "fiveMinutes": 3.99,
+      "fifteenMinutes": 3.57,
+      "availableMiB": 11771.4765625,
+      "swapInPages": 708769
+    }
+  },
+  "swapInPagesDuringRun": 0,
+  "wallMs": 1840,
+  "finishedAt": "2026-12-21T20:16:06.389Z",
+  "model": null,
+  "startedAt": "2026-12-21T20:16:04.549Z",
+  "usage": null,
+  "concurrentAtStart": 1,
+  "concurrentPeak": 1
+}

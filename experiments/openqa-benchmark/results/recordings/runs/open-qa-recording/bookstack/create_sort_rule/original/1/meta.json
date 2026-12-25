@@ -1,0 +1,84 @@
+{
+  "startedAt": "2026-12-21T19:19:27.847Z",
+  "finishedAt": "2026-12-21T19:20:39.266Z",
+  "wallMs": 71419,
+  "runId": "run_9d3b67f7-7cd5-41b8-916d-6127b947f548",
+  "failedStep": null,
+  "sha": "115c428bf499bdac5fc87ded1df6ba4266b48d33",
+  "runtime": "pi",
+  "retries": 0,
+  "tier": "T1",
+  "judge": false,
+  "viewport": [
+    1280,
+    720
+  ],
+  "flow": "create_sort_rule.flow.yaml",
+  "verdict": "passed",
+  "replayCounts": {
+    "replayAttempted": [],
+    "replayed": [],
+    "agentExecuted": [
+      "s1",
+      "s2",
+      "s3",
+      "s4",
+      "s5",
+      "s6",
+      "s7"
+    ],
+    "fallbackAfterAttempt": [],
+    "validationOrLookupFallback": [],
+    "warnings": []
+  },
+  "classifier": null,
+  "classifierSource": null,
+  "reviewer": [
+    {
+      "status": "skipped",
+      "reason": "T1 passed; reviewer runs only on failure"
+    }
+  ],
+  "heals": [],
+  "flowSha": "00dbfe40a3190fe3997d761689d387a74b45325d",
+  "flowFileSha256": "d6a3d04e2e28903dd735b9aa9ce0bc98c1846177772afa58f43ca4871432b11b",
+  "harnessSha": "d2513219126d04a7ded37258d19bed3a9de37636",
+  "tool": "open-qa-recording",
+  "scenario": "bookstack/create_sort_rule",
+  "variant": "original",
+  "rep": 1,
+  "lane": "bookstack-1",
+  "expected": "pass",
+  "observed": "pass",
+  "bugStep": 7,
+  "exitCode": 0,
+  "loadAverage": {
+    "start": {
+      "oneMinute": 3.11,
+      "fiveMinutes": 4.48,
+      "fifteenMinutes": 4.85
+    },
+    "finish": {
+      "oneMinute": 5.01,
+      "fiveMinutes": 4.77,
+      "fifteenMinutes": 4.92
+    }
+  },
+  "model": "Kimi-K3.1-Pro",
+  "usage": {
+    "input": 281919,
+    "cache_read": 196800,
+    "output": 1712,
+    "modelCalls": 23,
+    "roles": {
+      "main": {
+        "wallMs": 65307.97181300001,
+        "modelCalls": 23,
+        "uncachedInput": 85119,
+        "cachedInput": 196800,
+        "output": 1712
+      }
+    },
+    "costUsd": 0.226718
+  }
+}

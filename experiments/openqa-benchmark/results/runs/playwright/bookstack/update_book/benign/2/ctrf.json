@@ -1,0 +1,83 @@
+{
+  "reportFormat": "CTRF",
+  "specVersion": "0.3.0",
+  "reportId": "685320db-6521-4e43-9ac4-5f777e061655",
+  "timestamp": "2026-12-21T20:20:20.756Z",
+  "generatedBy": "playwright-ctrf-json-reporter",
+  "results": {
+    "tool": {
+      "name": "playwright",
+      "version": "1.66.1"
+    },
+    "summary": {
+      "tests": 1,
+      "passed": 1,
+      "failed": 0,
+      "pending": 0,
+      "skipped": 0,
+      "other": 0,
+      "start": 1797884420771,
+      "stop": 1797884422459,
+      "duration": 1688,
+      "suites": 1
+    },
+    "tests": [
+      {
+        "testId": "c2361274f5d8a24c36f2-e9dbc94e7360f06cd27a",
+        "executionId": "4e2093ec-d1b7-41df-a7da-894d5d64dfe9",
+        "attemptId": "f58468db-f287-46b5-818e-b6a2b3b621c7",
+        "name": "Update Book",
+        "status": "passed",
+        "duration": 1399,
+        "start": 1797884420994,
+        "stop": 1797884422393,
+        "rawStatus": "passed",
+        "tags": [],
+        "type": "e2e",
+        "filePath": "<workdir>",
+        "retries": 0,
+        "threadId": "worker-0",
+        "flaky": false,
+        "steps": [
+          {
+            "name": "1. From the dashboard click 'Books' link in navigation",
+            "status": "passed"
+          },
+          {
+            "name": "2. Click on book title 'Book'",
+            "status": "passed"
+          },
+          {
+            "name": "3. Click on 'Edit' link",
+            "status": "passed"
+          },
+          {
+            "name": "4. Replace Name field with 'Updated Book'",
+            "status": "passed"
+          },
+          {
+            "name": "5. Replace Description field with 'Updated Book Description'",
+            "status": "passed"
+          },
+          {
+            "name": "6. Scroll the page down",
+            "status": "passed"
+          },
+          {
+            "name": "7. Click 'Save Book' button",
+            "status": "passed"
+          },
+          {
+            "name": "8. Click 'Books' link in navigation",
+            "status": "passed"
+          }
+        ],
+        "suite": [
+          "playwright/bookstack/update_book.spec.ts"
+        ],
+        "stdout": [],
+        "stderr": []
+      }
+    ]
+  }
+}

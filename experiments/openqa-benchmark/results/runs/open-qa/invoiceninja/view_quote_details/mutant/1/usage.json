@@ -1,0 +1,24 @@
+{
+  "input": 127549,
+  "cache_read": 66944,
+  "output": 914,
+  "modelCalls": 15,
+  "roles": {
+    "main": {
+      "wallMs": 31445.293781,
+      "modelCalls": 11,
+      "uncachedInput": 60605,
+      "cachedInput": 66944,
+      "output": 914
+    },
+    "reviewer": {
+      "wallMs": 240166.31342400002,
+      "modelCalls": 4,
+      "uncachedInput": 0,
+      "cachedInput": 0,
+      "output": 0,
+      "runtimeUsageEventCount": 2
+    }
+  },
+  "costUsd": 0.1437388
+}

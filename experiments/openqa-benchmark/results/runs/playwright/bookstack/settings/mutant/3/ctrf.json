@@ -1,0 +1,70 @@
+{
+  "reportFormat": "CTRF",
+  "specVersion": "0.3.0",
+  "reportId": "175dfb37-41bd-4b76-997a-7880faeb32dd",
+  "timestamp": "2026-12-21T20:26:56.649Z",
+  "generatedBy": "playwright-ctrf-json-reporter",
+  "results": {
+    "tool": {
+      "name": "playwright",
+      "version": "1.66.1"
+    },
+    "summary": {
+      "tests": 1,
+      "passed": 0,
+      "failed": 1,
+      "pending": 0,
+      "skipped": 0,
+      "other": 0,
+      "start": 1797884816663,
+      "stop": 1797884822778,
+      "duration": 6115,
+      "suites": 1
+    },
+    "tests": [
+      {
+        "testId": "82cb469f1206a66e5829-45df41a33b60360289ad",
+        "executionId": "8b081cd6-bc6e-416d-9e90-60ccfdbe1c93",
+        "attemptId": "6a4c9c4d-5944-41ba-b928-a20f9c164809",
+        "name": "Settings",
+        "status": "failed",
+        "duration": 5826,
+        "start": 1797884816860,
+        "stop": 1797884822686,
+        "message": "Error: expect(locator).toBeVisible() failed\n\nLocator: getByRole('link', { name: 'Create Sort Rule' })\nExpected: visible\nTimeout: 5000ms\nError: element(s) not found\n\nCall log:\n  - Expect \"toBeVisible\" getByRole('link', { name: 'Create Sort Rule' }) with timeout 5000ms\n  - waiting for getByRole('link', { name: 'Create Sort Rule' })\n",
+        "trace": "Error: expect(locator).toBeVisible() failed\n\nLocator: getByRole('link', { name: 'Create Sort Rule' })\nExpected: visible\nTimeout: 5000ms\nError: element(s) not found\n\nCall log:\n  - Expect \"toBeVisible\" getByRole('link', { name: 'Create Sort Rule' }) with timeout 5000ms\n  - waiting for getByRole('link', { name: 'Create Sort Rule' })\n\n    at <workdir>\n    at <workdir>",
+        "snippet": "  26 |     await categories.getByRole(\"link\", { name: \"Sorting\" }).click();\n  27 |     await expect(main.getByRole(\"heading\", { level: 1 })).toHaveText(\"Sorting\");\n> 28 |     await expect(page.getByRole(\"link\", { name: \"Create Sort Rule\" })).toBeVisible();\n     |                                                                        ^\n  29 |   });\n  30 | });\n  31 |",
+        "rawStatus": "failed",
+        "tags": [],
+        "type": "e2e",
+        "filePath": "<workdir>",
+        "retries": 0,
+        "threadId": "worker-0",
+        "flaky": false,
+        "steps": [
+          {
+            "name": "1. From the dashboard click 'Settings' in navigation",
+            "status": "passed"
+          },
+          {
+            "name": "2. Click on 'Customization' in sidebar",
+            "status": "passed"
+          },
+          {
+            "name": "3. Click on 'Registration' in sidebar",
+            "status": "passed"
+          },
+          {
+            "name": "4. Click on 'Sorting' in sidebar",
+            "status": "failed"
+          }
+        ],
+        "suite": [
+          "playwright/bookstack/settings.spec.ts"
+        ],
+        "stdout": [],
+        "stderr": []
+      }
+    ]
+  }
+}

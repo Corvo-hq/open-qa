@@ -1,0 +1,32 @@
+{
+  "reportFormat": "CTRF",
+  "specVersion": "0.3.0",
+  "results": {
+    "tool": {
+      "name": "browser-use",
+      "version": "1.0.12"
+    },
+    "summary": {
+      "tests": 1,
+      "passed": 0,
+      "failed": 0,
+      "skipped": 0,
+      "pending": 0,
+      "other": 1,
+      "start": 1797886551978,
+      "stop": 1797886552015
+    },
+    "tests": [
+      {
+        "name": "View Quote Details",
+        "status": "other",
+        "duration": 37,
+        "message": "status=error success=None error=The browser-harness socket path is 113 bytes, over the 107-byte limit of this OS: <workdir> Set BH_RUNTIME_DIR to a short directory only you can write to (e.g. ~/.bh), or shorten BH_HOME / XDG_CONFIG_HOME / TMPDIR.",
+        "extra": {
+          "agentStatus": "error",
+          "steps": 0
+        }
+      }
+    ]
+  }
+}

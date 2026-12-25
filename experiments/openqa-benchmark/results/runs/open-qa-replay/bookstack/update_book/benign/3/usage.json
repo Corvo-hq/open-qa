@@ -1,0 +1,32 @@
+{
+  "input": 59382,
+  "cache_read": 43072,
+  "output": 952,
+  "modelCalls": 11,
+  "roles": {
+    "main": {
+      "wallMs": 22936.117632000005,
+      "modelCalls": 10
+    },
+    "reviewer": {
+      "wallMs": 60040.918798,
+      "modelCalls": 1,
+      "independentCalls": 1,
+      "independentCallDurationsMs": [
+        60040.918798
+      ],
+      "uncachedInput": 0,
+      "cachedInput": 0,
+      "output": 0,
+      "runtimeUsageEventCount": 1
+    },
+    "heal": {
+      "wallMs": 0,
+      "modelCalls": 0,
+      "uncachedInput": 16310,
+      "cachedInput": 43072,
+      "output": 952
+    }
+  },
+  "costUsd": 0.0507544
+}

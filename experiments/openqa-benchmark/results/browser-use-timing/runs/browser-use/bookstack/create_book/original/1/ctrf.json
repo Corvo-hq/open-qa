@@ -1,0 +1,32 @@
+{
+  "reportFormat": "CTRF",
+  "specVersion": "0.3.0",
+  "results": {
+    "tool": {
+      "name": "browser-use",
+      "version": "1.0.12"
+    },
+    "summary": {
+      "tests": 1,
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "pending": 0,
+      "other": 0,
+      "start": 1797886441387,
+      "stop": 1797886567680
+    },
+    "tests": [
+      {
+        "name": "Create Book",
+        "status": "passed",
+        "duration": 126293,
+        "message": "All 7 steps passed. Books listing opened; the Create New Book form showed Save Book; Name and Description were entered; scrolling exposed Cancel and Save Book; saving opened the page titled “New Book | BookStack”; returning to Books showed the original Book, Book1, and Book2 entries with Description unchanged, plus one New Book entry with New Book Description.",
+        "extra": {
+          "agentStatus": "completed",
+          "steps": 17
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,79 @@
+{
+  "reportFormat": "CTRF",
+  "specVersion": "0.3.0",
+  "reportId": "7fff327d-4003-4949-8336-ad0422371a35",
+  "timestamp": "2026-12-21T20:15:39.495Z",
+  "generatedBy": "playwright-ctrf-json-reporter",
+  "results": {
+    "tool": {
+      "name": "playwright",
+      "version": "1.66.1"
+    },
+    "summary": {
+      "tests": 1,
+      "passed": 1,
+      "failed": 0,
+      "pending": 0,
+      "skipped": 0,
+      "other": 0,
+      "start": 1797884139567,
+      "stop": 1797884140924,
+      "duration": 1357,
+      "suites": 1
+    },
+    "tests": [
+      {
+        "testId": "4f32ec885970aef4fb6f-239db02a1ddd237f4b63",
+        "executionId": "071b23ca-6631-4352-bc4d-56ecc5c1b9b2",
+        "attemptId": "c848836f-d223-409f-96c0-74cb022994ec",
+        "name": "Create Sort Rule",
+        "status": "passed",
+        "duration": 1072,
+        "start": 1797884139781,
+        "stop": 1797884140853,
+        "rawStatus": "passed",
+        "tags": [],
+        "type": "e2e",
+        "filePath": "<workdir>",
+        "retries": 0,
+        "threadId": "worker-0",
+        "flaky": false,
+        "steps": [
+          {
+            "name": "1. From the dashboard click 'Settings' in navigation",
+            "status": "passed"
+          },
+          {
+            "name": "2. Click on 'Sorting' in sidebar",
+            "status": "passed"
+          },
+          {
+            "name": "3. Click on 'Create Sort Rule' button",
+            "status": "passed"
+          },
+          {
+            "name": "4. Type 'New Sort Rule' in sort rule name input field",
+            "status": "passed"
+          },
+          {
+            "name": "5. Scroll the page down",
+            "status": "passed"
+          },
+          {
+            "name": "6. Click on the plus button for 'Name - Alphabetical (Asc)'",
+            "status": "passed"
+          },
+          {
+            "name": "7. Click 'Save'",
+            "status": "passed"
+          }
+        ],
+        "suite": [
+          "playwright/bookstack/create_sort_rule.spec.ts"
+        ],
+        "stdout": [],
+        "stderr": []
+      }
+    ]
+  }
+}

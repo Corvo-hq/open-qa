@@ -1,0 +1,138 @@
+{
+  "startedAt": "2026-12-21T19:25:20.228Z",
+  "finishedAt": "2026-12-21T19:26:48.539Z",
+  "wallMs": 88311,
+  "runId": "run_8f95e74c-64e0-44bd-a9ef-573a14f8c051",
+  "failedStep": 3,
+  "sha": "115c428bf499bdac5fc87ded1df6ba4266b48d33",
+  "runtime": "pi",
+  "retries": 0,
+  "tier": "T1",
+  "judge": false,
+  "viewport": [
+    1280,
+    720
+  ],
+  "flow": "search.flow.yaml",
+  "verdict": "failed",
+  "replayCounts": {
+    "replayAttempted": [
+      "s1",
+      "s2",
+      "s3"
+    ],
+    "replayed": [
+      "s1",
+      "s2"
+    ],
+    "agentExecuted": [
+      "s3"
+    ],
+    "fallbackAfterAttempt": [
+      "s3"
+    ],
+    "validationOrLookupFallback": [],
+    "warnings": [
+      {
+        "step": "s3",
+        "reason": "Replay stopped at command index 1 (zero-based); 1 of 1 commands completed successfully (indices 0 through 0). Failure: Replay postcondition failed"
+      }
+    ],
+    "coverage": "partial"
+  },
+  "classifier": null,
+  "classifierSource": "fallback",
+  "reviewer": [
+    {
+      "status": "completed",
+      "reason": "All three instructed clicks were performed within scope and each step reached a stable page. Steps s1 and s2 satisfied all expectations. In s3, Book2 opened correctly, but two completed visibility checks and the final snapshot and screenshot show a content link titled \"Page 3\" instead of the required \"Page 1 Page Description\" link. This is a stable product-result mismatch; the agent's click and waiting behavior were correct."
+    }
+  ],
+  "heals": [
+    {
+      "step": "s3",
+      "outcome": "failed",
+      "cache": "unavailable",
+      "mode": "review"
+    }
+  ],
+  "flowSha": "00dbfe40a3190fe3997d761689d387a74b45325d",
+  "flowFileSha256": "1279e37e68b43b66e04ec4e9f3e43ba6633c0878f76bcb50e0f336ca2be7010b",
+  "harnessSha": "d2513219126d04a7ded37258d19bed3a9de37636",
+  "tool": "open-qa-replay",
+  "scenario": "bookstack/search",
+  "variant": "mutant",
+  "rep": 1,
+  "lane": "bookstack-1",
+  "expected": "fail",
+  "observed": "fail",
+  "bugStep": 3,
+  "exitCode": 1,
+  "loadAverage": {
+    "start": {
+      "oneMinute": 4.02,
+      "fiveMinutes": 4.59,
+      "fifteenMinutes": 4.85,
+      "availableMiB": 10739.47265625,
+      "swapInPages": 688908
+    },
+    "finish": {
+      "oneMinute": 3.62,
+      "fiveMinutes": 4.37,
+      "fifteenMinutes": 4.75,
+      "availableMiB": 11427.38671875,
+      "swapInPages": 689001
+    }
+  },
+  "swapInPagesDuringRun": 93,
+  "model": "Kimi-K3.1-Pro",
+  "usage": {
+    "input": 37801,
+    "cache_read": 5696,
+    "output": 4107,
+    "modelCalls": 5,
+    "roles": {
+      "main": {
+        "wallMs": 14464.085099,
+        "modelCalls": 4
+      },
+      "reviewer": {
+        "wallMs": 46467.113271,
+        "modelCalls": 1,
+        "independentCalls": 1,
+        "independentCallDurationsMs": [
+          46467.113271
+        ],
+        "uncachedInput": 16355,
+        "cachedInput": 0,
+        "output": 3501,
+        "runtimeUsageEventCount": 1
+      },
+      "heal": {
+        "wallMs": 0,
+        "modelCalls": 0,
+        "uncachedInput": 15750,
+        "cachedInput": 5696,
+        "output": 606
+      }
+    },
+    "costUsd": 0.10641919999999999
+  },
+  "toFailedTypedCheckMs": 13537,
+  "fullRunMs": 88311,
+  "reviewerInterruptedOrTimedOut": 0,
+  "reviewerIncompleteMs": 0,
+  "missingUsageEvents": 0,
+  "timeAfterFailedCheckMs": 74774,
+  "reviewVerdicts": [
+    {
+      "original": "failed",
+      "final": "failed",
+      "status": "completed"
+    }
+  ],
+  "observedModel429": false,
+  "observedTimeout": false,
+  "concurrentAtStart": 2,
+  "concurrentPeak": 2
+}

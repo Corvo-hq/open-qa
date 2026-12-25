@@ -1,0 +1,75 @@
+{
+  "reportFormat": "CTRF",
+  "specVersion": "0.3.0",
+  "reportId": "b34693ed-a83f-456d-961e-a97d152d24ef",
+  "timestamp": "2026-12-21T20:15:12.556Z",
+  "generatedBy": "playwright-ctrf-json-reporter",
+  "results": {
+    "tool": {
+      "name": "playwright",
+      "version": "1.66.1"
+    },
+    "summary": {
+      "tests": 1,
+      "passed": 1,
+      "failed": 0,
+      "pending": 0,
+      "skipped": 0,
+      "other": 0,
+      "start": 1797884112616,
+      "stop": 1797884117057,
+      "duration": 4441,
+      "suites": 1
+    },
+    "tests": [
+      {
+        "testId": "9e37c1fc17bd6991eca0-b25e1be974bd3e2d786c",
+        "executionId": "7423616e-baf4-450f-a70c-21b925f7bdcd",
+        "attemptId": "4f9fed42-a49c-44ab-b654-6de883866edd",
+        "name": "Create Invoice",
+        "status": "passed",
+        "duration": 4155,
+        "start": 1797884112823,
+        "stop": 1797884116978,
+        "rawStatus": "passed",
+        "tags": [],
+        "type": "e2e",
+        "filePath": "<workdir>",
+        "retries": 0,
+        "threadId": "worker-0",
+        "flaky": false,
+        "steps": [
+          {
+            "name": "1. From the dashboard click 'Invoices' in the sidebar",
+            "status": "passed"
+          },
+          {
+            "name": "2. Click 'New Invoice'",
+            "status": "passed"
+          },
+          {
+            "name": "3. Click 'company_name' in 'Client' dropdown",
+            "status": "passed"
+          },
+          {
+            "name": "4. Click '+ Add Item'",
+            "status": "passed"
+          },
+          {
+            "name": "5. Type '200' in 'Unit Cost'",
+            "status": "passed"
+          },
+          {
+            "name": "6. Click 'Save'",
+            "status": "passed"
+          }
+        ],
+        "suite": [
+          "playwright/invoiceninja/create_invoice.spec.ts"
+        ],
+        "stdout": [],
+        "stderr": []
+      }
+    ]
+  }
+}

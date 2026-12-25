@@ -1,0 +1,4 @@
+{
+  "truth": "product-bug",
+  "evidence": "Reviewer evidence includes Subtotal $ 20.00, while the failing step 6 asserts 200."
+}

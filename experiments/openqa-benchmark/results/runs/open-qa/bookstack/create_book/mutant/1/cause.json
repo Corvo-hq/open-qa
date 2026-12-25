@@ -1,0 +1,4 @@
+{
+  "truth": "product-bug",
+  "evidence": "Run records the new book description as Bad Description; the step 7 assertion compares the expected book list."
+}

@@ -1,0 +1,4 @@
+{
+  "truth": "product-bug",
+  "evidence": "The Book2 recording labels a content link Page 3. Requirement s3 fails when comparing the book contents with the earlier search results, consistent with the independently verified Page 1 replacement."
+}

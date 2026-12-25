@@ -1,0 +1,81 @@
+{
+  "startedAt": "2026-12-21T19:21:04.958Z",
+  "finishedAt": "2026-12-21T19:21:44.117Z",
+  "wallMs": 39159,
+  "runId": "run_a400802e-2d86-44e2-9c2e-939ad85d1c48",
+  "failedStep": null,
+  "sha": "115c428bf499bdac5fc87ded1df6ba4266b48d33",
+  "runtime": "pi",
+  "retries": 0,
+  "tier": "T1",
+  "judge": false,
+  "viewport": [
+    1280,
+    720
+  ],
+  "flow": "delete_book.flow.yaml",
+  "verdict": "passed",
+  "replayCounts": {
+    "replayAttempted": [],
+    "replayed": [],
+    "agentExecuted": [
+      "s1",
+      "s2",
+      "s3",
+      "s4"
+    ],
+    "fallbackAfterAttempt": [],
+    "validationOrLookupFallback": [],
+    "warnings": []
+  },
+  "classifier": null,
+  "classifierSource": null,
+  "reviewer": [
+    {
+      "status": "skipped",
+      "reason": "T1 passed; reviewer runs only on failure"
+    }
+  ],
+  "heals": [],
+  "flowSha": "00dbfe40a3190fe3997d761689d387a74b45325d",
+  "flowFileSha256": "a7034e34a4d396fc3f574a766b5101026d73397e77a3269ed456540d974f2cb5",
+  "harnessSha": "d2513219126d04a7ded37258d19bed3a9de37636",
+  "tool": "open-qa-recording",
+  "scenario": "bookstack/delete_book",
+  "variant": "original",
+  "rep": 1,
+  "lane": "bookstack-0",
+  "expected": "pass",
+  "observed": "pass",
+  "bugStep": 4,
+  "exitCode": 0,
+  "loadAverage": {
+    "start": {
+      "oneMinute": 4.7,
+      "fiveMinutes": 4.71,
+      "fifteenMinutes": 4.9
+    },
+    "finish": {
+      "oneMinute": 5.7,
+      "fiveMinutes": 5,
+      "fifteenMinutes": 4.99
+    }
+  },
+  "model": "Kimi-K3.1-Pro",
+  "usage": {
+    "input": 163280,
+    "cache_read": 85184,
+    "output": 1275,
+    "modelCalls": 15,
+    "roles": {
+      "main": {
+        "wallMs": 32958.078708,
+        "modelCalls": 15,
+        "uncachedInput": 78096,
+        "cachedInput": 85184,
+        "output": 1275
+      }
+    },
+    "costUsd": 0.1859788
+  }
+}

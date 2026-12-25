@@ -1,0 +1,115 @@
+{
+  "startedAt": "2026-12-21T19:03:12.487Z",
+  "finishedAt": "2026-12-21T19:06:22.131Z",
+  "wallMs": 189644,
+  "runId": "run_9f7155db-b3c1-41b0-935f-9e2186ded77f",
+  "failedStep": 4,
+  "sha": "115c428bf499bdac5fc87ded1df6ba4266b48d33",
+  "runtime": "pi",
+  "retries": 0,
+  "tier": "T1",
+  "judge": false,
+  "viewport": [
+    1280,
+    720
+  ],
+  "flow": "delete_book.flow.ts",
+  "verdict": "failed",
+  "replayCounts": {
+    "replayAttempted": [],
+    "replayed": [],
+    "agentExecuted": [
+      "step-1",
+      "step-3",
+      "step-5",
+      "step-7"
+    ],
+    "fallbackAfterAttempt": [],
+    "validationOrLookupFallback": [],
+    "warnings": []
+  },
+  "classifier": "agent",
+  "classifierSource": "rule",
+  "reviewer": [
+    {
+      "status": "incomplete",
+      "reason": "Reviewer call interrupted or timed out"
+    },
+    {
+      "status": "incomplete",
+      "reason": "Reviewer call interrupted or timed out"
+    }
+  ],
+  "heals": [],
+  "flowSha": "22e35492cd435661ec5e39f9b64b6940c005d43c",
+  "flowFileSha256": "68f2e76cf80b2199c7f6be1252a563b1a14a47f757366afe7c01e776eaf191c9",
+  "harnessSha": "d2513219126d04a7ded37258d19bed3a9de37636",
+  "tool": "open-qa",
+  "scenario": "bookstack/delete_book",
+  "variant": "mutant",
+  "rep": 1,
+  "lane": "bookstack-1",
+  "expected": "fail",
+  "observed": "fail",
+  "bugStep": 4,
+  "exitCode": 1,
+  "loadAverage": {
+    "start": {
+      "oneMinute": 5.61,
+      "fiveMinutes": 4.63,
+      "fifteenMinutes": 4.6
+    },
+    "finish": {
+      "oneMinute": 5.84,
+      "fiveMinutes": 5.47,
+      "fifteenMinutes": 4.96
+    }
+  },
+  "model": "Kimi-K3.1-Pro",
+  "usage": {
+    "input": 162995,
+    "cache_read": 81344,
+    "output": 1283,
+    "modelCalls": 17,
+    "roles": {
+      "main": {
+        "wallMs": 49681.802533999995,
+        "modelCalls": 15,
+        "uncachedInput": 81651,
+        "cachedInput": 81344,
+        "output": 1283
+      },
+      "reviewer": {
+        "wallMs": 120079.48999000002,
+        "modelCalls": 2,
+        "uncachedInput": 0,
+        "cachedInput": 0,
+        "output": 0,
+        "runtimeUsageEventCount": 2
+      }
+    },
+    "costUsd": 0.19240079999999998
+  },
+  "toFailedTypedCheckMs": 65969,
+  "fullRunMs": 189644,
+  "reviewerInterruptedOrTimedOut": 2,
+  "reviewerIncompleteMs": 120079.48999000002,
+  "missingUsageEvents": 2,
+  "timeAfterFailedCheckMs": 123675,
+  "reviewVerdicts": [
+    {
+      "original": "failed",
+      "final": "failed",
+      "status": "incomplete"
+    },
+    {
+      "original": "failed",
+      "final": "failed",
+      "status": "incomplete"
+    }
+  ],
+  "observedModel429": false,
+  "observedTimeout": true,
+  "concurrentAtStart": 2,
+  "concurrentPeak": 3
+}

@@ -1,0 +1,32 @@
+{
+  "reportFormat": "CTRF",
+  "specVersion": "0.3.0",
+  "results": {
+    "tool": {
+      "name": "browser-use",
+      "version": "1.0.12"
+    },
+    "summary": {
+      "tests": 1,
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "pending": 0,
+      "other": 0,
+      "start": 1797886692798,
+      "stop": 1797886761342
+    },
+    "tests": [
+      {
+        "name": "View Invoice Details",
+        "status": "passed",
+        "duration": 68544,
+        "message": "Step 1 passed: clicking Invoices displayed the invoice table. Step 2 passed: invoice #123456 showed product_name1 and product_name2, each with unit cost $60,000.00, quantity 1, and line total $60,000.00. The two line totals sum to $120,000.00, matching the displayed subtotal of $120,000.00.",
+        "extra": {
+          "agentStatus": "completed",
+          "steps": 9
+        }
+      }
+    ]
+  }
+}

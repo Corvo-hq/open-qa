@@ -1,0 +1,4 @@
+{
+  "truth": "product-bug",
+  "evidence": "The formal invoice detail recording contains the injected $180,000.00 amount. The s2 typed check compares the product-line calculation with that subtotal. The independent probe verifies the product lines sum to $120,000.00."
+}

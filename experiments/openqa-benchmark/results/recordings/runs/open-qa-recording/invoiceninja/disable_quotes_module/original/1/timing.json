@@ -1,0 +1,45 @@
+{
+  "startedAt": "2026-12-21T19:19:35.014Z",
+  "finishedAt": "2026-12-21T19:21:08.585Z",
+  "wallMs": 93571,
+  "runId": "run_23fe2099-5488-42e8-9148-c8a17ef7654e",
+  "failedStep": null,
+  "sha": "115c428bf499bdac5fc87ded1df6ba4266b48d33",
+  "runtime": "pi",
+  "retries": 0,
+  "tier": "T1",
+  "judge": false,
+  "viewport": [
+    1280,
+    720
+  ],
+  "flow": "disable_quotes_module.flow.yaml",
+  "verdict": "passed",
+  "replayCounts": {
+    "replayAttempted": [],
+    "replayed": [],
+    "agentExecuted": [
+      "s1",
+      "s2",
+      "s3",
+      "s4",
+      "s5",
+      "s6"
+    ],
+    "fallbackAfterAttempt": [],
+    "validationOrLookupFallback": [],
+    "warnings": []
+  },
+  "classifier": null,
+  "classifierSource": null,
+  "reviewer": [
+    {
+      "status": "skipped",
+      "reason": "T1 passed; reviewer runs only on failure"
+    }
+  ],
+  "heals": [],
+  "flowSha": "6d61c24654d7295e7dffeca1a8aebb9200a32bf6",
+  "flowFileSha256": "b503ea04610ac38b145e4d787fbfdd0660c83255031b98362c0f853114a158a2",
+  "harnessSha": "d2513219126d04a7ded37258d19bed3a9de37636"
+}

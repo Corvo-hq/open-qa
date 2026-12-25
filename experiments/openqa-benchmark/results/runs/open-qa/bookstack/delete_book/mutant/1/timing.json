@@ -1,0 +1,47 @@
+{
+  "startedAt": "2026-12-21T19:03:13.374Z",
+  "finishedAt": "2026-12-21T19:06:22.069Z",
+  "wallMs": 188695,
+  "runId": "run_9f7155db-b3c1-41b0-935f-9e2186ded77f",
+  "failedStep": 4,
+  "sha": "115c428bf499bdac5fc87ded1df6ba4266b48d33",
+  "runtime": "pi",
+  "retries": 0,
+  "tier": "T1",
+  "judge": false,
+  "viewport": [
+    1280,
+    720
+  ],
+  "flow": "delete_book.flow.ts",
+  "verdict": "failed",
+  "replayCounts": {
+    "replayAttempted": [],
+    "replayed": [],
+    "agentExecuted": [
+      "step-1",
+      "step-3",
+      "step-5",
+      "step-7"
+    ],
+    "fallbackAfterAttempt": [],
+    "validationOrLookupFallback": [],
+    "warnings": []
+  },
+  "classifier": "agent",
+  "classifierSource": "rule",
+  "reviewer": [
+    {
+      "status": "incomplete",
+      "reason": "Reviewer call interrupted or timed out"
+    },
+    {
+      "status": "incomplete",
+      "reason": "Reviewer call interrupted or timed out"
+    }
+  ],
+  "heals": [],
+  "flowSha": "22e35492cd435661ec5e39f9b64b6940c005d43c",
+  "flowFileSha256": "68f2e76cf80b2199c7f6be1252a563b1a14a47f757366afe7c01e776eaf191c9",
+  "harnessSha": "d2513219126d04a7ded37258d19bed3a9de37636"
+}

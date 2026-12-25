@@ -1,0 +1,4 @@
+{
+  "truth": "product-bug",
+  "evidence": "Round 2 recorded DOM 000006.ndjson.gz independently matches the reviewed defect and same failed requirement as round 1. Reference evidence: The dashboard recording includes the Upcoming Recurring Invoices table and the stopped invoice 123456, the exact condition tested by the failed requirement."
+}

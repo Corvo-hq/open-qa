@@ -1,0 +1,4 @@
+{
+  "truth": "product-bug",
+  "evidence": "Round 2 recorded DOM 000010.ndjson.gz independently matches the reviewed defect and same failed requirement as round 1. Reference evidence: The recorded Books grid includes duplicate Book cards after deleting Book2; the failing requirement checks that only the selected entry disappeared."
+}

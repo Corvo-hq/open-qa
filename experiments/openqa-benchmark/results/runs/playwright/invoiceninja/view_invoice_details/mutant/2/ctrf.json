@@ -1,0 +1,62 @@
+{
+  "reportFormat": "CTRF",
+  "specVersion": "0.3.0",
+  "reportId": "b2173fe2-fb64-47fa-8a0b-fe296607da32",
+  "timestamp": "2026-12-21T20:23:12.342Z",
+  "generatedBy": "playwright-ctrf-json-reporter",
+  "results": {
+    "tool": {
+      "name": "playwright",
+      "version": "1.66.1"
+    },
+    "summary": {
+      "tests": 1,
+      "passed": 0,
+      "failed": 1,
+      "pending": 0,
+      "skipped": 0,
+      "other": 0,
+      "start": 1797884592357,
+      "stop": 1797884604178,
+      "duration": 11821,
+      "suites": 1
+    },
+    "tests": [
+      {
+        "testId": "760a81f0310247353dcb-91daf8f87bda7d9c3986",
+        "executionId": "8bba020d-f13f-4e0a-a2da-7ccdb322ed46",
+        "attemptId": "fe7de26c-3e27-4eed-8a39-80172c7aae71",
+        "name": "View Invoice Details",
+        "status": "failed",
+        "duration": 11475,
+        "start": 1797884592560,
+        "stop": 1797884604035,
+        "message": "Error: sum of line totals vs subtotal\n\nexpect(received).toBeCloseTo(expected, precision)\n\nExpected: 120000\nReceived: 180000\n\nExpected precision:    2\nExpected difference: < 0.005\nReceived difference:   60000\n\nCall Log:\n- Timeout 10000ms exceeded while waiting on the predicate",
+        "trace": "Error: sum of line totals vs subtotal\n\nexpect(received).toBeCloseTo(expected, precision)\n\nExpected: 120000\nReceived: 180000\n\nExpected precision:    2\nExpected difference: < 0.005\nReceived difference:   60000\n\nCall Log:\n- Timeout 10000ms exceeded while waiting on the predicate\n    at <workdir>\n    at <workdir>",
+        "snippet": "  63 |       }\n  64 |       expect(money(await subtotal.innerText()), \"sum of line totals vs subtotal\").toBeCloseTo(sum, 2);\n> 65 |     }).toPass({ timeout: 10_000 });\n     |        ^\n  66 |   });\n  67 | });\n  68 |",
+        "rawStatus": "failed",
+        "tags": [],
+        "type": "e2e",
+        "filePath": "<workdir>",
+        "retries": 0,
+        "threadId": "worker-0",
+        "flaky": false,
+        "steps": [
+          {
+            "name": "1. From the dashboard click 'Invoices' in the sidebar",
+            "status": "passed"
+          },
+          {
+            "name": "2. Click the invoice number '123456'",
+            "status": "failed"
+          }
+        ],
+        "suite": [
+          "playwright/invoiceninja/view_invoice_details.spec.ts"
+        ],
+        "stdout": [],
+        "stderr": []
+      }
+    ]
+  }
+}

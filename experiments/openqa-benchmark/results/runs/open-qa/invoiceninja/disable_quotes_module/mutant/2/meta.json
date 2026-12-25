@@ -1,0 +1,157 @@
+{
+  "startedAt": "2026-12-21T20:41:06.367Z",
+  "finishedAt": "2026-12-21T20:47:37.432Z",
+  "wallMs": 391065,
+  "runId": "run_2fa8d11f-cd28-458f-86f6-8c533ef57a8d",
+  "failedStep": 6,
+  "sha": "115c428bf499bdac5fc87ded1df6ba4266b48d33",
+  "runtime": "pi",
+  "retries": 0,
+  "tier": "T1",
+  "judge": false,
+  "viewport": [
+    1280,
+    720
+  ],
+  "flow": "disable_quotes_module.flow.ts",
+  "verdict": "failed",
+  "replayCounts": {
+    "replayAttempted": [],
+    "replayed": [],
+    "agentExecuted": [
+      "step-1",
+      "step-4",
+      "step-7",
+      "step-10",
+      "step-13",
+      "step-16"
+    ],
+    "fallbackAfterAttempt": [],
+    "validationOrLookupFallback": [],
+    "warnings": []
+  },
+  "classifier": "agent",
+  "classifierSource": "rule",
+  "reviewer": [
+    {
+      "status": "incomplete",
+      "reason": "Reviewer call interrupted or timed out"
+    },
+    {
+      "status": "incomplete",
+      "reason": "Reviewer call interrupted or timed out"
+    },
+    {
+      "status": "incomplete",
+      "reason": "Reviewer call interrupted or timed out"
+    },
+    {
+      "status": "incomplete",
+      "reason": "Reviewer call interrupted or timed out"
+    },
+    {
+      "status": "incomplete",
+      "reason": "Reviewer call interrupted or timed out"
+    }
+  ],
+  "heals": [],
+  "flowSha": "1ce6f4b0f2f1c7e47a62a5a4572640070b314074",
+  "flowFileSha256": "6b1bc262bb06a6f7519a95cb75dfd9591f5df22cf6058851c0b1651005a0950d",
+  "harnessSha": "d2513219126d04a7ded37258d19bed3a9de37636",
+  "tool": "open-qa",
+  "scenario": "invoiceninja/disable_quotes_module",
+  "variant": "mutant",
+  "rep": 2,
+  "lane": "invoiceninja-0",
+  "expected": "fail",
+  "observed": "fail",
+  "bugStep": 6,
+  "exitCode": 1,
+  "loadAverage": {
+    "start": {
+      "oneMinute": 3.71,
+      "fiveMinutes": 4.25,
+      "fifteenMinutes": 4.43,
+      "availableMiB": 10924.640625,
+      "swapInPages": 717568
+    },
+    "finish": {
+      "oneMinute": 3.63,
+      "fiveMinutes": 3.54,
+      "fifteenMinutes": 4.02,
+      "availableMiB": 12527.77734375,
+      "swapInPages": 721628
+    }
+  },
+  "swapInPagesDuringRun": 4060,
+  "model": "Kimi-K3.1-Pro",
+  "usage": {
+    "input": 445372,
+    "cache_read": 305152,
+    "output": 1927,
+    "modelCalls": 26,
+    "roles": {
+      "main": {
+        "wallMs": 58347.27702600001,
+        "modelCalls": 21,
+        "uncachedInput": 140220,
+        "cachedInput": 305152,
+        "output": 1927
+      },
+      "reviewer": {
+        "wallMs": 300252.265476,
+        "modelCalls": 5,
+        "independentCalls": 5,
+        "independentCallDurationsMs": [
+          60051.206261,
+          60065.95062800002,
+          60051.414089,
+          60025.44682999997,
+          60058.247667999996
+        ],
+        "uncachedInput": 0,
+        "cachedInput": 0,
+        "output": 0,
+        "runtimeUsageEventCount": 3
+      }
+    },
+    "costUsd": 0.3607404
+  },
+  "toFailedTypedCheckMs": 85772,
+  "fullRunMs": 391065,
+  "reviewerInterruptedOrTimedOut": 5,
+  "reviewerIncompleteMs": 300252.265476,
+  "missingUsageEvents": 5,
+  "timeAfterFailedCheckMs": 305293,
+  "reviewVerdicts": [
+    {
+      "original": "failed",
+      "final": "failed",
+      "status": "incomplete"
+    },
+    {
+      "original": "failed",
+      "final": "failed",
+      "status": "incomplete"
+    },
+    {
+      "original": "failed",
+      "final": "failed",
+      "status": "incomplete"
+    },
+    {
+      "original": "failed",
+      "final": "failed",
+      "status": "incomplete"
+    },
+    {
+      "original": "failed",
+      "final": "failed",
+      "status": "incomplete"
+    }
+  ],
+  "observedModel429": false,
+  "observedTimeout": true,
+  "concurrentAtStart": 4,
+  "concurrentPeak": 4
+}

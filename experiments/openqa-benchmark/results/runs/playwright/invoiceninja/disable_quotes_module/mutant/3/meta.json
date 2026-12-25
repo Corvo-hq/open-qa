@@ -1,0 +1,36 @@
+{
+  "tool": "playwright",
+  "scenario": "invoiceninja/disable_quotes_module",
+  "variant": "mutant",
+  "rep": 3,
+  "lane": "invoiceninja-1",
+  "expected": "fail",
+  "observed": "fail",
+  "failedStep": 6,
+  "bugStep": 6,
+  "exitCode": 1,
+  "loadAverage": {
+    "start": {
+      "oneMinute": 4.33,
+      "fiveMinutes": 4.51,
+      "fifteenMinutes": 4.13,
+      "availableMiB": 13195.98046875,
+      "swapInPages": 709693
+    },
+    "finish": {
+      "oneMinute": 4.65,
+      "fiveMinutes": 4.57,
+      "fifteenMinutes": 4.16,
+      "availableMiB": 12052.5390625,
+      "swapInPages": 709696
+    }
+  },
+  "swapInPagesDuringRun": 3,
+  "wallMs": 8052,
+  "finishedAt": "2026-12-21T20:27:25.267Z",
+  "model": null,
+  "startedAt": "2026-12-21T20:27:17.215Z",
+  "usage": null,
+  "concurrentAtStart": 1,
+  "concurrentPeak": 1
+}

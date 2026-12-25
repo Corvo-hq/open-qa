@@ -1,0 +1,40 @@
+{
+  "tool": "browser-use",
+  "scenario": "invoiceninja/disable_quotes_module",
+  "variant": "original",
+  "rep": 1,
+  "lane": "invoiceninja-1",
+  "expected": "pass",
+  "observed": "pass",
+  "failedStep": null,
+  "bugStep": 6,
+  "exitCode": 0,
+  "loadAverage": {
+    "start": {
+      "oneMinute": 4.25,
+      "fiveMinutes": 3.26,
+      "fifteenMinutes": 3.53,
+      "availableMiB": 12747.1953125,
+      "swapInPages": 729562
+    },
+    "finish": {
+      "oneMinute": 5.18,
+      "fiveMinutes": 3.99,
+      "fifteenMinutes": 3.78,
+      "availableMiB": 10012.79296875,
+      "swapInPages": 729774
+    }
+  },
+  "swapInPagesDuringRun": 212,
+  "wallMs": 110756,
+  "finishedAt": "2026-12-21T20:58:01.824Z",
+  "model": "Kimi-K3.1-Pro",
+  "startedAt": "2026-12-21T20:56:11.068Z",
+  "usage": {
+    "input": 178587,
+    "output": 5014,
+    "cache_read": 13696,
+    "cache_write": 0,
+    "requests": 12
+  }
+}
