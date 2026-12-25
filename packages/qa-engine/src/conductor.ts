@@ -31,6 +31,7 @@ import {
 } from "./protocol/cached-replay";
 import { compile } from "./compile";
 import { parseFlow } from "./flow";
+import type { ProviderRegistry } from "./providers";
 import {
   executeProgram,
   ProgramStepError,
@@ -189,6 +190,8 @@ export interface ConductorDeps {
   stageSecrets?: readonly string[];
   replayCache?: ReplayCache;
   replay?: "off";
+  // Registry the plan was compiled with; program steps on custom surfaces and tools need it.
+  providers?: ProviderRegistry;
   replayImage?(runId: string, crop: string): Promise<string | undefined>;
   // Total best-effort wait after resources are released, outside the run budget.
   cacheWriteTimeoutMs?: number;
@@ -1053,16 +1056,32 @@ class Attempt {
       );
       // IDs are excluded from step hashes; reuse validation and normalization for
       // repeated dynamic steps without recompiling every actor and view each time.
+      // Carry every plan field that feeds the step hash so program steps hash like YAML steps.
+      const { plan } = this;
+      const providers = this.deps.providers;
       const compiled = compile(
-        parseFlow({
-          key: this.plan.key,
-          name: this.plan.name,
-          story: this.plan.story,
-          prod: this.plan.prod,
-          actors: this.programActors,
-          views: this.plan.views,
-          steps: [{ id: "program-step", actor, ...spec }],
-        })
+        parseFlow(
+          {
+            key: plan.key,
+            name: plan.name,
+            story: plan.story,
+            version: plan.version,
+            ...(plan.covers && { covers: plan.covers }),
+            ...(plan.traceability && { traceability: plan.traceability }),
+            prod: plan.prod,
+            actors: this.programActors,
+            views: plan.views,
+            ...(plan.expectAlways.length && {
+              expect_always: plan.expectAlways.map(({ type, ...params }) => ({ [type]: params })),
+            }),
+            steps: [{ id: "program-step", actor, ...spec }],
+          },
+          {},
+          plan.acceptance ? { acceptance: plan.acceptance.criteria } : {},
+          providers
+        ),
+        undefined,
+        { providers }
       );
       template = compiled.lanes.find((lane) => lane.actor === actor)!.steps[0]!;
       this.programStepTemplates.set(cacheKey, template);

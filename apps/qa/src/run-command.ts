@@ -667,6 +667,7 @@ export async function runCommand(
         retries,
         level: options.level,
         runStore,
+        providers,
         stage: {
           ...(Object.values(plan.views).some((view) => view.surface === "email")
             ? { email: requiredEmail(env) }
