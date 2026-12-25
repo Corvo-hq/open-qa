@@ -1,0 +1,36 @@
+key: invoiceninja.create_invoice-yaml
+name: Create an invoice (YAML)
+story: An admin bills a client for one item and the saved invoice shows the right subtotal.
+actors:
+  tester: { views: [web] }
+views:
+  web: { surface: web }
+steps:
+  - id: s1
+    do: "From the dashboard click 'Invoices' in the sidebar"
+    expect:
+      - web.visible: { role: heading, name: "Invoices", within: 10s }
+      - web.visible: { role: link, name: "123456_draft", within: 10s }
+  - id: s2
+    do: "Click 'New Invoice'"
+    expect:
+      - web.visible: { role: heading, name: "New Invoice", within: 10s }
+      - web.visible: { role: link, name: "Create", within: 10s }
+  - id: s3
+    do: "Click 'company_name' in 'Client' dropdown"
+    expect:
+      - web.visible: { text: "Contacts", within: 10s }
+      - web.visible: { text: "email@example.com", within: 10s }
+  - id: s4
+    do: "Click '+ Add Item'"
+    expect:
+      - web.visible: { role: columnheader, name: "Quantity", within: 10s }
+  - id: s5
+    do: "Type '200' in 'Unit Cost'"
+    expect:
+      - web.visible: { role: columnheader, name: "Unit Cost", within: 10s }
+  - id: s6
+    do: "Click 'Save'"
+    expect:
+      - web.visible: { role: heading, name: "Edit Invoice", within: 10s }
+      - web.visible: { text: "$ 200.00", within: 10s }

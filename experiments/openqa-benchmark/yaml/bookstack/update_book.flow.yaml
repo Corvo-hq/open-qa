@@ -1,0 +1,50 @@
+key: bookstack.update_book-yaml
+name: Update a book (YAML)
+story: An admin renames a book, rewrites its description and finds only that book changed in the books list.
+actors:
+  tester: { views: [web] }
+views:
+  web: { surface: web }
+steps:
+  - id: s1
+    do: "From the dashboard click 'Books' link in navigation"
+    expect:
+      - web.url: { matches: "/books", within: 10s }
+      - web.visible: { role: heading, name: "Books", within: 10s }
+      - web.visible: { role: link, name: "Book Description", within: 10s }
+      - web.visible: { role: link, name: "Book1 Description", within: 10s }
+      - web.visible: { role: link, name: "Book2 Description", within: 10s }
+  - id: s2
+    do: "Click on book title 'Book'"
+    expect:
+      - web.url: { matches: "/books/", within: 10s }
+      - web.visible: { role: heading, name: "Book", within: 10s }
+  - id: s3
+    do: "Click on 'Edit' link"
+    expect:
+      - web.visible: { role: heading, name: "Edit Book", within: 10s }
+      - web.visible: { role: textbox, name: "Name", within: 10s }
+  - id: s4
+    do: "Replace Name field with 'Updated Book'"
+    expect:
+      - web.visible: { role: textbox, name: "Name", within: 10s }
+  - id: s5
+    do: "Replace Description field with 'Updated Book Description'"
+    expect:
+      - web.visible: { text: "Description", within: 10s }
+  - id: s6
+    do: "Scroll the page down"
+    expect:
+      - web.visible: { text: "Cancel", within: 10s }
+      - web.visible: { role: button, name: "Save Book", within: 10s }
+  - id: s7
+    do: "Click 'Save Book' button"
+    expect:
+      - web.visible: { role: heading, name: "Updated Book", within: 10s }
+  - id: s8
+    do: "Click 'Books' link in navigation"
+    expect:
+      - web.visible: { role: heading, name: "Books", within: 10s }
+      - web.visible: { role: link, name: "Updated Book Updated Book Description", within: 10s }
+      - web.visible: { role: link, name: "Book1 Description", within: 10s }
+      - web.visible: { role: link, name: "Book2 Description", within: 10s }

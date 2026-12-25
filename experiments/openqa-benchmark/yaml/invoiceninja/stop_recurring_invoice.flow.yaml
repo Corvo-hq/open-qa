@@ -1,0 +1,29 @@
+key: invoiceninja.stop_recurring_invoice-yaml
+name: Stop a recurring invoice (YAML)
+story: An admin stops a recurring invoice and it disappears from the upcoming recurring invoices.
+actors:
+  tester: { views: [web] }
+views:
+  web: { surface: web }
+steps:
+  - id: s1
+    do: "From the dashboard click 'Recurring Invoices' in the sidebar"
+    expect:
+      - web.visible: { role: heading, name: "Recurring Invoices", within: 10s }
+      - web.visible: { role: link, name: "123456", within: 10s }
+  - id: s2
+    do: "Check the checkbox of recurring invoice number '123456' in the table"
+    expect:
+      - web.visible: { role: button, name: "Actions", within: 10s }
+  - id: s3
+    do: "Click on the 'Actions' dropdown button"
+    expect:
+      - web.visible: { role: button, name: "Stop", within: 10s }
+  - id: s4
+    do: "Click on the 'Stop' button"
+    expect:
+      - web.visible: { role: cell, name: "Paused", within: 10s }
+  - id: s5
+    do: "Click on 'Dashboard' in the sidebar"
+    expect:
+      - web.visible: { role: heading, name: "Dashboard", within: 10s }

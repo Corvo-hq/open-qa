@@ -1,0 +1,32 @@
+key: bookstack.delete_book-yaml
+name: Delete a book (YAML)
+story: An admin deletes one book and every other book stays in the books list.
+actors:
+  tester: { views: [web] }
+views:
+  web: { surface: web }
+steps:
+  - id: s1
+    do: "From the dashboard click 'Books' link in navigation"
+    expect:
+      - web.url: { matches: "/books", within: 10s }
+      - web.visible: { role: heading, name: "Books", within: 10s }
+      - web.visible: { role: link, name: "Book Description", within: 10s }
+      - web.visible: { role: link, name: "Book1 Description", within: 10s }
+      - web.visible: { role: link, name: "Book2 Description", within: 10s }
+  - id: s2
+    do: "Click on book title 'Book2'"
+    expect:
+      - web.url: { matches: "/books/", within: 10s }
+      - web.visible: { role: heading, name: "Book2", within: 10s }
+  - id: s3
+    do: "Click on 'Delete'"
+    expect:
+      - web.visible: { role: heading, name: "Delete Book", within: 10s }
+      - web.visible: { role: button, name: "Confirm", within: 10s }
+  - id: s4
+    do: "Click on 'Confirm'"
+    expect:
+      - web.visible: { role: heading, name: "Books", within: 10s }
+      - web.visible: { role: link, name: "Book Description", within: 10s }
+      - web.visible: { role: link, name: "Book1 Description", within: 10s }

@@ -1,0 +1,45 @@
+key: bookstack.create_book-yaml
+name: Create a book (YAML)
+story: An admin adds a new book and finds it in the books list next to the books that were there before.
+actors:
+  tester: { views: [web] }
+views:
+  web: { surface: web }
+steps:
+  - id: s1
+    do: "From the dashboard click 'Books' link in navigation"
+    expect:
+      - web.url: { matches: "/books", within: 10s }
+      - web.visible: { role: heading, name: "Books", within: 10s }
+      - web.visible: { role: link, name: "Book1 Description", within: 10s }
+      - web.visible: { role: link, name: "Book2 Description", within: 10s }
+  - id: s2
+    do: "Click 'Create New Book' link"
+    expect:
+      - web.visible: { role: heading, name: "Create New Book", within: 10s }
+      - web.visible: { role: button, name: "Save Book", within: 10s }
+  - id: s3
+    do: "Type 'New Book' in the Name field"
+    expect:
+      - web.visible: { role: textbox, name: "Name", within: 10s }
+  - id: s4
+    do: "Type 'New Book Description' in the Description textarea"
+    expect:
+      - web.visible: { text: "Description", within: 10s }
+  - id: s5
+    do: "Scroll the page down"
+    expect:
+      - web.visible: { text: "Cancel", within: 10s }
+      - web.visible: { role: button, name: "Save Book", within: 10s }
+  - id: s6
+    do: "Click 'Save Book' button"
+    expect:
+      - web.url: { matches: "/books/", within: 10s }
+      - web.visible: { role: heading, name: "New Book", within: 10s }
+  - id: s7
+    do: "Click 'Books' link in navigation"
+    expect:
+      - web.visible: { role: heading, name: "Books", within: 10s }
+      - web.visible: { role: link, name: "New Book New Book Description", within: 10s }
+      - web.visible: { role: link, name: "Book1 Description", within: 10s }
+      - web.visible: { role: link, name: "Book2 Description", within: 10s }

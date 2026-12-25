@@ -1,0 +1,25 @@
+key: bookstack.settings-yaml
+name: Browse the settings pages (YAML)
+story: An admin opens the settings and moves through the customization, registration and sorting sections.
+actors:
+  tester: { views: [web] }
+views:
+  web: { surface: web }
+steps:
+  - id: s1
+    do: "From the dashboard click 'Settings' in navigation"
+    expect:
+      - web.visible: { role: button, name: "Save Settings", within: 10s }
+  - id: s2
+    do: "Click on 'Customization' in sidebar"
+    expect:
+      - web.visible: { role: heading, name: "Customization", within: 10s }
+  - id: s3
+    do: "Click on 'Registration' in sidebar"
+    expect:
+      - web.visible: { role: heading, name: "Registration", within: 10s }
+  - id: s4
+    do: "Click on 'Sorting' in sidebar"
+    expect:
+      - web.visible: { role: heading, name: "Sorting", within: 10s }
+      - web.visible: { role: link, name: "Create Sort Rule", within: 10s }

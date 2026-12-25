@@ -1,0 +1,19 @@
+key: invoiceninja.view_quote_details-yaml
+name: View quote details (YAML)
+story: An admin opens a quote and the listed products add up to its subtotal.
+actors:
+  tester: { views: [web] }
+views:
+  web: { surface: web }
+steps:
+  - id: s1
+    do: "From the dashboard click 'Quotes' in the sidebar"
+    expect:
+      - web.visible: { role: heading, name: "Quotes", within: 10s }
+      - web.visible: { role: link, name: "123456", within: 10s }
+  - id: s2
+    do: "Click on the quote number '123456'"
+    expect:
+      - web.visible: { role: heading, name: "Edit Quote", within: 10s }
+      - web.visible: { role: columnheader, name: "Line Total", within: 10s }
+      - web.visible: { text: "$ 60,000.00", within: 10s }

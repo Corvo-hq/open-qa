@@ -1,0 +1,42 @@
+key: bookstack.create_sort_rule-yaml
+name: Create a sort rule (YAML)
+story: An admin defines a new sort rule in the settings and finds it in the list of sort rules.
+actors:
+  tester: { views: [web] }
+views:
+  web: { surface: web }
+steps:
+  - id: s1
+    do: "From the dashboard click 'Settings' in navigation"
+    expect:
+      - web.visible: { role: heading, name: "Features & Security", within: 10s }
+      - web.visible: { role: link, name: "Features & Security", within: 10s }
+  - id: s2
+    do: "Click on 'Sorting' in sidebar"
+    expect:
+      - web.visible: { role: heading, name: "Sorting", within: 10s }
+      - web.visible: { role: link, name: "Sorting", within: 10s }
+      - web.visible: { role: link, name: "Create Sort Rule", within: 10s }
+  - id: s3
+    do: "Click on 'Create Sort Rule' button"
+    expect:
+      - web.visible: { role: heading, name: "Create Sort Rule", within: 10s }
+  - id: s4
+    do: "Type 'New Sort Rule' in sort rule name input field"
+    expect:
+      - web.visible: { role: textbox, name: "Name", within: 10s }
+  - id: s5
+    do: "Scroll the page down"
+    expect:
+      - web.visible: { role: button, name: "Save", within: 10s }
+  - id: s6
+    do: "Click on the plus button for 'Name - Alphabetical (Asc)'"
+    expect:
+      - web.visible: { text: "Name - Alphabetical (Asc)", within: 10s }
+      - web.visible: { role: button, name: "Remove", within: 10s }
+  - id: s7
+    do: "Click 'Save'"
+    expect:
+      - web.visible: { role: heading, name: "Sort Rules", within: 10s }
+      - web.visible: { role: link, name: "New Sort Rule", within: 10s }
+      - web.visible: { text: "Name - Alphabetical (Asc)", within: 10s }

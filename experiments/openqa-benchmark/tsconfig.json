@@ -1,0 +1,16 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "types": ["node"],
+    "typeRoots": ["../../apps/qa/node_modules/@types"],
+    "strict": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "paths": {
+      "@corvo/qa-engine": ["../../packages/qa-engine/src/index.ts"]
+    }
+  },
+  "include": ["bookstack", "invoiceninja", "hooks"]
+}

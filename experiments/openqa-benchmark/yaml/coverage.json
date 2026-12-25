@@ -1,0 +1,508 @@
+{
+  "note": "How far the typed checks of each YAML step cover the expectation in public/requirements.md. No step uses judge or a visual check. covered: the checks express the expectation. partial: some of it is checked. not_covered: the central claim is not checked, only that the page is there.",
+  "flows": {
+    "bookstack.create_book-yaml": [
+      {
+        "step": "s1",
+        "expected": "Books listing page appears",
+        "checks": [
+          "web.url: { matches: \"/books\", within: 10s }",
+          "web.visible: { role: heading, name: \"Books\", within: 10s }",
+          "web.visible: { role: link, name: \"Book1 Description\", within: 10s }",
+          "web.visible: { role: link, name: \"Book2 Description\", within: 10s }"
+        ],
+        "coverage": "covered"
+      },
+      {
+        "step": "s2",
+        "expected": "Book creation form opens with 'Save Book' button",
+        "checks": [
+          "web.visible: { role: heading, name: \"Create New Book\", within: 10s }",
+          "web.visible: { role: button, name: \"Save Book\", within: 10s }"
+        ],
+        "coverage": "covered"
+      },
+      {
+        "step": "s3",
+        "expected": "Name field contains typed text",
+        "checks": ["web.visible: { role: textbox, name: \"Name\", within: 10s }"],
+        "coverage": "not_covered",
+        "missing": "A typed check cannot read an input value. The step only checks that the Name field is there."
+      },
+      {
+        "step": "s4",
+        "expected": "Description textarea contains typed text",
+        "checks": ["web.visible: { text: \"Description\", within: 10s }"],
+        "coverage": "not_covered",
+        "missing": "The description is inside an iframe, which web.visible does not read. The step only checks the Description label."
+      },
+      {
+        "step": "s5",
+        "expected": "'Cancel' and 'Save Book' buttons are visible",
+        "checks": [
+          "web.visible: { text: \"Cancel\", within: 10s }",
+          "web.visible: { role: button, name: \"Save Book\", within: 10s }"
+        ],
+        "coverage": "covered"
+      },
+      {
+        "step": "s6",
+        "expected": "Page title contains 'New Book'",
+        "checks": [
+          "web.url: { matches: \"/books/\", within: 10s }",
+          "web.visible: { role: heading, name: \"New Book\", within: 10s }"
+        ],
+        "coverage": "covered"
+      },
+      {
+        "step": "s7",
+        "expected": "Books list (title, description) before and after is consistent with user activities",
+        "checks": [
+          "web.visible: { role: heading, name: \"Books\", within: 10s }",
+          "web.visible: { role: link, name: \"New Book New Book Description\", within: 10s }",
+          "web.visible: { role: link, name: \"Book1 Description\", within: 10s }",
+          "web.visible: { role: link, name: \"Book2 Description\", within: 10s }"
+        ],
+        "coverage": "partial",
+        "missing": "New Book (title and description), Book1 and Book2 are checked. The original book named 'Book' is not checked on its own, because its text is part of the new book's text; nothing checks that there are no extra books."
+      }
+    ],
+    "bookstack.update_book-yaml": [
+      {
+        "step": "s1",
+        "expected": "Books listing page appears",
+        "checks": [
+          "web.url: { matches: \"/books\", within: 10s }",
+          "web.visible: { role: heading, name: \"Books\", within: 10s }",
+          "web.visible: { role: link, name: \"Book Description\", within: 10s }",
+          "web.visible: { role: link, name: \"Book1 Description\", within: 10s }",
+          "web.visible: { role: link, name: \"Book2 Description\", within: 10s }"
+        ],
+        "coverage": "covered"
+      },
+      {
+        "step": "s2",
+        "expected": "Page contains title 'Book'",
+        "checks": [
+          "web.url: { matches: \"/books/\", within: 10s }",
+          "web.visible: { role: heading, name: \"Book\", within: 10s }"
+        ],
+        "coverage": "partial",
+        "missing": "The heading is matched as a substring, so 'Book1' or 'Edit Book' would also pass."
+      },
+      {
+        "step": "s3",
+        "expected": "Edit book form is present with 'Book' in name field",
+        "checks": [
+          "web.visible: { role: heading, name: \"Edit Book\", within: 10s }",
+          "web.visible: { role: textbox, name: \"Name\", within: 10s }"
+        ],
+        "coverage": "partial",
+        "missing": "The form is checked. The value 'Book' in the Name field is not, because a typed check cannot read an input value."
+      },
+      {
+        "step": "s4",
+        "expected": "Name field contains replaced text",
+        "checks": ["web.visible: { role: textbox, name: \"Name\", within: 10s }"],
+        "coverage": "not_covered",
+        "missing": "A typed check cannot read an input value. The step only checks that the Name field is there."
+      },
+      {
+        "step": "s5",
+        "expected": "Description textarea contains replaced text",
+        "checks": ["web.visible: { text: \"Description\", within: 10s }"],
+        "coverage": "not_covered",
+        "missing": "The description is inside an iframe, which web.visible does not read. The step only checks the Description label."
+      },
+      {
+        "step": "s6",
+        "expected": "'Cancel' and 'Save Book' buttons are visible",
+        "checks": [
+          "web.visible: { text: \"Cancel\", within: 10s }",
+          "web.visible: { role: button, name: \"Save Book\", within: 10s }"
+        ],
+        "coverage": "covered"
+      },
+      {
+        "step": "s7",
+        "expected": "Page title contains 'Updated Book'",
+        "checks": ["web.visible: { role: heading, name: \"Updated Book\", within: 10s }"],
+        "coverage": "covered"
+      },
+      {
+        "step": "s8",
+        "expected": "Books list before and after is consistent with user activities",
+        "checks": [
+          "web.visible: { role: heading, name: \"Books\", within: 10s }",
+          "web.visible: { role: link, name: \"Updated Book Updated Book Description\", within: 10s }",
+          "web.visible: { role: link, name: \"Book1 Description\", within: 10s }",
+          "web.visible: { role: link, name: \"Book2 Description\", within: 10s }"
+        ],
+        "coverage": "partial",
+        "missing": "The updated book (title and description), Book1 and Book2 are checked. Nothing checks that the old entry is gone or that there are no extra books."
+      }
+    ],
+    "bookstack.create_sort_rule-yaml": [
+      {
+        "step": "s1",
+        "expected": "'Features & Security' is active in sidebar.",
+        "checks": [
+          "web.visible: { role: heading, name: \"Features & Security\", within: 10s }",
+          "web.visible: { role: link, name: \"Features & Security\", within: 10s }"
+        ],
+        "coverage": "partial",
+        "missing": "The sidebar link and the section heading are checked. That the link is the active one is only shown by style, which a typed check cannot read."
+      },
+      {
+        "step": "s2",
+        "expected": "Sidebar has 'Sorting' as active. Page with title 'Sorting' and 'Create Sort Rule' button appear",
+        "checks": [
+          "web.visible: { role: heading, name: \"Sorting\", within: 10s }",
+          "web.visible: { role: link, name: \"Sorting\", within: 10s }",
+          "web.visible: { role: link, name: \"Create Sort Rule\", within: 10s }"
+        ],
+        "coverage": "partial",
+        "missing": "Title, button and sidebar link are checked. That the link is the active one is only shown by style."
+      },
+      {
+        "step": "s3",
+        "expected": "Page with title 'Create Sort Rule' is shown",
+        "checks": ["web.visible: { role: heading, name: \"Create Sort Rule\", within: 10s }"],
+        "coverage": "covered"
+      },
+      {
+        "step": "s4",
+        "expected": "Input field contains typed text",
+        "checks": ["web.visible: { role: textbox, name: \"Name\", within: 10s }"],
+        "coverage": "not_covered",
+        "missing": "A typed check cannot read an input value. The step only checks that the Name field is there."
+      },
+      {
+        "step": "s5",
+        "expected": "A 'Save' button appears",
+        "checks": ["web.visible: { role: button, name: \"Save\", within: 10s }"],
+        "coverage": "covered"
+      },
+      {
+        "step": "s6",
+        "expected": "Sort operation moved to 'Configured Operations' list",
+        "checks": [
+          "web.visible: { text: \"Name - Alphabetical (Asc)\", within: 10s }",
+          "web.visible: { role: button, name: \"Remove\", within: 10s }"
+        ],
+        "coverage": "partial",
+        "missing": "Checks that the operation is still shown and that a Remove button is visible. A typed check cannot be limited to one list, so it does not prove that the operation is in 'Configured Operations' and gone from the other list."
+      },
+      {
+        "step": "s7",
+        "expected": "Sort rules list before and after is consistent with user's newly created sort rule",
+        "checks": [
+          "web.visible: { role: heading, name: \"Sort Rules\", within: 10s }",
+          "web.visible: { role: link, name: \"New Sort Rule\", within: 10s }",
+          "web.visible: { text: \"Name - Alphabetical (Asc)\", within: 10s }"
+        ],
+        "coverage": "partial",
+        "missing": "The new rule and its operation are visible. The list before saving is not compared, because a typed check cannot keep or compare lists."
+      }
+    ],
+    "bookstack.delete_book-yaml": [
+      {
+        "step": "s1",
+        "expected": "Books listing page appears",
+        "checks": [
+          "web.url: { matches: \"/books\", within: 10s }",
+          "web.visible: { role: heading, name: \"Books\", within: 10s }",
+          "web.visible: { role: link, name: \"Book Description\", within: 10s }",
+          "web.visible: { role: link, name: \"Book1 Description\", within: 10s }",
+          "web.visible: { role: link, name: \"Book2 Description\", within: 10s }"
+        ],
+        "coverage": "covered"
+      },
+      {
+        "step": "s2",
+        "expected": "Page contains title 'Book2'",
+        "checks": [
+          "web.url: { matches: \"/books/\", within: 10s }",
+          "web.visible: { role: heading, name: \"Book2\", within: 10s }"
+        ],
+        "coverage": "covered"
+      },
+      {
+        "step": "s3",
+        "expected": "Delete confirmation page is shown",
+        "checks": [
+          "web.visible: { role: heading, name: \"Delete Book\", within: 10s }",
+          "web.visible: { role: button, name: \"Confirm\", within: 10s }"
+        ],
+        "coverage": "covered"
+      },
+      {
+        "step": "s4",
+        "expected": "The books list before deletion equals the books list after deletion plus exactly the deleted book (book titles only).",
+        "checks": [
+          "web.visible: { role: heading, name: \"Books\", within: 10s }",
+          "web.visible: { role: link, name: \"Book Description\", within: 10s }",
+          "web.visible: { role: link, name: \"Book1 Description\", within: 10s }"
+        ],
+        "coverage": "partial",
+        "missing": "Book and Book1 are still visible. That Book2 is gone is not checked, because a typed check cannot assert absence; the two lists are not compared."
+      }
+    ],
+    "bookstack.search-yaml": [
+      {
+        "step": "s1",
+        "expected": "Search results page appear with 'Update Search' button",
+        "checks": ["web.visible: { role: heading, name: \"Search Results\", within: 10s }"],
+        "coverage": "partial",
+        "missing": "The results page is checked. 'Update Search' is below the 1280x720 window, and web.visible only accepts elements inside the window."
+      },
+      {
+        "step": "s2",
+        "expected": "Books listing page is shown",
+        "checks": [
+          "web.url: { matches: \"/books\", within: 10s }",
+          "web.visible: { role: heading, name: \"Books\", within: 10s }"
+        ],
+        "coverage": "covered"
+      },
+      {
+        "step": "s3",
+        "expected": "The chapters and pages in 'Book2' is consistent with previous search results",
+        "checks": [
+          "web.visible: { role: heading, name: \"Book2\", within: 10s }",
+          "web.visible: { role: link, name: \"Chapter 1 Description\", within: 10s }",
+          "web.visible: { role: link, name: \"Chapter 2 Description\", within: 10s }",
+          "web.visible: { role: link, name: \"Page 1 Page Description\", within: 10s }"
+        ],
+        "coverage": "partial",
+        "missing": "Both chapters and the page of Book2 are checked against fixed text from the original data. They are not compared with the search results of step 1."
+      }
+    ],
+    "bookstack.settings-yaml": [
+      {
+        "step": "s1",
+        "expected": "Page with 'Save Settings' button appear",
+        "checks": ["web.visible: { role: button, name: \"Save Settings\", within: 10s }"],
+        "coverage": "covered"
+      },
+      {
+        "step": "s2",
+        "expected": "Page with title 'Customization' and 'Save Settings' button appear",
+        "checks": ["web.visible: { role: heading, name: \"Customization\", within: 10s }"],
+        "coverage": "partial",
+        "missing": "The title is checked. 'Save Settings' is below the window."
+      },
+      {
+        "step": "s3",
+        "expected": "Page with title 'Registration' and 'Save Settings' button appear",
+        "checks": ["web.visible: { role: heading, name: \"Registration\", within: 10s }"],
+        "coverage": "partial",
+        "missing": "The title is checked. 'Save Settings' is below the window."
+      },
+      {
+        "step": "s4",
+        "expected": "Page with title 'Sorting' and 'Create Sort Rule' button appear",
+        "checks": [
+          "web.visible: { role: heading, name: \"Sorting\", within: 10s }",
+          "web.visible: { role: link, name: \"Create Sort Rule\", within: 10s }"
+        ],
+        "coverage": "covered"
+      }
+    ],
+    "invoiceninja.create_invoice-yaml": [
+      {
+        "step": "s1",
+        "expected": "A table of invoices is displayed (no need to check columns)",
+        "checks": [
+          "web.visible: { role: heading, name: \"Invoices\", within: 10s }",
+          "web.visible: { role: link, name: \"123456_draft\", within: 10s }"
+        ],
+        "coverage": "covered"
+      },
+      {
+        "step": "s2",
+        "expected": "A 'New Invoice' form with 'Create' tab is shown",
+        "checks": [
+          "web.visible: { role: heading, name: \"New Invoice\", within: 10s }",
+          "web.visible: { role: link, name: \"Create\", within: 10s }"
+        ],
+        "coverage": "covered"
+      },
+      {
+        "step": "s3",
+        "expected": "The contacts for client is shown",
+        "checks": [
+          "web.visible: { text: \"Contacts\", within: 10s }",
+          "web.visible: { text: \"email@example.com\", within: 10s }"
+        ],
+        "coverage": "covered"
+      },
+      {
+        "step": "s4",
+        "expected": "A line with quantity 1 is present",
+        "checks": ["web.visible: { role: columnheader, name: \"Quantity\", within: 10s }"],
+        "coverage": "not_covered",
+        "missing": "A typed check cannot read the quantity value or count rows. The step only checks the Quantity column header, which is there before the click as well."
+      },
+      {
+        "step": "s5",
+        "expected": "The unit cost is updated as 200",
+        "checks": ["web.visible: { role: columnheader, name: \"Unit Cost\", within: 10s }"],
+        "coverage": "not_covered",
+        "missing": "A typed check cannot read an input value. The step only checks the Unit Cost column header."
+      },
+      {
+        "step": "s6",
+        "expected": "Saved invoice has subtotal of 200",
+        "checks": [
+          "web.visible: { role: heading, name: \"Edit Invoice\", within: 10s }",
+          "web.visible: { text: \"$ 200.00\", within: 10s }"
+        ],
+        "coverage": "partial",
+        "missing": "'$ 200.00' is visible on the saved invoice. The check is not tied to the Subtotal line, so a line total of 200 also passes."
+      }
+    ],
+    "invoiceninja.view_quote_details-yaml": [
+      {
+        "step": "s1",
+        "expected": "A table of quotes is shown",
+        "checks": [
+          "web.visible: { role: heading, name: \"Quotes\", within: 10s }",
+          "web.visible: { role: link, name: \"123456\", within: 10s }"
+        ],
+        "coverage": "covered"
+      },
+      {
+        "step": "s2",
+        "expected": "The quoted products calculation is consistent with subtotal",
+        "checks": [
+          "web.visible: { role: heading, name: \"Edit Quote\", within: 10s }",
+          "web.visible: { role: columnheader, name: \"Line Total\", within: 10s }",
+          "web.visible: { text: \"$ 60,000.00\", within: 10s }"
+        ],
+        "coverage": "not_covered",
+        "missing": "The step checks that the quote opens and one line total ($ 60,000.00) is visible. The subtotal is below the window, and a typed check cannot add or multiply values."
+      }
+    ],
+    "invoiceninja.stop_recurring_invoice-yaml": [
+      {
+        "step": "s1",
+        "expected": "A table of recurring invoices is shown",
+        "checks": [
+          "web.visible: { role: heading, name: \"Recurring Invoices\", within: 10s }",
+          "web.visible: { role: link, name: \"123456\", within: 10s }"
+        ],
+        "coverage": "covered"
+      },
+      {
+        "step": "s2",
+        "expected": "The checkbox becomes checked, 'Actions' dropdown button becomes enabled",
+        "checks": ["web.visible: { role: button, name: \"Actions\", within: 10s }"],
+        "coverage": "not_covered",
+        "missing": "A typed check cannot read whether a checkbox is checked or a button is enabled. The step only checks that the Actions button is there, which is also true before the click."
+      },
+      {
+        "step": "s3",
+        "expected": "A dropdown containing 'Stop' option is shown",
+        "checks": ["web.visible: { role: button, name: \"Stop\", within: 10s }"],
+        "coverage": "covered"
+      },
+      {
+        "step": "s4",
+        "expected": "The status of the invoice changes to 'Paused'",
+        "checks": ["web.visible: { role: cell, name: \"Paused\", within: 10s }"],
+        "coverage": "covered"
+      },
+      {
+        "step": "s5",
+        "expected": "The 'Upcoming Recurring Invoices' panel no longer contains invoices",
+        "checks": ["web.visible: { role: heading, name: \"Dashboard\", within: 10s }"],
+        "coverage": "not_covered",
+        "missing": "The panel is below the window and a typed check cannot assert absence. The step only checks that the dashboard opens."
+      }
+    ],
+    "invoiceninja.disable_quotes_module-yaml": [
+      {
+        "step": "s1",
+        "expected": "A dropdown containing 'Account Management' option is shown",
+        "checks": ["web.visible: { role: menuitem, name: \"Account Management\", within: 10s }"],
+        "coverage": "covered"
+      },
+      {
+        "step": "s2",
+        "expected": "Page with title 'Account Management' in top bar is shown",
+        "checks": ["web.visible: { role: heading, name: \"Account Management\", within: 10s }"],
+        "coverage": "covered"
+      },
+      {
+        "step": "s3",
+        "expected": "Enabled Modules section with toggle buttons is shown",
+        "checks": ["web.visible: { role: heading, name: \"Enabled Modules\", within: 10s }"],
+        "coverage": "partial",
+        "missing": "The section heading is checked. The toggle buttons have no accessible name, so they cannot be addressed by a typed check."
+      },
+      {
+        "step": "s4",
+        "expected": "The 'Quotes' toggle button is untoggled",
+        "checks": ["web.visible: { role: heading, name: \"Enabled Modules\", within: 10s }"],
+        "coverage": "not_covered",
+        "missing": "A typed check cannot read a toggle state. The step only checks the section heading."
+      },
+      {
+        "step": "s5",
+        "expected": "The 'Quotes' option is no longer in the sidebar",
+        "checks": ["web.visible: { role: heading, name: \"Enabled Modules\", within: 10s }"],
+        "coverage": "not_covered",
+        "missing": "A typed check cannot assert that 'Quotes' is gone from the sidebar. The step only checks the section heading."
+      },
+      {
+        "step": "s6",
+        "expected": "The 'Upcoming Quotes' and 'Expired Quotes' panel are no longer visible in the dashboard",
+        "checks": ["web.visible: { role: heading, name: \"Dashboard\", within: 10s }"],
+        "coverage": "not_covered",
+        "missing": "A typed check cannot assert that the two panels are gone. The step only checks that the dashboard opens."
+      }
+    ],
+    "invoiceninja.view_invoice_details-yaml": [
+      {
+        "step": "s1",
+        "expected": "A table of invoices is shown",
+        "checks": [
+          "web.visible: { role: heading, name: \"Invoices\", within: 10s }",
+          "web.visible: { role: link, name: \"123456_draft\", within: 10s }"
+        ],
+        "coverage": "covered"
+      },
+      {
+        "step": "s2",
+        "expected": "The invoiced products calculation is consistent with subtotal",
+        "checks": [
+          "web.visible: { role: heading, name: \"Edit Invoice\", within: 10s }",
+          "web.visible: { role: columnheader, name: \"Line Total\", within: 10s }",
+          "web.visible: { text: \"$ 60,000.00\", within: 10s }"
+        ],
+        "coverage": "not_covered",
+        "missing": "The step checks that the invoice opens and one line total ($ 60,000.00) is visible. The subtotal is below the window, and a typed check cannot add or multiply values."
+      }
+    ],
+    "invoiceninja.view_products-yaml": [
+      {
+        "step": "s1",
+        "expected": "A table of products with 10 rows and pagination at the bottom is shown",
+        "checks": [
+          "web.visible: { role: heading, name: \"Products\", within: 10s }",
+          "web.visible: { role: columnheader, name: \"Default Quantity\", within: 10s }",
+          "web.visible: { text: \"product_name8\", within: 10s }"
+        ],
+        "coverage": "partial",
+        "missing": "The table and the ninth row are checked. The tenth row and the pagination are below the window, and a typed check cannot count rows."
+      }
+    ]
+  },
+  "totals": {
+    "covered": 25,
+    "partial": 16,
+    "not_covered": 14,
+    "steps": 55
+  }
+}

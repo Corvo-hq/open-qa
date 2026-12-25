@@ -1,0 +1,1024 @@
+{
+  "program_set": {
+    "schema": 1,
+    "author": "Claude Opus 5.5",
+    "notes": [
+      "The six flows of an application were written together, so they share one start time; the end time of a flow is the end of its first passing run. Waiting for the applications and reading the open-qa documentation is excluded.",
+      "Exploring the original pages used Playwright scripts without a model.",
+      "bookstack.settings first ended in error before any action: Kimi rejected open-qa's tool schemas. Commit 56bd21c fixed open-qa; the flow did not change.",
+      "One run of bookstack.create_book and one of invoiceninja.stop_recurring_invoice were interrupted from outside at 02:43:55. They stay in the list and in the cost, but do not count as trial runs or failures.",
+      "Apart from those two, the second run of each flow used the frozen files and passed. Between the runs only config.yaml changed: heal: off, an action limit and confirmAbove were removed, and the time limit went from 10 to 15 minutes.",
+      "Costs are estimates from token counts at 2 / 0.2 / 10 USD per million input / cached / output tokens; open-qa reported the cost as unknown."
+    ],
+    "estimated_usd_total": 6.01,
+    "non_default_settings": {
+      "tier": "T1 (agreed: a pass is decided by checks alone)",
+      "budget.minutes": "15 (equals the program flow default, spelled out for lint)",
+      "record": "[rrweb]",
+      "views.web.device.viewport": "1280x720 (required)",
+      "command_flags": "--retries 0 --replay off --accept-estimate"
+    },
+    "tamper_check": {
+      "what": "The author altered the original pages on purpose, using scripted actions instead of a model, to see whether the flow's own checks turn red. Authors of the other tools may not have done this.",
+      "started_at": "about 2026-12-22T02:34+0800",
+      "ended_at": "2026-12-22T02:40:33+0800",
+      "minutes": "about 7",
+      "minutes_note": "Mostly in the background; about 2 of these minutes went into fixing one tamper case. The time spent writing the script came just before and is not measured.",
+      "flows_changed_because_of_it": [],
+      "flows_covered": [
+        "bookstack: all six",
+        "invoiceninja.view_products",
+        "invoiceninja.view_invoice_details (unaltered page only)"
+      ],
+      "not_run": "The other Invoice Ninja cases: stopped at the coordinator's request.",
+      "result": "15 of 15 altered cases failed at the expected step and 8 of 8 unaltered cases passed.",
+      "script_error": "create_sort_rule/stillAvailable passed twice because the script copied a hidden placeholder row, so the page was not altered as intended. After fixing the script the unchanged flow failed at s6 as expected; it is not a gap in the flow."
+    },
+    "known_gaps": [
+      "bookstack.create_sort_rule s1 and s2: the active sidebar item is marked by a CSS class only, which open-qa cannot read. The flow checks that the matching page is shown.",
+      "invoiceninja.view_quote_details s2: snapshots stop at 16,000 characters, so unit cost x quantity is not checked for the last rows. The sum of all line totals is checked.",
+      "bookstack.create_book s6 and update_book s7: 'page title' is checked on the level 1 heading; open-qa cannot read the document title."
+    ],
+    "flows": [
+      {
+        "flow": "bookstack.create_book",
+        "file": "bookstack/create_book.flow.ts",
+        "sha256": "afbf57d78332e619e2e7ac1aea142422009b1f4a584f5a75f878250abb2fc5cb",
+        "lines": 99,
+        "lines_of_shared_helpers": 38,
+        "requirement_steps": 7,
+        "authoring_started_at": "2026-12-22T02:21:18+0800",
+        "authoring_ended_at": "2026-12-22T02:30:01+0800",
+        "trial_runs": 1,
+        "interrupted_runs": 1,
+        "changes_after_first_trial": 0,
+        "model": "Kimi-K3.1-Pro",
+        "runtime": "pi",
+        "trials": [
+          {
+            "started_at": "2026-12-22T02:28:43+0800",
+            "seconds": 78,
+            "verdict": "passed",
+            "actions": 23,
+            "input_tokens": 132297,
+            "cached_tokens": 160704,
+            "output_tokens": 2030,
+            "estimated_usd": 0.317
+          },
+          {
+            "started_at": "2026-12-22T02:41:46+0800",
+            "seconds": 130,
+            "verdict": "canceled",
+            "actions": 34,
+            "input_tokens": 387308,
+            "cached_tokens": 142784,
+            "output_tokens": 2694,
+            "estimated_usd": 0.83,
+            "note": "Interrupted from outside while another worker stopped its own processes; not a flow, product or model failure"
+          }
+        ]
+      },
+      {
+        "flow": "bookstack.create_sort_rule",
+        "file": "bookstack/create_sort_rule.flow.ts",
+        "sha256": "f4395ec39d8f16f8358675d3094485cc0a02cf22be1e0a29c793f46f9d328964",
+        "lines": 116,
+        "lines_of_shared_helpers": 38,
+        "requirement_steps": 7,
+        "authoring_started_at": "2026-12-22T02:21:18+0800",
+        "authoring_ended_at": "2026-12-22T02:33:23+0800",
+        "trial_runs": 2,
+        "interrupted_runs": 0,
+        "changes_after_first_trial": 0,
+        "model": "Kimi-K3.1-Pro",
+        "runtime": "pi",
+        "trials": [
+          {
+            "started_at": "2026-12-22T02:32:13+0800",
+            "seconds": 70,
+            "verdict": "passed",
+            "actions": 24,
+            "input_tokens": 123117,
+            "cached_tokens": 225088,
+            "output_tokens": 1913,
+            "estimated_usd": 0.31
+          },
+          {
+            "started_at": "2026-12-22T02:45:28+0800",
+            "seconds": 63,
+            "verdict": "passed",
+            "actions": 22,
+            "input_tokens": 84562,
+            "cached_tokens": 197888,
+            "output_tokens": 1700,
+            "estimated_usd": 0.226
+          }
+        ]
+      },
+      {
+        "flow": "bookstack.delete_book",
+        "file": "bookstack/delete_book.flow.ts",
+        "sha256": "68f2e76cf80b2199c7f6be1252a563b1a14a47f757366afe7c01e776eaf191c9",
+        "lines": 83,
+        "lines_of_shared_helpers": 38,
+        "requirement_steps": 4,
+        "authoring_started_at": "2026-12-22T02:21:18+0800",
+        "authoring_ended_at": "2026-12-22T02:32:05+0800",
+        "trial_runs": 2,
+        "interrupted_runs": 0,
+        "changes_after_first_trial": 0,
+        "model": "Kimi-K3.1-Pro",
+        "runtime": "pi",
+        "trials": [
+          {
+            "started_at": "2026-12-22T02:31:34+0800",
+            "seconds": 31,
+            "verdict": "passed",
+            "actions": 14,
+            "input_tokens": 35030,
+            "cached_tokens": 101440,
+            "output_tokens": 1095,
+            "estimated_usd": 0.101
+          },
+          {
+            "started_at": "2026-12-22T02:41:10+0800",
+            "seconds": 34,
+            "verdict": "passed",
+            "actions": 14,
+            "input_tokens": 49794,
+            "cached_tokens": 86272,
+            "output_tokens": 1043,
+            "estimated_usd": 0.127
+          }
+        ]
+      },
+      {
+        "flow": "bookstack.search",
+        "file": "bookstack/search.flow.ts",
+        "sha256": "19d00257fe5a5bf33dbb4cd79bc66aa0c39ea26a9ead300ed6657766c6c63f03",
+        "lines": 90,
+        "lines_of_shared_helpers": 38,
+        "requirement_steps": 3,
+        "authoring_started_at": "2026-12-22T02:21:18+0800",
+        "authoring_ended_at": "2026-12-22T02:34:02+0800",
+        "trial_runs": 2,
+        "interrupted_runs": 0,
+        "changes_after_first_trial": 0,
+        "model": "Kimi-K3.1-Pro",
+        "runtime": "pi",
+        "trials": [
+          {
+            "started_at": "2026-12-22T02:33:35+0800",
+            "seconds": 27,
+            "verdict": "passed",
+            "actions": 11,
+            "input_tokens": 24041,
+            "cached_tokens": 83328,
+            "output_tokens": 808,
+            "estimated_usd": 0.073
+          },
+          {
+            "started_at": "2026-12-22T02:40:37+0800",
+            "seconds": 31,
+            "verdict": "passed",
+            "actions": 11,
+            "input_tokens": 42677,
+            "cached_tokens": 65472,
+            "output_tokens": 889,
+            "estimated_usd": 0.107
+          }
+        ]
+      },
+      {
+        "flow": "bookstack.settings",
+        "file": "bookstack/settings.flow.ts",
+        "sha256": "15375848e0e5ea6e1eae26ff889bde5e5d8824b7e6f9aa5c1c2473aacf245681",
+        "lines": 75,
+        "lines_of_shared_helpers": 38,
+        "requirement_steps": 4,
+        "authoring_started_at": "2026-12-22T02:21:18+0800",
+        "authoring_ended_at": "2026-12-22T02:28:31+0800",
+        "trial_runs": 3,
+        "interrupted_runs": 0,
+        "changes_after_first_trial": 0,
+        "model": "Kimi-K3.1-Pro",
+        "runtime": "pi",
+        "trials": [
+          {
+            "started_at": "2026-12-22T02:26:37+0800",
+            "seconds": 67,
+            "verdict": "error",
+            "actions": 0,
+            "input_tokens": 0,
+            "cached_tokens": 0,
+            "output_tokens": 0,
+            "estimated_usd": 0.0
+          },
+          {
+            "started_at": "2026-12-22T02:27:59+0800",
+            "seconds": 32,
+            "verdict": "passed",
+            "actions": 14,
+            "input_tokens": 48982,
+            "cached_tokens": 94976,
+            "output_tokens": 1063,
+            "estimated_usd": 0.128
+          },
+          {
+            "started_at": "2026-12-22T02:39:57+0800",
+            "seconds": 38,
+            "verdict": "passed",
+            "actions": 14,
+            "input_tokens": 47487,
+            "cached_tokens": 97152,
+            "output_tokens": 1141,
+            "estimated_usd": 0.126
+          }
+        ]
+      },
+      {
+        "flow": "bookstack.update_book",
+        "file": "bookstack/update_book.flow.ts",
+        "sha256": "ce757c1a84d843fb45433cf2d5b36bb7034efd452a1538c916e7191dec3d04a2",
+        "lines": 113,
+        "lines_of_shared_helpers": 38,
+        "requirement_steps": 8,
+        "authoring_started_at": "2026-12-22T02:21:18+0800",
+        "authoring_ended_at": "2026-12-22T02:31:27+0800",
+        "trial_runs": 2,
+        "interrupted_runs": 0,
+        "changes_after_first_trial": 0,
+        "model": "Kimi-K3.1-Pro",
+        "runtime": "pi",
+        "trials": [
+          {
+            "started_at": "2026-12-22T02:30:09+0800",
+            "seconds": 78,
+            "verdict": "passed",
+            "actions": 29,
+            "input_tokens": 177405,
+            "cached_tokens": 294464,
+            "output_tokens": 2364,
+            "estimated_usd": 0.437
+          },
+          {
+            "started_at": "2026-12-22T02:43:59+0800",
+            "seconds": 82,
+            "verdict": "passed",
+            "actions": 29,
+            "input_tokens": 168829,
+            "cached_tokens": 304960,
+            "output_tokens": 2445,
+            "estimated_usd": 0.423
+          }
+        ]
+      },
+      {
+        "flow": "invoiceninja.create_invoice",
+        "file": "invoiceninja/create_invoice.flow.ts",
+        "sha256": "b99245b87cc8a68bef097919c14588bb86c8a0a6ac3c439abe2137ae59b26c01",
+        "lines": 100,
+        "lines_of_shared_helpers": 39,
+        "requirement_steps": 6,
+        "authoring_started_at": "2026-12-22T02:28:43+0800",
+        "authoring_ended_at": "2026-12-22T02:35:54+0800",
+        "trial_runs": 2,
+        "interrupted_runs": 0,
+        "changes_after_first_trial": 0,
+        "model": "Kimi-K3.1-Pro",
+        "runtime": "pi",
+        "trials": [
+          {
+            "started_at": "2026-12-22T02:34:18+0800",
+            "seconds": 96,
+            "verdict": "passed",
+            "actions": 30,
+            "input_tokens": 186499,
+            "cached_tokens": 328896,
+            "output_tokens": 2690,
+            "estimated_usd": 0.466
+          },
+          {
+            "started_at": "2026-12-22T02:46:35+0800",
+            "seconds": 102,
+            "verdict": "passed",
+            "actions": 31,
+            "input_tokens": 247603,
+            "cached_tokens": 335744,
+            "output_tokens": 2625,
+            "estimated_usd": 0.589
+          }
+        ]
+      },
+      {
+        "flow": "invoiceninja.disable_quotes_module",
+        "file": "invoiceninja/disable_quotes_module.flow.ts",
+        "sha256": "6b1bc262bb06a6f7519a95cb75dfd9591f5df22cf6058851c0b1651005a0950d",
+        "lines": 100,
+        "lines_of_shared_helpers": 39,
+        "requirement_steps": 6,
+        "authoring_started_at": "2026-12-22T02:28:43+0800",
+        "authoring_ended_at": "2026-12-22T02:38:25+0800",
+        "trial_runs": 2,
+        "interrupted_runs": 0,
+        "changes_after_first_trial": 0,
+        "model": "Kimi-K3.1-Pro",
+        "runtime": "pi",
+        "trials": [
+          {
+            "started_at": "2026-12-22T02:37:14+0800",
+            "seconds": 71,
+            "verdict": "passed",
+            "actions": 28,
+            "input_tokens": 171577,
+            "cached_tokens": 330944,
+            "output_tokens": 1585,
+            "estimated_usd": 0.425
+          },
+          {
+            "started_at": "2026-12-22T02:43:58+0800",
+            "seconds": 147,
+            "verdict": "passed",
+            "actions": 28,
+            "input_tokens": 145627,
+            "cached_tokens": 358976,
+            "output_tokens": 1783,
+            "estimated_usd": 0.381
+          }
+        ]
+      },
+      {
+        "flow": "invoiceninja.stop_recurring_invoice",
+        "file": "invoiceninja/stop_recurring_invoice.flow.ts",
+        "sha256": "983b09b335105d755311fdf5b7e357acb64a8a7c00a0139016eb4bc53178b060",
+        "lines": 100,
+        "lines_of_shared_helpers": 39,
+        "requirement_steps": 5,
+        "authoring_started_at": "2026-12-22T02:28:43+0800",
+        "authoring_ended_at": "2026-12-22T02:37:10+0800",
+        "trial_runs": 1,
+        "interrupted_runs": 1,
+        "changes_after_first_trial": 0,
+        "model": "Kimi-K3.1-Pro",
+        "runtime": "pi",
+        "trials": [
+          {
+            "started_at": "2026-12-22T02:36:14+0800",
+            "seconds": 56,
+            "verdict": "passed",
+            "actions": 24,
+            "input_tokens": 94765,
+            "cached_tokens": 213952,
+            "output_tokens": 1524,
+            "estimated_usd": 0.248
+          },
+          {
+            "started_at": "2026-12-22T02:42:53+0800",
+            "seconds": 54,
+            "verdict": "canceled",
+            "actions": 15,
+            "input_tokens": 69553,
+            "cached_tokens": 71104,
+            "output_tokens": 895,
+            "estimated_usd": 0.162,
+            "note": "Interrupted from outside while another worker stopped its own processes; not a flow, product or model failure"
+          }
+        ]
+      },
+      {
+        "flow": "invoiceninja.view_invoice_details",
+        "file": "invoiceninja/view_invoice_details.flow.ts",
+        "sha256": "b238a5f7f1d42d6edfb482351b76f1226db49ad97b974570a1f73054fb28e7c8",
+        "lines": 90,
+        "lines_of_shared_helpers": 39,
+        "requirement_steps": 2,
+        "authoring_started_at": "2026-12-22T02:28:43+0800",
+        "authoring_ended_at": "2026-12-22T02:33:00+0800",
+        "trial_runs": 2,
+        "interrupted_runs": 0,
+        "changes_after_first_trial": 0,
+        "model": "Kimi-K3.1-Pro",
+        "runtime": "pi",
+        "trials": [
+          {
+            "started_at": "2026-12-22T02:32:14+0800",
+            "seconds": 46,
+            "verdict": "passed",
+            "actions": 13,
+            "input_tokens": 56685,
+            "cached_tokens": 72768,
+            "output_tokens": 1099,
+            "estimated_usd": 0.139
+          },
+          {
+            "started_at": "2026-12-22T02:41:27+0800",
+            "seconds": 34,
+            "verdict": "passed",
+            "actions": 11,
+            "input_tokens": 25295,
+            "cached_tokens": 58624,
+            "output_tokens": 623,
+            "estimated_usd": 0.069
+          }
+        ]
+      },
+      {
+        "flow": "invoiceninja.view_products",
+        "file": "invoiceninja/view_products.flow.ts",
+        "sha256": "997430f1e13062033d761a2602392b26793bd07700d3c24443fcf7fcf45f413e",
+        "lines": 58,
+        "lines_of_shared_helpers": 39,
+        "requirement_steps": 1,
+        "authoring_started_at": "2026-12-22T02:28:43+0800",
+        "authoring_ended_at": "2026-12-22T02:32:00+0800",
+        "trial_runs": 2,
+        "interrupted_runs": 0,
+        "changes_after_first_trial": 0,
+        "model": "Kimi-K3.1-Pro",
+        "runtime": "pi",
+        "trials": [
+          {
+            "started_at": "2026-12-22T02:31:43+0800",
+            "seconds": 17,
+            "verdict": "passed",
+            "actions": 6,
+            "input_tokens": 14510,
+            "cached_tokens": 19072,
+            "output_tokens": 348,
+            "estimated_usd": 0.036
+          },
+          {
+            "started_at": "2026-12-22T02:41:02+0800",
+            "seconds": 20,
+            "verdict": "passed",
+            "actions": 7,
+            "input_tokens": 33215,
+            "cached_tokens": 11648,
+            "output_tokens": 521,
+            "estimated_usd": 0.074
+          }
+        ]
+      },
+      {
+        "flow": "invoiceninja.view_quote_details",
+        "file": "invoiceninja/view_quote_details.flow.ts",
+        "sha256": "a4ee3960ec7a5342924409877c3372dd76bbb97d06fbcecd7a195c95fea0e501",
+        "lines": 90,
+        "lines_of_shared_helpers": 39,
+        "requirement_steps": 2,
+        "authoring_started_at": "2026-12-22T02:28:43+0800",
+        "authoring_ended_at": "2026-12-22T02:33:59+0800",
+        "trial_runs": 2,
+        "interrupted_runs": 0,
+        "changes_after_first_trial": 0,
+        "model": "Kimi-K3.1-Pro",
+        "runtime": "pi",
+        "trials": [
+          {
+            "started_at": "2026-12-22T02:33:28+0800",
+            "seconds": 31,
+            "verdict": "passed",
+            "actions": 11,
+            "input_tokens": 39751,
+            "cached_tokens": 43840,
+            "output_tokens": 817,
+            "estimated_usd": 0.096
+          },
+          {
+            "started_at": "2026-12-22T02:42:06+0800",
+            "seconds": 33,
+            "verdict": "passed",
+            "actions": 12,
+            "input_tokens": 48770,
+            "cached_tokens": 63936,
+            "output_tokens": 795,
+            "estimated_usd": 0.118
+          }
+        ]
+      }
+    ]
+  },
+  "yaml_set": {
+    "replay_step_totals": {
+      "replayed": 40,
+      "fell_back_to_agent": 13,
+      "not_verified": 2
+    },
+    "purpose": "Declarative flows for scoring replay. Step coverage is in yaml/coverage.json.",
+    "authoring_started_at": "2026-12-22T02:45:31+0800",
+    "authoring_ended_at": "2026-12-22T03:12:49+0800",
+    "notes": [
+      "All twelve files were written together, so they share one start time. The step split and the expectations were known from the program set, so this time is lower than starting from nothing.",
+      "Before the first model run the checks were tried on the original pages with scripted actions and no model. Checks on elements outside the 1280x720 window were replaced or dropped then: search s1, settings s2 and s3, view_products s1, view_invoice_details s2, view_quote_details s2, stop_recurring_invoice s5.",
+      "Each flow was run once with the agent to record the cache and once more to replay it, with the data restored before each run.",
+      "A step is not cached when the agent had a failed action in it, for example a wait for text that sits in an input field. This varies between recordings.",
+      "Costs use the same token prices as the program set.",
+      "The author stopped the replay of bookstack.create_book during s5 because the set had reached its US$3.5 cap (US$3.51 with requests already sent). s6 and s7 were not replayed. This is not a failure of the flow."
+    ],
+    "estimated_usd_total": 3.51,
+    "total_lines": 367,
+    "flows": [
+      {
+        "flow": "bookstack.create_book-yaml",
+        "file": "yaml/bookstack/create_book.flow.yaml",
+        "sha256": "759122a1cb7edb635583ccb6303083695c6807a7691773492863af59a2beffe6",
+        "lines": 45,
+        "requirement_steps": 7,
+        "record_runs": 1,
+        "replay_runs": 1,
+        "changes_after_first_trial": [],
+        "replayed_steps": {
+          "replayed": ["s1", "s2", "s3"],
+          "fell_back_to_agent": {
+            "s4": "rich text field: recording failed safety validation",
+            "s5": "page scroll times out in replay"
+          },
+          "not_verified": ["s6", "s7"]
+        },
+        "model": "Kimi-K3.1-Pro",
+        "runtime": "pi",
+        "trials": [
+          {
+            "mode": "record",
+            "started_at": "2026-12-22T03:10:10+0800",
+            "seconds": 105,
+            "verdict": "passed",
+            "model_actions": 18,
+            "input_tokens": 53626,
+            "cached_tokens": 252352,
+            "output_tokens": 2120,
+            "estimated_usd": 0.179
+          },
+          {
+            "mode": "replay",
+            "started_at": "2026-12-22T03:11:57+0800",
+            "seconds": 52,
+            "verdict": "canceled",
+            "model_actions": 11,
+            "input_tokens": 63445,
+            "cached_tokens": 39872,
+            "output_tokens": 1201,
+            "estimated_usd": 0.147
+          }
+        ]
+      },
+      {
+        "flow": "bookstack.create_sort_rule-yaml",
+        "file": "yaml/bookstack/create_sort_rule.flow.yaml",
+        "sha256": "d6a3d04e2e28903dd735b9aa9ce0bc98c1846177772afa58f43ca4871432b11b",
+        "lines": 42,
+        "requirement_steps": 7,
+        "record_runs": 1,
+        "replay_runs": 1,
+        "changes_after_first_trial": [],
+        "replayed_steps": {
+          "replayed": ["s1", "s2", "s3", "s4", "s7"],
+          "fell_back_to_agent": {
+            "s5": "page scroll times out in replay",
+            "s6": "several buttons named Add"
+          }
+        },
+        "model": "Kimi-K3.1-Pro",
+        "runtime": "pi",
+        "trials": [
+          {
+            "mode": "record",
+            "started_at": "2026-12-22T03:04:27+0800",
+            "seconds": 79,
+            "verdict": "passed",
+            "model_actions": 16,
+            "input_tokens": 75253,
+            "cached_tokens": 209216,
+            "output_tokens": 1894,
+            "estimated_usd": 0.211
+          },
+          {
+            "mode": "replay",
+            "started_at": "2026-12-22T03:05:52+0800",
+            "seconds": 55,
+            "verdict": "passed",
+            "model_actions": 10,
+            "input_tokens": 76760,
+            "cached_tokens": 15360,
+            "output_tokens": 1008,
+            "estimated_usd": 0.167
+          }
+        ]
+      },
+      {
+        "flow": "bookstack.delete_book-yaml",
+        "file": "yaml/bookstack/delete_book.flow.yaml",
+        "sha256": "a7034e34a4d396fc3f574a766b5101026d73397e77a3269ed456540d974f2cb5",
+        "lines": 32,
+        "requirement_steps": 4,
+        "record_runs": 1,
+        "replay_runs": 1,
+        "changes_after_first_trial": [],
+        "replayed_steps": {
+          "replayed": ["s1", "s2", "s3", "s4"],
+          "fell_back_to_agent": {}
+        },
+        "model": "Kimi-K3.1-Pro",
+        "runtime": "pi",
+        "trials": [
+          {
+            "mode": "record",
+            "started_at": "2026-12-22T03:03:24+0800",
+            "seconds": 37,
+            "verdict": "passed",
+            "model_actions": 10,
+            "input_tokens": 38905,
+            "cached_tokens": 97792,
+            "output_tokens": 1202,
+            "estimated_usd": 0.109
+          },
+          {
+            "mode": "replay",
+            "started_at": "2026-12-22T03:04:09+0800",
+            "seconds": 8,
+            "verdict": "passed",
+            "model_actions": 0,
+            "input_tokens": 0,
+            "cached_tokens": 0,
+            "output_tokens": 0,
+            "estimated_usd": 0.0
+          }
+        ]
+      },
+      {
+        "flow": "bookstack.search-yaml",
+        "file": "yaml/bookstack/search.flow.yaml",
+        "sha256": "1279e37e68b43b66e04ec4e9f3e43ba6633c0878f76bcb50e0f336ca2be7010b",
+        "lines": 24,
+        "requirement_steps": 3,
+        "record_runs": 1,
+        "replay_runs": 1,
+        "changes_after_first_trial": [],
+        "replayed_steps": {
+          "replayed": ["s1", "s2", "s3"],
+          "fell_back_to_agent": {}
+        },
+        "model": "Kimi-K3.1-Pro",
+        "runtime": "pi",
+        "trials": [
+          {
+            "mode": "record",
+            "started_at": "2026-12-22T03:02:28+0800",
+            "seconds": 38,
+            "verdict": "passed",
+            "model_actions": 8,
+            "input_tokens": 40313,
+            "cached_tokens": 67072,
+            "output_tokens": 797,
+            "estimated_usd": 0.102
+          },
+          {
+            "mode": "replay",
+            "started_at": "2026-12-22T03:03:08+0800",
+            "seconds": 6,
+            "verdict": "passed",
+            "model_actions": 0,
+            "input_tokens": 0,
+            "cached_tokens": 0,
+            "output_tokens": 0,
+            "estimated_usd": 0.0
+          }
+        ]
+      },
+      {
+        "flow": "bookstack.settings-yaml",
+        "file": "yaml/bookstack/settings.flow.yaml",
+        "sha256": "e58f5e6e6161a99b3c53ebb3b49afc8b65291a09954f7b4b6f38d6ade7b95a84",
+        "lines": 25,
+        "requirement_steps": 4,
+        "record_runs": 1,
+        "replay_runs": 1,
+        "changes_after_first_trial": [],
+        "replayed_steps": {
+          "replayed": ["s1", "s2", "s3", "s4"],
+          "fell_back_to_agent": {}
+        },
+        "model": "Kimi-K3.1-Pro",
+        "runtime": "pi",
+        "trials": [
+          {
+            "mode": "record",
+            "started_at": "2026-12-22T03:01:43+0800",
+            "seconds": 35,
+            "verdict": "passed",
+            "model_actions": 10,
+            "input_tokens": 43226,
+            "cached_tokens": 99904,
+            "output_tokens": 926,
+            "estimated_usd": 0.116
+          },
+          {
+            "mode": "replay",
+            "started_at": "2026-12-22T03:02:20+0800",
+            "seconds": 6,
+            "verdict": "passed",
+            "model_actions": 0,
+            "input_tokens": 0,
+            "cached_tokens": 0,
+            "output_tokens": 0,
+            "estimated_usd": 0.0
+          }
+        ]
+      },
+      {
+        "flow": "bookstack.update_book-yaml",
+        "file": "yaml/bookstack/update_book.flow.yaml",
+        "sha256": "c78143b5391b94cd62291575eb13f1acf5bcd4e79e299cc0aedce26162a2dc44",
+        "lines": 50,
+        "requirement_steps": 8,
+        "record_runs": 1,
+        "replay_runs": 1,
+        "changes_after_first_trial": [],
+        "replayed_steps": {
+          "replayed": ["s1", "s2", "s3", "s4", "s7"],
+          "fell_back_to_agent": {
+            "s5": "rich text field: recording failed safety validation",
+            "s6": "page scroll times out in replay",
+            "s8": "replay found the target changed or ambiguous"
+          }
+        },
+        "model": "Kimi-K3.1-Pro",
+        "runtime": "pi",
+        "trials": [
+          {
+            "mode": "record",
+            "started_at": "2026-12-22T03:06:49+0800",
+            "seconds": 114,
+            "verdict": "passed",
+            "model_actions": 22,
+            "input_tokens": 152868,
+            "cached_tokens": 319872,
+            "output_tokens": 2505,
+            "estimated_usd": 0.395
+          },
+          {
+            "mode": "replay",
+            "started_at": "2026-12-22T03:08:45+0800",
+            "seconds": 83,
+            "verdict": "passed",
+            "model_actions": 19,
+            "input_tokens": 146065,
+            "cached_tokens": 67328,
+            "output_tokens": 2025,
+            "estimated_usd": 0.326
+          }
+        ]
+      },
+      {
+        "flow": "invoiceninja.create_invoice-yaml",
+        "file": "yaml/invoiceninja/create_invoice.flow.yaml",
+        "sha256": "8df4e1e2847d6515b6e3db7a29b85faf94492c3a71e515d60166c4d3709b5dc8",
+        "lines": 36,
+        "requirement_steps": 6,
+        "record_runs": 1,
+        "replay_runs": 1,
+        "changes_after_first_trial": [],
+        "replayed_steps": {
+          "replayed": ["s1", "s2", "s3", "s4", "s6"],
+          "fell_back_to_agent": {
+            "s5": "input without a name"
+          }
+        },
+        "model": "Kimi-K3.1-Pro",
+        "runtime": "pi",
+        "trials": [
+          {
+            "mode": "record",
+            "started_at": "2026-12-22T02:57:42+0800",
+            "seconds": 98,
+            "verdict": "passed",
+            "model_actions": 20,
+            "input_tokens": 170273,
+            "cached_tokens": 499712,
+            "output_tokens": 2657,
+            "estimated_usd": 0.467
+          },
+          {
+            "mode": "replay",
+            "started_at": "2026-12-22T02:59:26+0800",
+            "seconds": 43,
+            "verdict": "passed",
+            "model_actions": 5,
+            "input_tokens": 21337,
+            "cached_tokens": 18176,
+            "output_tokens": 542,
+            "estimated_usd": 0.052
+          }
+        ]
+      },
+      {
+        "flow": "invoiceninja.disable_quotes_module-yaml",
+        "file": "yaml/invoiceninja/disable_quotes_module.flow.yaml",
+        "sha256": "b503ea04610ac38b145e4d787fbfdd0660c83255031b98362c0f853114a158a2",
+        "lines": 32,
+        "requirement_steps": 6,
+        "record_runs": 1,
+        "replay_runs": 1,
+        "changes_after_first_trial": [],
+        "replayed_steps": {
+          "replayed": ["s1", "s2", "s3", "s5", "s6"],
+          "fell_back_to_agent": {
+            "s4": "toggle without a name"
+          }
+        },
+        "model": "Kimi-K3.1-Pro",
+        "runtime": "pi",
+        "trials": [
+          {
+            "mode": "record",
+            "started_at": "2026-12-22T03:00:14+0800",
+            "seconds": 58,
+            "verdict": "passed",
+            "model_actions": 15,
+            "input_tokens": 145357,
+            "cached_tokens": 272512,
+            "output_tokens": 1637,
+            "estimated_usd": 0.362
+          },
+          {
+            "mode": "replay",
+            "started_at": "2026-12-22T03:01:17+0800",
+            "seconds": 22,
+            "verdict": "passed",
+            "model_actions": 4,
+            "input_tokens": 15208,
+            "cached_tokens": 18944,
+            "output_tokens": 456,
+            "estimated_usd": 0.039
+          }
+        ]
+      },
+      {
+        "flow": "invoiceninja.stop_recurring_invoice-yaml",
+        "file": "yaml/invoiceninja/stop_recurring_invoice.flow.yaml",
+        "sha256": "c9b4528de8b139969f728ecfb3a3ab74e986e1f3fba197794762ef16a7c61283",
+        "lines": 29,
+        "requirement_steps": 5,
+        "record_runs": 1,
+        "replay_runs": 1,
+        "changes_after_first_trial": [],
+        "replayed_steps": {
+          "replayed": ["s1", "s5"],
+          "fell_back_to_agent": {
+            "s2": "checkbox without a name",
+            "s3": "replay found the target changed or ambiguous (several Actions buttons)",
+            "s4": "not cached: the agent had a failed wait in the recording"
+          }
+        },
+        "model": "Kimi-K3.1-Pro",
+        "runtime": "pi",
+        "trials": [
+          {
+            "mode": "record",
+            "started_at": "2026-12-22T02:55:12+0800",
+            "seconds": 76,
+            "verdict": "passed",
+            "model_actions": 15,
+            "input_tokens": 108811,
+            "cached_tokens": 224832,
+            "output_tokens": 2143,
+            "estimated_usd": 0.284
+          },
+          {
+            "mode": "replay",
+            "started_at": "2026-12-22T02:56:35+0800",
+            "seconds": 62,
+            "verdict": "passed",
+            "model_actions": 13,
+            "input_tokens": 64038,
+            "cached_tokens": 64192,
+            "output_tokens": 1496,
+            "estimated_usd": 0.156
+          }
+        ]
+      },
+      {
+        "flow": "invoiceninja.view_invoice_details-yaml",
+        "file": "yaml/invoiceninja/view_invoice_details.flow.yaml",
+        "sha256": "a214d2f53b3ea9cb581205bf54acfe56b534d80018e48967699f31167ea8d6ee",
+        "lines": 19,
+        "requirement_steps": 2,
+        "record_runs": 1,
+        "replay_runs": 1,
+        "changes_after_first_trial": [],
+        "replayed_steps": {
+          "replayed": ["s1"],
+          "fell_back_to_agent": {
+            "s2": "not cached: the agent had a failed wait in the recording"
+          }
+        },
+        "model": "Kimi-K3.1-Pro",
+        "runtime": "pi",
+        "trials": [
+          {
+            "mode": "record",
+            "started_at": "2026-12-22T02:53:39+0800",
+            "seconds": 51,
+            "verdict": "passed",
+            "model_actions": 9,
+            "input_tokens": 64121,
+            "cached_tokens": 64512,
+            "output_tokens": 930,
+            "estimated_usd": 0.15
+          },
+          {
+            "mode": "replay",
+            "started_at": "2026-12-22T02:54:34+0800",
+            "seconds": 34,
+            "verdict": "passed",
+            "model_actions": 7,
+            "input_tokens": 25209,
+            "cached_tokens": 22656,
+            "output_tokens": 694,
+            "estimated_usd": 0.062
+          }
+        ]
+      },
+      {
+        "flow": "invoiceninja.view_products-yaml",
+        "file": "yaml/invoiceninja/view_products.flow.yaml",
+        "sha256": "0323e9e645923ee033496a186951b31d00666f49634e4955d674e569c0cf6098",
+        "lines": 14,
+        "requirement_steps": 1,
+        "record_runs": 1,
+        "replay_runs": 1,
+        "changes_after_first_trial": [],
+        "replayed_steps": {
+          "replayed": ["s1"],
+          "fell_back_to_agent": {}
+        },
+        "model": "Kimi-K3.1-Pro",
+        "runtime": "pi",
+        "trials": [
+          {
+            "mode": "record",
+            "started_at": "2026-12-22T02:52:08+0800",
+            "seconds": 18,
+            "verdict": "passed",
+            "model_actions": 5,
+            "input_tokens": 22068,
+            "cached_tokens": 28224,
+            "output_tokens": 446,
+            "estimated_usd": 0.054
+          },
+          {
+            "mode": "replay",
+            "started_at": "2026-12-22T02:52:32+0800",
+            "seconds": 7,
+            "verdict": "passed",
+            "model_actions": 0,
+            "input_tokens": 0,
+            "cached_tokens": 0,
+            "output_tokens": 0,
+            "estimated_usd": 0.0
+          }
+        ]
+      },
+      {
+        "flow": "invoiceninja.view_quote_details-yaml",
+        "file": "yaml/invoiceninja/view_quote_details.flow.yaml",
+        "sha256": "2dbaafa630f198847cc99d0e3ed4c915b80d555126aa6b26dcf75e10e33d286b",
+        "lines": 19,
+        "requirement_steps": 2,
+        "record_runs": 1,
+        "replay_runs": 1,
+        "changes_after_first_trial": [],
+        "replayed_steps": {
+          "replayed": ["s1", "s2"],
+          "fell_back_to_agent": {}
+        },
+        "model": "Kimi-K3.1-Pro",
+        "runtime": "pi",
+        "trials": [
+          {
+            "mode": "record",
+            "started_at": "2026-12-22T02:52:49+0800",
+            "seconds": 31,
+            "verdict": "passed",
+            "model_actions": 8,
+            "input_tokens": 53879,
+            "cached_tokens": 59264,
+            "output_tokens": 885,
+            "estimated_usd": 0.128
+          },
+          {
+            "mode": "replay",
+            "started_at": "2026-12-22T02:53:25+0800",
+            "seconds": 9,
+            "verdict": "passed",
+            "model_actions": 0,
+            "input_tokens": 0,
+            "cached_tokens": 0,
+            "output_tokens": 0,
+            "estimated_usd": 0.0
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,14 @@
+key: invoiceninja.view_products-yaml
+name: View products (YAML)
+story: An admin opens the products list and gets the first ten products with pagination.
+actors:
+  tester: { views: [web] }
+views:
+  web: { surface: web }
+steps:
+  - id: s1
+    do: "Click 'Products' in the sidebar"
+    expect:
+      - web.visible: { role: heading, name: "Products", within: 10s }
+      - web.visible: { role: columnheader, name: "Default Quantity", within: 10s }
+      - web.visible: { text: "product_name8", within: 10s }

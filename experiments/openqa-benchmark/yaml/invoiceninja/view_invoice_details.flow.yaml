@@ -1,0 +1,19 @@
+key: invoiceninja.view_invoice_details-yaml
+name: View invoice details (YAML)
+story: An admin opens an invoice and the listed products add up to its subtotal.
+actors:
+  tester: { views: [web] }
+views:
+  web: { surface: web }
+steps:
+  - id: s1
+    do: "From the dashboard click 'Invoices' in the sidebar"
+    expect:
+      - web.visible: { role: heading, name: "Invoices", within: 10s }
+      - web.visible: { role: link, name: "123456_draft", within: 10s }
+  - id: s2
+    do: "Click the invoice number '123456'"
+    expect:
+      - web.visible: { role: heading, name: "Edit Invoice", within: 10s }
+      - web.visible: { role: columnheader, name: "Line Total", within: 10s }
+      - web.visible: { text: "$ 60,000.00", within: 10s }

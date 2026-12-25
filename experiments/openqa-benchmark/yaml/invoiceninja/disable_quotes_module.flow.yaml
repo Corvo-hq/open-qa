@@ -1,0 +1,32 @@
+key: invoiceninja.disable_quotes_module-yaml
+name: Disable the quotes module (YAML)
+story: An admin who does not use quotes turns the module off and it leaves the sidebar and the dashboard.
+actors:
+  tester: { views: [web] }
+views:
+  web: { surface: web }
+steps:
+  - id: s1
+    do: "From the dashboard click the company logo on the top left"
+    expect:
+      - web.visible: { role: menuitem, name: "Account Management", within: 10s }
+  - id: s2
+    do: "Click on 'Account Management' option"
+    expect:
+      - web.visible: { role: heading, name: "Account Management", within: 10s }
+  - id: s3
+    do: "Click on 'Enabled Modules' tab"
+    expect:
+      - web.visible: { role: heading, name: "Enabled Modules", within: 10s }
+  - id: s4
+    do: "Click on the third toggle button ('Quotes') in 'Enabled Modules'"
+    expect:
+      - web.visible: { role: heading, name: "Enabled Modules", within: 10s }
+  - id: s5
+    do: "Click on 'Save' button"
+    expect:
+      - web.visible: { role: heading, name: "Enabled Modules", within: 10s }
+  - id: s6
+    do: "Click on 'Dashboard' in the sidebar"
+    expect:
+      - web.visible: { role: heading, name: "Dashboard", within: 10s }

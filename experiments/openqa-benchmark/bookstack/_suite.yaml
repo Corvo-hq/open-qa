@@ -1,0 +1,3 @@
+views:
+  web: { surface: web, start: / }
+tags: [bookstack]

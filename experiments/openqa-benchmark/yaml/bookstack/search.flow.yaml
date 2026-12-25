@@ -1,0 +1,24 @@
+key: bookstack.search-yaml
+name: Compare search results with a book (YAML)
+story: A reader searches everything and finds the same chapters and pages of a book when opening that book.
+actors:
+  tester: { views: [web] }
+views:
+  web: { surface: web }
+steps:
+  - id: s1
+    do: "Click on search icon button"
+    expect:
+      - web.visible: { role: heading, name: "Search Results", within: 10s }
+  - id: s2
+    do: "Click on 'Books' link in navigation"
+    expect:
+      - web.url: { matches: "/books", within: 10s }
+      - web.visible: { role: heading, name: "Books", within: 10s }
+  - id: s3
+    do: "Click on book title 'Book2'"
+    expect:
+      - web.visible: { role: heading, name: "Book2", within: 10s }
+      - web.visible: { role: link, name: "Chapter 1 Description", within: 10s }
+      - web.visible: { role: link, name: "Chapter 2 Description", within: 10s }
+      - web.visible: { role: link, name: "Page 1 Page Description", within: 10s }

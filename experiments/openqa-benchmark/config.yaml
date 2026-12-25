@@ -1,0 +1,21 @@
+projectId: 6b0d6c3e-4f1c-4a57-9a53-0f7c1f2b9d10
+timeZone: Asia/Taipei
+defaults:
+  # A pass is decided by the checks alone; other tiers let the reviewer model overturn it.
+  tier: T1
+  # The program flow default, spelled out because lint asks T1 flows for a budget.
+  budget: { minutes: 15 }
+  record: [rrweb]
+  setup:
+    - hook: session.restore
+  views:
+    web:
+      surface: web
+      device: { browser: chromium, viewport: { width: 1280, height: 720 } }
+targets:
+  bookstack:
+    url: http://localhost:8100
+    allow: [localhost]
+  invoiceninja:
+    url: http://localhost:8200
+    allow: [localhost]
