@@ -4,6 +4,7 @@ import type { RunPhase } from "./protocol";
 import {
   CLEANUP_ACTIONS,
   createRunState,
+  failEventLog,
   transitionRun,
   type RunEventInput,
   type RunState,
@@ -223,5 +224,29 @@ describe("run transitions", () => {
         transitionRun(at("judging"), { type: "judged", steps: [{ phase: "agent" }], judges: [] }, 0)
       )
     ).toMatchObject({ phase: "finished", verdict: "error" });
+  });
+  it("ends the run as an error when the event log fails, dropping a pending retry", () => {
+    expect(failEventLog(at("finished"))).toMatchObject({ phase: "finished", verdict: "error" });
+    const canceled = clean(transitionRun(at("running"), { type: "cancel" }, 0));
+    expect(failEventLog(canceled)).toMatchObject({ phase: "finished", verdict: "canceled" });
+    const failed = transitionRun(
+      at("judging"),
+      { type: "judged", steps: [{ phase: "failed", reason: "expect" }], judges: [] },
+      0
+    );
+    const retrying = clean(failed);
+    expect(retrying.phase).toBe("queued");
+    expect(failEventLog(retrying)).toEqual({
+      phase: "finished",
+      verdict: "error",
+      attempt: 1,
+      retries: 1,
+      previousAttempts: [],
+      cleanupErrors: [],
+      timeoutMs: 100,
+      deadlineAt: 100,
+    });
+    for (const phase of ["queued", "running", "cleanup"] as const)
+      expect(() => failEventLog(at(phase))).toThrow(/Invalid event log failure/);
   });
 });

@@ -125,6 +125,25 @@ function acknowledgeCleanup(
   return { ...runContext(state), phase: "finished", verdict: outcome, cleanupErrors };
 }
 
+// An attempt whose event log could not be stored ends the run as an error, like a cleanup
+// failure: a cancellation stays canceled, and a pending retry is dropped because only a failed
+// attempt with a complete record is retried. Applies to the state its last cleanup left.
+export function failEventLog(state: RunState): Extract<RunState, { phase: "finished" }> {
+  if (state.phase === "finished")
+    return { ...state, verdict: state.verdict === "canceled" ? "canceled" : "error" };
+  const retried = state.previousAttempts.at(-1);
+  if (state.phase !== "queued" || state.attempt !== 2 || !retried)
+    throw new Error(`Invalid event log failure in phase ${state.phase}`);
+  return {
+    ...runContext(state),
+    attempt: 1,
+    previousAttempts: state.previousAttempts.slice(0, -1),
+    phase: "finished",
+    verdict: "error",
+    cleanupErrors: retried.cleanupErrors,
+  };
+}
+
 function runContext(state: RunState): RunContext {
   return {
     attempt: state.attempt,

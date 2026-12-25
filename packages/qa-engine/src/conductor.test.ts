@@ -482,6 +482,19 @@ function kinds(store: MemoryRunStore, runId: string, kind: RunEvent["kind"]): Ru
   return events(store, runId).filter((event) => event.kind === kind);
 }
 
+// Rejects the first append that carries an event of `kind`, as a transient store error would.
+function failOnce(store: MemoryRunStore, kind: RunEvent["kind"], error: string): void {
+  const append = store.appendEvents.bind(store);
+  let failed = false;
+  store.appendEvents = async (runId, events) => {
+    if (!failed && events.some((event) => event.kind === kind)) {
+      failed = true;
+      throw new Error(error);
+    }
+    return append(runId, events);
+  };
+}
+
 // Every attempt must tear down, return its lease and dispose its stage, whatever happened.
 function expectCleanedUp(
   fixture: Omit<Fixture, "runtime"> & { runtime: { sessions: readonly ScriptedSession[] } },
@@ -685,6 +698,64 @@ describe("runFlow", () => {
       { verdict: "failed", retryOf: undefined },
       { verdict: "failed", retryOf: "run-1" },
     ]);
+    expectCleanedUp(fixture, 2);
+  });
+
+  it("finishes the run as an error when an event write fails mid-run", async () => {
+    const fixture = setup({ deps: { secrets: ["pg-password"] } });
+    failOnce(fixture.store, "step_started", "connection to pg-password@db lost");
+    const result = await runFlow(fixture.plan, fixture.deps);
+
+    const reason = "Event log incomplete: connection to [redacted]@db lost";
+    expect(result).toMatchObject({ runId: "run-1", verdict: "error" });
+    expect(result.runs).toMatchObject([{ runId: "run-1", verdict: "error", reason }]);
+    expect(fixture.store.getRun("run-1")?.result).toMatchObject({ verdict: "error", reason });
+    // Writes after the failure are dropped, so the stored log stops before the failed event.
+    expect(kinds(fixture.store, "run-1", "step_started")).toEqual([]);
+    expect(kinds(fixture.store, "run-1", "run_finished")).toEqual([]);
+    expectCleanedUp(fixture);
+  });
+
+  it("does not retry a failed attempt whose event log is incomplete", async () => {
+    const fixture = setup({ expects: [[miss], [pass, pass]] });
+    failOnce(fixture.store, "step_finished", "disk full");
+    const result = await runFlow(fixture.plan, fixture.deps);
+
+    expect(result).toMatchObject({ runId: "run-1", verdict: "error" });
+    expect(result.runs).toMatchObject([
+      {
+        runId: "run-1",
+        attempt: 1,
+        verdict: "error",
+        reason: "Step open failed with expect: URL is /; Event log incomplete: disk full",
+      },
+    ]);
+    expect(fixture.store.getRun("run-1")?.result?.verdict).toBe("error");
+    expect(fixture.store.getRun("run-2")).toBeUndefined();
+    expectCleanedUp(fixture);
+  });
+
+  it("finishes a retry as an error when its event log is incomplete", async () => {
+    const fixture = setup({ expects: [[miss], [pass, pass]] });
+    const append = fixture.store.appendEvents.bind(fixture.store);
+    fixture.store.appendEvents = async (runId, events) => {
+      if (runId === "run-2" && events.some((event) => event.kind === "step_finished"))
+        throw new Error("disk full");
+      return append(runId, events);
+    };
+    const result = await runFlow(fixture.plan, fixture.deps);
+
+    expect(result).toMatchObject({ runId: "run-2", verdict: "error" });
+    expect(result.runs).toMatchObject([
+      { runId: "run-1", verdict: "failed" },
+      {
+        runId: "run-2",
+        verdict: "error",
+        retryOf: "run-1",
+        reason: "Event log incomplete: disk full",
+      },
+    ]);
+    expect(fixture.store.getRun("run-2")?.result?.verdict).toBe("error");
     expectCleanedUp(fixture, 2);
   });
 
