@@ -8,16 +8,37 @@ architectures and libc variants are unsupported.
 
 The next release train is `@open-qa/*@0.1.0-alpha.5` with npm dist-tag `next`.
 
-## Five-minute local/fake quickstart
+## How to run
 
-Use Linux x64 glibc, Node from `.nvmrc`, pnpm 10.9.0, Python 3 and `flock`.
-Installation and Chromium download require network; the fake run needs no model
-account, cloud, database or paid API. The five-minute target assumes dependencies
-and a matching browser are already downloaded.
+### 1. Install
+
+You need Linux x64 with glibc, Node (the version in `.nvmrc`), pnpm 10.9.0,
+Python 3 and `flock`. On Ubuntu or Debian, install the system packages first:
 
 ```sh
+sudo apt-get update
+sudo apt-get install -y git curl ca-certificates python3 util-linux
+```
+
+Install Node with [nvm](https://github.com/nvm-sh/nvm) or another installer. Then:
+
+```sh
+git clone https://github.com/Corvo-hq/open-qa.git
+cd open-qa
+nvm install # reads .nvmrc; skip this if you installed Node another way
+npm install -g pnpm@10.9.0
 pnpm install --frozen-lockfile
-pnpm --filter @corvo/qa exec playwright install chromium
+pnpm --filter @corvo/qa exec playwright install --with-deps chromium
+```
+
+`--with-deps` also installs the system libraries that Chromium needs and may ask
+for your sudo password. After this step the example below runs offline.
+
+### 2. Run the example
+
+The example needs no model account, cloud, database or paid API:
+
+```sh
 pnpm qa validate apps/qa/examples/local-web --root apps/qa/examples/local-web
 pnpm qa lint apps/qa/examples/local-web --root apps/qa/examples/local-web
 mkdir -p "$HOME/.cache"
@@ -26,17 +47,72 @@ pnpm --filter @corvo/qa exec tsx examples/local-web/fake-run.ts "$HOME/.cache/op
 
 Choose a fresh output path on every run. Both YAML and TypeScript flows visit an
 invented workshop with a scripted agent and real browser, assertions, recording
-and HTML reports. Open either generated `report.html` offline. Optional Studio:
+and HTML reports. The command prints two run IDs and the path of each
+`report.html`, which you can open offline.
+
+### 3. Test your own site
+
+A real run uses a model. By default that is Claude Code with your subscription
+login, so install the [Claude Code CLI](https://code.claude.com/docs) and sign in
+by running `claude` once. To use an API key or Codex instead, see
+[model settings](apps/qa/docs/flow-schema.md#local-model-and-authentication-settings).
+
+Create the QA directory. `.qa/` is ignored by Git in this repository:
+
+```sh
+pnpm qa setup --root .qa
+```
+
+Save your target as `.qa/config.yaml`:
+
+```yaml
+targets:
+  local:
+    url: https://example.com
+    allow: [example.com]
+```
+
+Save a first flow as `.qa/home.flow.yaml`:
+
+```yaml
+key: home
+name: Home page
+story: A visitor opens the home page and sees its title.
+actors:
+  visitor: { views: [web] }
+views:
+  web: { surface: web, start: / }
+steps:
+  - do: Open the home page and wait until it has loaded.
+    expect:
+      - web.visible: { role: heading, name: Example Domain }
+```
+
+Replace the URL, the host in `allow` and the heading with those of your site. Then
+check the setup and run the flow:
+
+```sh
+pnpm qa validate .qa --root .qa
+pnpm qa doctor --root .qa
+pnpm qa run .qa/home.flow.yaml --root .qa
+```
+
+`doctor` makes no model call and reports anything that is missing. If you use an API
+key, ignore its subscription login check. `run` exits with status 0 only when the
+flow passes. Runs with a model use your subscription quota or cost money.
+
+### 4. Browse runs in Studio
 
 ```sh
 pnpm --filter @corvo/qa-studio build
 pnpm qa studio --root "$HOME/.cache/open-qa-first-run" --no-open
 ```
 
-Open the private loopback session URL printed by Studio. Keep run directories
-private and delete that exact example directory when finished; no automatic
-expiry or upload occurs. See the [example](apps/qa/examples/local-web/README.md)
-for retention, masking limits and optional BYO credentials.
+Use `--root .qa` for the runs of your own site. Open the private loopback session
+URL printed by Studio. Keep run directories private and delete that exact example
+directory when finished; no automatic expiry or upload occurs. See the
+[example](apps/qa/examples/local-web/README.md) for retention, masking limits and
+optional BYO credentials.
 
 Studio opens read-only by default. For a trusted project, add `--allow-run` to
 the Studio command, open a flow, choose its test environment, and review the
@@ -81,6 +157,7 @@ For consumer-owned CI artifact gates and flow inspection, see the
 
 ## Reference
 
+- [Comparison of open-qa with other E2E tools](https://github.com/Corvo-hq/open-qa/tree/experiment/e2e-comparison/experiments/e2e-comparison), with its own setup and run instructions.
 - [Draft issues, regression flows and PR descriptions from findings](apps/qa/docs/finding-drafts.md)
 - [Architecture and ports](ARCHITECTURE.md), [flow schema](apps/qa/docs/flow-schema.md),
   [HTTP API](apps/qa/docs/server-api.md), [consumer hooks](apps/qa/docs/consumer-hooks.md),
