@@ -134,7 +134,9 @@ that run or let the old worker publish a successful result. Users see it remain
 active until expiry, then `error` / `worker-lost`; capacity stays quarantined until
 recovery, which can enqueue one retry according to the original retries setting.
 
-Expired jobs become `lost`; their runs become `error` with reason `worker-lost`.
+Expired jobs become `lost`; their runs become `error` with reason `worker-lost`,
+except a job whose cancellation was already requested: its run becomes `canceled`
+and recovery does not retry it.
 Account leases become quarantined and their epochs advance. Slots and account claims
 remain occupied until recovery succeeds. A failed cleanup keeps quarantine; every
 recovery attempt receives a new epoch, so a delayed older callback cannot release

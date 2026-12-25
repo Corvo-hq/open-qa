@@ -221,6 +221,29 @@ describe("PostgreSQL job ownership", () => {
     expect(BigInt(retry.epoch)).toBeGreaterThan(BigInt(claim.epoch));
     await expect(q.release(claim)).rejects.toThrow("Stale job");
   });
+  it("keeps a cancellation canceled and unretried when its worker is lost", async () => {
+    await seed(1);
+    const q = queue();
+    const claim = (await q.claim("worker-a", 1))!;
+    await q.start(claim);
+    await a.pool.query("UPDATE qa.jobs SET state='cancel-requested'");
+    await a.pool.query("UPDATE qa.jobs SET lease_until=clock_timestamp()-interval '1 second'");
+    expect(await q.expire()).toBe(1);
+    expect((await a.pool.query("SELECT state FROM qa.jobs")).rows[0].state).toBe("lost");
+    expect((await a.pool.query("SELECT verdict,reason,phase FROM qa.runs")).rows[0]).toEqual({
+      verdict: "canceled",
+      reason: null,
+      phase: "finished",
+    });
+    await q.recover((await q.pendingCleanup())[0]!, async () => {});
+    expect(
+      (await a.pool.query("SELECT * FROM qa.jobs WHERE retry_of=$1", [claim.runId])).rowCount
+    ).toBe(0);
+    expect(await q.claim("worker-b", 8)).toBeUndefined();
+    expect(
+      (await a.pool.query("SELECT * FROM qa.worker_slots WHERE job_id IS NOT NULL")).rowCount
+    ).toBe(0);
+  });
 });
 
 it("limits claims for the same worker across independent queues", async () => {

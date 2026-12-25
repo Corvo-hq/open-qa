@@ -379,10 +379,18 @@ export class PgJobQueue {
           "UPDATE qa.jobs SET state='lost',epoch=nextval('qa.jobs_epoch_seq'),infrastructure_failure=1 WHERE project_id=$1 AND id=$2",
           [job.projectId, job.jobId]
         );
-        await client.query(
-          "UPDATE qa.runs SET verdict='error',reason='worker-lost',phase='finished',finished_at=extract(epoch FROM clock_timestamp())*1000 WHERE project_id=$1 AND id=$2",
-          [job.projectId, job.runId]
-        );
+        // A lost worker cannot erase a cancel request: the run stays canceled, so
+        // recovery does not retry it. Its resources still need recovery either way.
+        if (row.state === "cancel-requested")
+          await client.query(
+            "UPDATE qa.runs SET verdict='canceled',phase='finished',finished_at=extract(epoch FROM clock_timestamp())*1000 WHERE project_id=$1 AND id=$2",
+            [job.projectId, job.runId]
+          );
+        else
+          await client.query(
+            "UPDATE qa.runs SET verdict='error',reason='worker-lost',phase='finished',finished_at=extract(epoch FROM clock_timestamp())*1000 WHERE project_id=$1 AND id=$2",
+            [job.projectId, job.runId]
+          );
         await this.quarantine(client, job);
       }
       // A queued cancellation has no stage or resource capability to revoke.
