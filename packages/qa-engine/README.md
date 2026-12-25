@@ -29,16 +29,17 @@ records its actors and expanded step IDs in `after`. Generated IDs must not
 collide with explicit IDs. Each participant needs `do` (shared text or an exact
 actor-to-text map); `actor`, system actors and `run` are rejected in together.
 Following steps in each participating lane wait for the barrier, and explicit
-`after` can name its original ID. With one user actor an omitted step actor means that user,
-including for `run`; with several, every step names its actor. Name a system actor
-explicitly when needed. A single-entry `do` map selects its actor.
+`after` can name its original ID. With one user actor an omitted step actor means that user;
+with several, every step names its actor. A single-entry `do` map selects its actor.
+A step that uses `run` or selects a system actor fails compilation, because the
+conductor does not run either yet.
 
 Counted steps receive IDs `<original-id>-<expanded-actor>`. Same-group `after` and signal references select the matching instance; cross-group `after` waits for all instances. Same-group `{{vars.<actor>.name}}` references throughout cloned step values are also rebound to each instance. Cross-group signals and variable references to an unexpanded counted group are ambiguous and rejected; explicit instance names are allowed. Generated names cannot collide with existing actors or steps. Counted actor leases must use typed resource kinds, not legacy names, to avoid sharing identity. Original step source indexes are preserved for diagnostics and reports.
 
 Every step depends on the previous step of its own lane, plus its explicit `after`
 references, which may name another lane's step, even one later in the file. Lanes
-are otherwise independent and run in parallel: a user step that must follow a system
-trigger says so with `after`. A forward `after` within one lane, or any `after` that
+are otherwise independent and run in parallel: a step that must follow another
+lane's step says so with `after`. A forward `after` within one lane, or any `after` that
 closes a loop across lanes (`dependency cycle a1 -> b1 -> a1`), fails compilation.
 A string `wait_for` names a signal as `<actor>.<signal>`, where the actor is a user
 actor; any other string fails compilation. `save` needs `do`, since the agent saves the values. Explicit IDs are preserved; missing IDs become `step-N`, with
@@ -122,8 +123,8 @@ Expected output:
 ```
 
 For the complete plan including hashes, print `compile(flow)` directly. Full
-snapshots for changelog and single-alert, plus the expected rejection of
-group-binding's plain multi-actor step, live beside `apps/qa/src/flow-compile.test.ts`:
+snapshot for changelog, plus the expected rejections of group-binding's plain
+multi-actor step and single-alert's system `run` step, live beside `apps/qa/src/flow-compile.test.ts`:
 
 ```bash
 pnpm --filter @corvo/qa exec vitest run src/flow-compile.test.ts

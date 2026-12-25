@@ -146,7 +146,6 @@ describe("compile", () => {
         teardown: [{ hook: "workspace.reset" }],
         expect_always: [{ "web.no_console_errors": {} }],
         steps: [
-          { id: "fire", actor: "ops", run: 'testapp.break({ marker: "{{run.marker}}" })' },
           {
             id: "read",
             actor: ["visitor"],
@@ -156,15 +155,15 @@ describe("compile", () => {
             save: { title: "{{vars.title}}" },
             judge: "The title is clear",
           },
-          { expect: [{ "web.url": { matches: "/", within: "3s" } }], after: ["fire"] },
+          { expect: [{ "web.url": { matches: "/", within: "3s" } }], after: ["read"] },
           { wait_for: { "web.visible": { text: "Ready" } } },
           { wait_for: "visitor.ready" },
         ],
       })
     );
     expect(plan.lanes.map((lane) => [lane.actor, lane.steps.map((step) => step.id)])).toEqual([
-      ["visitor", ["read", "step-3", "step-4", "step-5"]],
-      ["ops", ["fire"]],
+      ["visitor", ["read", "step-2", "step-3", "step-4"]],
+      ["ops", []],
     ]);
     const steps = plan.lanes[0].steps;
     expect(steps[0]).toMatchObject({
@@ -175,7 +174,7 @@ describe("compile", () => {
       save: { title: "{{vars.title}}" },
     });
     expect(steps[1]).toMatchObject({
-      after: ["read", "fire"],
+      after: ["read"],
       expect: [{ type: "web.url", view: "web", matches: "/", within: "3s" }],
     });
     expect(steps[2].waitFor).toEqual({ type: "web.visible", view: "web", text: "Ready" });
@@ -293,8 +292,33 @@ describe("compile", () => {
       'steps[0].after: step "a" waits for later step "b"',
     ],
     [
+      { steps: [{ run: "testapp.break({})" }] },
+      "steps[0].run: step step-1 uses run; the conductor does not support run yet",
+    ],
+    [
       { prod: "safe", steps: [{ run: "testapp.break({})" }] },
-      "steps[0].run: prod: safe cannot execute run",
+      "steps[0].run: step step-1 uses run; the conductor does not support run yet",
+    ],
+    [
+      {
+        actors: { visitor: {}, ops: { kind: "system" } },
+        steps: [{ id: "fire", actor: "ops", do: "Break the app" }],
+      },
+      "steps[0].actor: step fire runs on system actor ops; the conductor does not support steps on system actors yet",
+    ],
+    [
+      {
+        actors: { visitor: {}, ops: { kind: "system" } },
+        steps: [{ id: "fire", do: { ops: "Break the app" } }],
+      },
+      "steps[0].do: step fire runs on system actor ops; the conductor does not support steps on system actors yet",
+    ],
+    [
+      {
+        actors: { visitor: {}, ops: { kind: "system" } },
+        steps: [{ id: "fire", actor: "ops", expect: [{ "web.url": { matches: "/" } }] }],
+      },
+      "steps[0].actor: step fire runs on system actor ops",
     ],
     [
       { prod: "safe", setup: [{ hook: "workspace.ready" }] },
@@ -376,7 +400,7 @@ describe("compile", () => {
   });
 
   it("reports structured issues and caller-supplied source positions", () => {
-    const spec = flow({ prod: "safe", steps: [{ run: "testapp.break({})" }] });
+    const spec = flow({ steps: [{ run: "testapp.break({})" }] });
     try {
       compile(spec, {
         file: "demo.flow.yaml",
@@ -390,7 +414,7 @@ describe("compile", () => {
       expect(error).toBeInstanceOf(CompileError);
       expect((error as CompileError).issues[0].path).toEqual(["steps", 0, "run"]);
       expect((error as Error).message).toBe(
-        "demo.flow.yaml:12:10 steps[0].run: prod: safe cannot execute run without a read-only declaration; read-only run metadata is not supported in P1"
+        "demo.flow.yaml:12:10 steps[0].run: step step-1 uses run; the conductor does not support run yet"
       );
     }
   });
@@ -501,12 +525,9 @@ describe("stepHash", () => {
     }
   );
 
-  it("preserves exact matcher and run strings; sorts object keys; ignores unused views", () => {
+  it("preserves exact matcher strings; sorts object keys; ignores unused views", () => {
     expect(hash({ steps: [{ expect: [{ "web.visible": { text: "a  b" } }] }] })).not.toBe(
       hash({ steps: [{ expect: [{ "web.visible": { text: "a b" } }] }] })
-    );
-    expect(hash({ steps: [{ run: 'read("a  b")' }] })).not.toBe(
-      hash({ steps: [{ run: 'read("a b")' }] })
     );
     expect(
       hash({ views: { web: { start: "/", surface: "web" }, unused: { surface: "email" } } })

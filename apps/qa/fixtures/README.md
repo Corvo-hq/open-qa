@@ -10,4 +10,4 @@ pnpm --silent qa validate apps/qa/fixtures/flows/changelog.flow.yaml --root apps
 pnpm --silent qa validate apps/qa/examples/consumer --root apps/qa/examples/consumer
 ```
 
-`invalid/` 是刻意無效的 flow；`flows/group-binding.flow.yaml` 測試編譯器拒絕多 actor 的單一步驟，不應將整個 fixtures 目錄當作通過案例。
+`invalid/` 是刻意無效的 flow；`flows/group-binding.flow.yaml` 測試編譯器拒絕多 actor 的單一步驟，`flows/single-alert.flow.yaml` 測試編譯器拒絕 system actor 上使用 `run` 的步驟，不應將整個 fixtures 目錄當作通過案例。
