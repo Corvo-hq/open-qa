@@ -36,6 +36,21 @@ export function createCli(
       )) as typeof import("./playwright/export.ts");
       console.log(JSON.stringify(await exportPlaywright(run, options)));
     });
+  playwright
+    .command("verify <spec>")
+    .description("Run three clean repetitions and prove each assertion fails in isolation")
+    .option("--config <path>", "Playwright project configuration")
+    .option("--out <file>", "JSON report path (defaults to <spec>.verify.json)")
+    .action(async (spec, options) => {
+      const { tsImport } = await import("tsx/esm/api");
+      const { verifyPlaywright } = (await tsImport(
+        "./playwright/verify.ts",
+        import.meta.url
+      )) as typeof import("./playwright/verify.ts");
+      const { report, summary } = await verifyPlaywright(spec, options);
+      console.log(summary);
+      process.exitCode = report.passed ? 0 : 1;
+    });
   for (const name of ["validate", "lint"] as const) {
     const command = cli
       .command(`${name} [path]`)
