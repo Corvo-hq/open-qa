@@ -17,6 +17,56 @@ export function createCli(
     .description("open-qa CLI")
     .version(pkg.version)
     .exitOverride();
+  const playwright = cli.command("playwright").description("Export and verify Playwright tests");
+  playwright
+    .command("export <run>")
+    .description("Compile a fresh public web recording to a standalone spec")
+    .option("--root <directory>", "QA directory containing runs", ".qa")
+    .requiredOption("--out <directory>", "New directory for the spec and helpers")
+    .addOption(
+      new Option("--runtime <name>", "Local subscription for assertion writing")
+        .choices(["claude-code", "codex"])
+        .default("claude-code")
+    )
+    .action(async (run, options) => {
+      const { tsImport } = await import("tsx/esm/api");
+      const { exportPlaywright } = (await tsImport(
+        "./playwright/export.ts",
+        import.meta.url
+      )) as typeof import("./playwright/export.ts");
+      console.log(
+        JSON.stringify(
+          await exportPlaywright(run, {
+            ...options,
+            onNote: (step, note) => console.error(step + " — " + note),
+          })
+        )
+      );
+    });
+  playwright
+    .command("verify <spec>")
+    .description(
+      "Check clean runs, action omissions, known broken deployments and assertion sensitivity"
+    )
+    .option("--config <path>", "Playwright project configuration")
+    .option(
+      "--broken-url <url>",
+      "Known broken deployment (repeatable)",
+      (url: string, urls: string[]) => [...urls, url],
+      [] as string[]
+    )
+    .option("--tsconfig <file>", "TypeScript configuration used for local import aliases")
+    .option("--out <file>", "JSON report path (defaults to <spec>.verify.json)")
+    .action(async (spec, options) => {
+      const { tsImport } = await import("tsx/esm/api");
+      const { verifyPlaywright } = (await tsImport(
+        "./playwright/verify.ts",
+        import.meta.url
+      )) as typeof import("./playwright/verify.ts");
+      const { report, summary } = await verifyPlaywright(spec, options);
+      console.log(summary);
+      process.exitCode = report.passed ? 0 : 1;
+    });
   for (const name of ["validate", "lint"] as const) {
     const command = cli
       .command(`${name} [path]`)
@@ -159,6 +209,7 @@ export function createCli(
     });
   cli
     .command("run <path>")
+    .option("--record-playwright", "Record a fresh single-page scenario for Playwright export")
     .option("--run-context <file>", "JSON with CI, build and traceability references")
     .option("--accept-estimate", "Accept historical cost estimates above confirmation thresholds")
     .description("Run a flow or suite directory")

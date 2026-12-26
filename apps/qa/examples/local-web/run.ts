@@ -3,7 +3,7 @@ import { cp, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { compile, runFlow, type AgentRuntime } from "@corvo/qa-engine";
-import { ScriptedSession } from "@corvo/qa-engine/testing";
+import { ScriptedSession, type TurnScript } from "@corvo/qa-engine/testing";
 import { toolResultSchema } from "@corvo/qa-engine/protocol";
 import { z } from "zod";
 import { FileRunStore } from "../../src/adapters/file-run-store";
@@ -19,47 +19,33 @@ const envelopeSchema = z.object({
     content: z.array(z.object({ type: z.string(), text: z.string().optional() })),
   }),
 });
-function scriptedRuntime(target: string): AgentRuntime {
+export function scriptedRuntime(scripts: TurnScript[]): AgentRuntime {
   return {
     id: "scripted",
     async start({ mcp }) {
-      return new ScriptedSession(
-        [
-          [
-            {
-              kind: "tool_call",
-              id: "synthetic-navigation",
-              tool: "web_goto",
-              args: { view: "page", url: new URL("/confirmed", target).href },
-            },
-            { kind: "text", text: "Synthetic visitor reserved a practice seat." },
-            { kind: "turn_end", reason: "done" },
-          ],
-        ],
-        async (call, signal) => {
-          const response = await fetch(mcp.url, {
-            method: "POST",
-            signal,
-            headers: {
-              authorization: `Bearer ${mcp.token}`,
-              "content-type": "application/json",
-              accept: "application/json, text/event-stream",
-            },
-            body: JSON.stringify({
-              jsonrpc: "2.0",
-              id: call.id,
-              method: "tools/call",
-              params: { name: call.tool, arguments: call.args },
-            }),
-          });
-          if (!response.ok) throw new Error("Synthetic actor MCP request failed");
-          const envelope = envelopeSchema.parse(await response.json());
-          const text = envelope.result.content.find((item) => item.type === "text")?.text;
-          const result = toolResultSchema.parse(JSON.parse(text ?? "null"));
-          if (!result.ok) throw new Error("Synthetic actor action failed");
-          return result;
-        }
-      );
+      return new ScriptedSession(scripts, async (call, signal) => {
+        const response = await fetch(mcp.url, {
+          method: "POST",
+          signal,
+          headers: {
+            authorization: `Bearer ${mcp.token}`,
+            "content-type": "application/json",
+            accept: "application/json, text/event-stream",
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: call.id,
+            method: "tools/call",
+            params: { name: call.tool, arguments: call.args },
+          }),
+        });
+        if (!response.ok) throw new Error("Synthetic actor MCP request failed");
+        const envelope = envelopeSchema.parse(await response.json());
+        const text = envelope.result.content.find((item) => item.type === "text")?.text;
+        const result = toolResultSchema.parse(JSON.parse(text ?? "null"));
+        if (!result.ok) throw new Error("Synthetic actor action failed");
+        return result;
+      });
     },
   };
 }
@@ -77,7 +63,18 @@ export async function runExample(root: string) {
     const results = [];
     for (const document of documents) {
       const result = await runFlow(compile(document.flow), {
-        runtime: scriptedRuntime(app.url),
+        runtime: scriptedRuntime([
+          [
+            {
+              kind: "tool_call",
+              id: "synthetic-navigation",
+              tool: "web_goto",
+              args: { view: "page", url: new URL("/confirmed", app.url).href },
+            },
+            { kind: "text", text: "Synthetic visitor reserved a practice seat." },
+            { kind: "turn_end", reason: "done" },
+          ],
+        ]),
         executor: new LocalHostExecutor({
           page: {
             target: "dev",

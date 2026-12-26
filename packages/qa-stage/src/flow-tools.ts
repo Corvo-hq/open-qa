@@ -10,6 +10,18 @@ export function flowTools(): ToolCommand[] {
       description: "Signal that the current step is ready for conductor checks",
       scope: "actor",
       inputSchema: z.strictObject({
+        mismatch: z
+          .string()
+          .max(MAX_FLOW_TEXT_CHARS)
+          .refine(
+            (value) =>
+              value === "" || (value.trim().length > 0 && !/^(none|n\/a)$/i.test(value.trim())),
+            "Use an empty string for no mismatch, or describe the discrepancy"
+          )
+          .describe(
+            "What differed from the requested behavior? Empty string if everything matched. Required for Playwright recordings."
+          )
+          .optional(),
         note: z.string().max(MAX_FLOW_TEXT_CHARS).trim().min(1).optional(),
       }),
       execute: async (args) => ({ data: { status: "done", ...args } }),

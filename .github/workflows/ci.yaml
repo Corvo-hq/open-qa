@@ -60,6 +60,16 @@ jobs:
       - run: pnpm --dir apps/qa exec playwright install --with-deps chromium
       - run: node apps/qa/scripts/public-ci.mjs checks
       - run: node apps/qa/scripts/public-ci.mjs tests
+      - name: Measure Playwright verification on the healthy and broken workshop
+        working-directory: apps/qa
+        run: node --import tsx examples/local-web/verify-cases/measure.mjs "$RUNNER_TEMP/playwright-matrix"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !cancelled() }}
+        with:
+          name: playwright-verification-matrix
+          path: ${{ runner.temp }}/playwright-matrix/*.json
+          if-no-files-found: warn
+          retention-days: 7
       - run: node apps/qa/scripts/synthetic-fixtures.mjs --check
       - name: Build, pack and clean-install the final release train without publishing
         run: node apps/qa/scripts/release-train.mjs dry-run "$RUNNER_TEMP/train"

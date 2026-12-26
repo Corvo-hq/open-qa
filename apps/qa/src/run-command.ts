@@ -57,6 +57,7 @@ import { printTrial, summarizeTrial, type TrialGroup } from "./trial-audit";
 import { attemptAuditSchema } from "./attempt-audit";
 
 export interface RunOptions {
+  recordPlaywright?: boolean;
   acceptEstimate?: boolean;
   runContext?: string;
   executor?: string;
@@ -620,7 +621,8 @@ export async function runCommand(
         runId: adapters.studio?.runId,
         batchId,
         heal: { ...config.heal, model: healModel },
-        replay: options.repeat !== undefined ? "off" : options.replay,
+        recordPlaywright: options.recordPlaywright,
+        replay: options.repeat !== undefined || options.recordPlaywright ? "off" : options.replay,
         judgeConfig: config.judge,
         reviewerConfig: config.reviewer,
         classifierConfig: config.classifier,
