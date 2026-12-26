@@ -13,7 +13,7 @@ import { inspectSpec } from "./inspect";
 import { actionsForStep } from "./actions";
 import type { RunEvent } from "@corvo/qa-engine/protocol";
 
-it("records the example in Chromium, exports without a model in CI, and proves each assertion", async () => {
+it("records the example in Chromium, exports without a model in CI, and detects omitted navigation", async () => {
   const root = await mkdtemp(join(tmpdir(), "workshop-export-"));
   const app = await startApp();
   try {
@@ -72,7 +72,7 @@ it("records the example in Chromium, exports without a model in CI, and proves e
               assertions: [
                 {
                   requirements: ["story.1", "help.1"],
-                  after: action!.seq,
+                  after: 0,
                   target: "locator",
                   locator: [{ by: "role", role: "heading", name: "Workshop help" }],
                   matcher: "visible",
@@ -152,6 +152,27 @@ it("records the example in Chromium, exports without a model in CI, and proves e
     await expect(
       exportPlaywright(blocked.run.id, { root, out: join(root, "rejected") }, model)
     ).rejects.toThrow("The guide opens an unrelated page");
+    const ordinary = scriptedRuntime([
+      [
+        {
+          kind: "tool_call",
+          id: "note",
+          tool: "step_done",
+          args: { mismatch: "Ordinary run discrepancy" },
+        },
+        { kind: "turn_end", reason: "done" },
+      ],
+    ]);
+    await runCommand(
+      flow,
+      { root, retries: 0, replay: "off" },
+      { runtime: ordinary, output: () => {} }
+    );
+    expect(
+      (await store.listRuns()).some((r) =>
+        r.findings.some((f) => f.description === "Ordinary run discrepancy")
+      )
+    ).toBe(true);
     await mkdir(join(root, "node_modules"));
     await symlink(
       dirname(fileURLToPath(import.meta.resolve("playwright/package.json"))),
@@ -163,7 +184,7 @@ it("records the example in Chromium, exports without a model in CI, and proves e
     const { report, summary } = await verifyPlaywright(spec, { config });
     expect(report.passed, summary).toBe(true);
     expect(report.baseline).toHaveLength(3);
-    expect(report.assertions.map((r) => [r.kind, r.killed])).toEqual([
+    expect(report.assertions.map((r) => [r.kind, r.sensitive])).toEqual([
       ["dom", true],
       ["dom", true],
       ["dom", true],
@@ -176,9 +197,10 @@ it("records the example in Chromium, exports without a model in CI, and proves e
       'import {test,expect} from "playwright/test";\ntest("independent",async()=>{expect(5).not.toBe(4);});'
     );
     const external = await verifyPlaywright(spec, { config });
-    expect(external.report.passed, external.summary).toBe(true);
+    expect(external.report.passed, external.summary).toBe(false);
+    expect(external.report.problems.join(" ")).toContain("only inversion");
     expect(external.report.assertions[0]?.kind).toBe("inversion");
-    expect(JSON.parse(await readFile(spec + ".verify.json", "utf8")).passed).toBe(true);
+    expect(JSON.parse(await readFile(spec + ".verify.json", "utf8")).passed).toBe(false);
   } finally {
     await app.close();
     await rm(root, { recursive: true, force: true });
@@ -235,3 +257,113 @@ it("rejects ambiguous locators, legacy evidence and a goto that bypassed a link"
     )
   ).toThrow("ambiguous");
 });
+
+it("preserves text waits, checks explicit destinations and refuses click-then-goto repairs", () => {
+  const start = "https://workshop.example/";
+  const step = { id: "guide", instruction: "Go directly to /guide.", checks: [] };
+  const go = {
+    kind: "action",
+    by: "agent",
+    t: 0,
+    ms: 0,
+    tool: "web_goto",
+    step: "guide",
+    seq: 2,
+    ok: true,
+    args: { url: start + "guide" },
+    data: { arrivedUrl: start + "guide", linkToDestination: false },
+  } as Extract<RunEvent, { kind: "action" }>;
+  const click = {
+    ...go,
+    seq: 1,
+    tool: "web_click",
+    args: {},
+    target: { layer: "semantic" as const, role: "link", name: "Details" },
+    data: {
+      arrivedUrl: start + "pricing",
+      locator: { count: 1, landmark: null, frame: "main", href: "/pricing" },
+    },
+  };
+  expect(actionsForStep(step, [go], start)[0]?.code[0]).toContain('goto("/guide")');
+  expect(() =>
+    actionsForStep({ ...step, instruction: "Open Details from the header." }, [go], start)
+  ).toThrow("explicit");
+  expect(() => actionsForStep(step, [click, go], start)).toThrow("after a click");
+  expect(() =>
+    actionsForStep(step, [{ ...go, args: { url: start + "/another.example/path" } }], start)
+  ).toThrow("outside");
+  const wait = {
+    ...click,
+    tool: "web_wait_for",
+    args: { text: "Saved" },
+    target: { layer: "semantic" as const, role: "paragraph", name: "" },
+  };
+  expect(actionsForStep(step, [wait], start)[0]?.code[0]).toContain(
+    'getByText("Saved", { exact: true })'
+  );
+});
+
+it("reports local imports it could not inspect and guarded assertions", async () => {
+  const root = await mkdtemp(join(tmpdir(), "workshop-source-"));
+  try {
+    const file = join(root, "actions.spec.ts");
+    await writeFile(
+      file,
+      `import {test,expect} from "playwright/test";import "./missing";test("checks",async({page})=>{
+      const ok=true; ok && await expect(page).toHaveTitle("Orders"); ok ? await expect(page).toHaveTitle("Orders") : null;
+    });`
+    );
+    const problems = inspectSpec(file).problems;
+    expect(problems.filter((p) => p.includes("conditional"))).toHaveLength(2);
+    expect(problems.join(" ")).toContain("unresolved import ./missing");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("keeps setup projects out of the counts and requires each known broken deployment to turn red", async () => {
+  const root = await mkdtemp(join(tmpdir(), "workshop-dependencies-"));
+  const app = await startApp();
+  const { createServer } = await import("node:http");
+  const faulty = createServer((_req, res) => res.end("<h1>Workshop closed</h1>"));
+  await new Promise<void>((done) => faulty.listen(0, "127.0.0.1", done));
+  const address = faulty.address() as { port: number };
+  try {
+    await mkdir(join(root, "node_modules"));
+    await symlink(
+      dirname(fileURLToPath(import.meta.resolve("playwright/package.json"))),
+      join(root, "node_modules/playwright"),
+      "dir"
+    );
+    await writeFile(join(root, "package.json"), '{"type":"module"}');
+    const spec = join(root, "help.spec.ts"),
+      config = join(root, "playwright.config.ts");
+    await writeFile(
+      join(root, "setup.ts"),
+      'import {test} from "playwright/test"; test("prepare",async()=>{});'
+    );
+    await writeFile(
+      config,
+      `export default {testDir:".",use:{baseURL:${JSON.stringify(app.url)}},expect:{timeout:500},projects:[
+      {name:"setup",testMatch:"setup.ts"},{name:"chromium",dependencies:["setup"],testMatch:"help.spec.ts"}]};`
+    );
+    await writeFile(
+      spec,
+      'import {test,expect} from "playwright/test";test("help",async({page})=>{await page.goto("/workshop-help");await expect(page.getByRole("heading")).toHaveText("Workshop help");});'
+    );
+    const { report } = await verifyPlaywright(spec, {
+      config,
+      brokenUrl: [`http://127.0.0.1:${address.port}`, app.url],
+    });
+    expect(report.baseline).toHaveLength(3);
+    expect(report.actions.map((a) => a.outcome)).toEqual(["assertion"]);
+    expect(report.brokenDeployments.map((b) => b.detected)).toEqual([true, false]);
+    expect(report.brokenDeployments.every((b) => b.tests.length === 1 && b.tests[0]!.reached)).toBe(
+      true
+    );
+    expect(report.passed).toBe(false);
+  } finally {
+    await Promise.all([app.close(), new Promise<void>((done) => faulty.close(() => done()))]);
+    await rm(root, { recursive: true, force: true });
+  }
+}, 60000);

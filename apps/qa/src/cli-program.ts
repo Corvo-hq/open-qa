@@ -34,12 +34,28 @@ export function createCli(
         "./playwright/export.ts",
         import.meta.url
       )) as typeof import("./playwright/export.ts");
-      console.log(JSON.stringify(await exportPlaywright(run, options)));
+      console.log(
+        JSON.stringify(
+          await exportPlaywright(run, {
+            ...options,
+            onNote: (step, note) => console.error(step + " — " + note),
+          })
+        )
+      );
     });
   playwright
     .command("verify <spec>")
-    .description("Run three clean repetitions and prove each assertion fails in isolation")
+    .description(
+      "Check clean runs, action omissions, known broken deployments and assertion sensitivity"
+    )
     .option("--config <path>", "Playwright project configuration")
+    .option(
+      "--broken-url <url>",
+      "Known broken deployment (repeatable)",
+      (url: string, urls: string[]) => [...urls, url],
+      [] as string[]
+    )
+    .option("--tsconfig <file>", "TypeScript configuration used for local import aliases")
     .option("--out <file>", "JSON report path (defaults to <spec>.verify.json)")
     .action(async (spec, options) => {
       const { tsImport } = await import("tsx/esm/api");
