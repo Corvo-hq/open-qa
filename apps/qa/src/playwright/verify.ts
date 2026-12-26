@@ -200,6 +200,9 @@ export async function verifyPlaywright(
 ) {
   const spec = resolve(file);
   const { sites, problems } = inspectSpec(spec);
+  const path = resolve(options.out ?? spec + ".verify.json");
+  if (path === spec || sites.some((site) => site.file === path))
+    throw new Error("Choose a report path separate from test sources");
   const dir = await mkdtemp(join(tmpdir(), "open-qa-verify-"));
   const proofs: Proof[] = [];
   let baseline: { title: string; project: string; repeat: number; status: string }[] = [];
@@ -256,6 +259,15 @@ export async function verifyPlaywright(
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+  for (const site of sites.slice(proofs.length))
+    proofs.push({
+      source: site.source,
+      location: `${relative(dirname(spec), site.file)}:${site.line}:${site.column}`,
+      requirements: site.requirements,
+      killed: false,
+      kind: "unverified",
+      reason: "Verification stopped before this mutation",
+    });
   const passed =
     !problems.length && proofs.length === sites.length && proofs.every((p) => p.killed);
   const report = {
@@ -266,7 +278,6 @@ export async function verifyPlaywright(
     problems: [...new Set(problems)],
     assertions: proofs,
   };
-  const path = resolve(options.out ?? spec + ".verify.json");
   await mkdir(dirname(path), { recursive: true });
   const temp = path + "." + randomUUID();
   try {

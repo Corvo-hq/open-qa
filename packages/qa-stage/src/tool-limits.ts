@@ -23,7 +23,8 @@ export function boundedToolText(
   if (preserveTail && value.length > MAX_TOOL_TEXT_CHARS) {
     const half = Math.floor(MAX_TOOL_TEXT_CHARS / 2) - 16;
     return {
-      text: value.slice(0, half) + "\n[...truncated...]\n" + value.slice(-half),
+      text: boundedToolText(value.slice(0, half) + "\n[...truncated...]\n" + value.slice(-half))
+        .text,
       truncated: true,
     };
   }

@@ -189,36 +189,48 @@ export async function exportPlaywright(
     const covered = new Set<string>();
     const blocks: string[] = [];
     function assertion(texts: string[], code: string) {
-      return [`// Requirement: ${JSON.stringify(texts)}`, ...code.split("\n")];
+      return [
+        `// Requirement: ${JSON.stringify(texts).replaceAll("\u2028", "\\u2028").replaceAll("\u2029", "\\u2029")}`,
+        ...code.split("\n"),
+      ];
     }
-    if (answer.steps.length !== steps.length)
-      throw new Error(
-        "Unmapped steps: " +
-          steps
-            .filter((s) => !answer.steps.some((a) => a.id === s.id))
-            .map((s) => s.instruction)
-            .join("; ")
-      );
+    const errors = [
+      ...answer.unmapped,
+      ...answer.steps
+        .filter((row) => !steps.some((step) => step.id === row.id))
+        .map((row) => "Unknown assertion step: " + row.id),
+    ];
     for (const step of steps) {
-      const draft = answer.steps.find((s) => s.id === step.id);
-      if (!draft) throw new Error("Unmapped step: " + step.instruction);
+      const matches = answer.steps.filter((candidate) => candidate.id === step.id);
+      const draft = matches[0];
+      if (!draft || matches.length !== 1) {
+        errors.push("Missing or duplicated step: " + step.instruction);
+        continue;
+      }
       const lines: string[] = [];
       if (step.checks.some((c) => c.code.includes("clicksBefore")))
         lines.push("const clicksBefore = observed.clicks.length;");
       const positions = new Set([0, ...step.actions.map((a) => a.seq)]);
       const checks = new Map<number, string[]>();
       for (const a of draft.assertions) {
-        if (!positions.has(a.after)) throw new Error("Unknown assertion position in " + step.id);
-        const texts = a.requirements.map((id) => {
-          const source = [...story, ...step.requirements].find((r) => r.id === id);
-          if (!source) throw new Error("Unknown source requirement: " + id);
-          covered.add(id);
-          return source.text;
-        });
-        checks.set(a.after, [
-          ...(checks.get(a.after) ?? []),
-          ...assertion(texts, renderAssertion(a)),
-        ]);
+        const ids = [...new Set(a.requirements)];
+        const source = ids.map((id) => [...story, ...step.requirements].find((r) => r.id === id));
+        if (!positions.has(a.after) || source.some((row) => !row)) {
+          errors.push(`${step.id}: invalid position or source ID for ${ids.join(", ")}`);
+          continue;
+        }
+        const texts = source.map((row) => row!.text);
+        try {
+          const code = renderAssertion(a);
+          checks.set(a.after, [...(checks.get(a.after) ?? []), ...assertion(texts, code)]);
+          for (const id of ids) covered.add(id);
+        } catch (error) {
+          errors.push(
+            texts.join(" / ") +
+              " — " +
+              (error instanceof Error ? error.message : "invalid assertion")
+          );
+        }
       }
       lines.push(...(checks.get(0) ?? []));
       for (const action of step.actions)
@@ -229,7 +241,7 @@ export async function exportPlaywright(
       );
     }
     const missing = [
-      ...answer.unmapped,
+      ...errors,
       ...requirements.filter((r) => !covered.has(r.id)).map((r) => r.text),
     ];
     if (missing.length) throw new Error("Unmapped requirements:\n" + missing.join("\n"));

@@ -43,6 +43,8 @@ function mutationFor(site: AssertionSite): Mutation {
   if (matcher === "toHaveTitle" && !negative)
     return { kind: "dom", setup: 'await actual.evaluate(() => {document.title="";});' };
   const operations: Record<string, string> = {
+    toBeHidden:
+      'el.hidden=false;el.style.setProperty("display","block","important");el.style.setProperty("visibility","visible","important")',
     toBeVisible: 'el.style.setProperty("display","none","important")',
     toBeInViewport: 'el.style.setProperty("display","none","important")',
     toHaveValue: 'el.value = el.value ? "" : "open-qa-mutation"',
@@ -54,11 +56,37 @@ function mutationFor(site: AssertionSite): Mutation {
     toHaveCount: "el.remove()",
     toHaveAttribute: "el.removeAttribute(arg)",
   };
-  if (!negative && operations[matcher] && (matcher !== "toHaveAttribute" || expected[0])) {
+  const negativeOperations: Record<string, string> = {
+    toBeVisible: operations.toBeHidden!,
+    toBeHidden: operations.toBeVisible!,
+    toBeInViewport: 'el.scrollIntoView({block:"center",behavior:"instant"})',
+    toBeEnabled: "el.disabled=false",
+    toBeDisabled: "el.disabled=true",
+    toBeChecked: 'el.checked=true;el.setAttribute("aria-checked","true")',
+    toHaveText: "el.textContent=arg",
+    toContainText: "el.textContent=arg",
+    toHaveValue: "el.value=arg",
+    toHaveAttribute: "el.setAttribute(arg[0],arg[1])",
+  };
+  const changingValue =
+    negative && ["toHaveText", "toContainText", "toHaveValue", "toHaveAttribute"].includes(matcher);
+  const valueIndex = matcher === "toHaveAttribute" ? 1 : 0;
+  if (changingValue && !/^["']/.test(expected[valueIndex] ?? ""))
+    return inversion("Expected value is not a literal browser value");
+  const operation = negative ? negativeOperations[matcher] : operations[matcher];
+  const arg =
+    matcher === "toHaveAttribute"
+      ? negative
+        ? `[${expected[0]},${expected[1]}]`
+        : expected[0]
+      : changingValue
+        ? expected[0]
+        : "undefined";
+  if (operation && arg) {
     // Never count an empty selection or failed injection as failure proof.
     return {
       kind: "dom",
-      setup: `const count = await actual.evaluateAll((nodes,arg) => {for(const el of nodes){${operations[matcher]}} return nodes.length;}, ${matcher === "toHaveAttribute" ? expected[0] : "undefined"}); if(!count) throw Error("OPEN_QA_NO_MUTATION_TARGET");`,
+      setup: `const count = await actual.evaluateAll((nodes,arg) => {for(const el of nodes){${operation}} return nodes.length;}, ${arg}); if(!count) throw Error("OPEN_QA_NO_MUTATION_TARGET");`,
     };
   }
   return inversion("No supported browser mutation for this subject and matcher");

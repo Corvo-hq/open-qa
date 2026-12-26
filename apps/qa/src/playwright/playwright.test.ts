@@ -116,6 +116,42 @@ it("records the example in Chromium, exports without a model in CI, and proves e
       }
     );
     expect(await readFile(second.spec, "utf8")).toBe(await readFile(spec, "utf8"));
+    const mismatch = scriptedRuntime([
+      [
+        {
+          kind: "tool_call",
+          id: "report",
+          tool: "step_done",
+          args: { mismatch: "The guide opens an unrelated page" },
+        },
+        { kind: "turn_end", reason: "done" },
+      ],
+    ]);
+    expect(
+      await runCommand(
+        flow,
+        { root, recordPlaywright: true, retries: 0 },
+        {
+          runtime: mismatch,
+          reviewer: {
+            evaluate: async () => ({
+              status: "completed",
+              checks: [],
+              findings: [],
+              reason: "Scripted review",
+            }),
+          },
+          output: () => {},
+        }
+      )
+    ).not.toBe(0);
+    const blocked = (await store.listRuns()).find((r) => r.run.id !== run!.run.id)!;
+    expect(blocked.findings).toMatchObject([
+      { step: "help", description: "The guide opens an unrelated page" },
+    ]);
+    await expect(
+      exportPlaywright(blocked.run.id, { root, out: join(root, "rejected") }, model)
+    ).rejects.toThrow("The guide opens an unrelated page");
     await mkdir(join(root, "node_modules"));
     await symlink(
       dirname(fileURLToPath(import.meta.resolve("playwright/package.json"))),
