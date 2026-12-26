@@ -36,7 +36,10 @@ export function observationTools(
           }
           return {
             data: {
-              ...boundedToolText(z.string().parse(await views[method](view, context))),
+              ...boundedToolText(
+                z.string().parse(await views[method](view, context)),
+                context.recordPlaywright
+              ),
             },
           };
         },

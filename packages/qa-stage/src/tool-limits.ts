@@ -16,7 +16,17 @@ export function fitsJson(value: unknown, maxBytes = MAX_TOOL_ARGS_BYTES): boolea
 }
 
 // Leave room for metadata even when JSON escaping or UTF-8 expands the text.
-export function boundedToolText(value: string): { text: string; truncated: boolean } {
+export function boundedToolText(
+  value: string,
+  preserveTail = false
+): { text: string; truncated: boolean } {
+  if (preserveTail && value.length > MAX_TOOL_TEXT_CHARS) {
+    const half = Math.floor(MAX_TOOL_TEXT_CHARS / 2) - 16;
+    return {
+      text: value.slice(0, half) + "\n[...truncated...]\n" + value.slice(-half),
+      truncated: true,
+    };
+  }
   let end = Math.min(value.length, MAX_TOOL_TEXT_CHARS);
   if (!fitsJson(value.slice(0, end), 48 * 1024)) {
     let low = 0;

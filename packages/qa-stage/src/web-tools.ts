@@ -155,7 +155,10 @@ async function resultSnapshot(
   context: ToolContext
 ): Promise<JsonObject> {
   try {
-    const { text, truncated } = boundedToolText(await views.snapshot(view, context));
+    const { text, truncated } = boundedToolText(
+      await views.snapshot(view, context),
+      context.recordPlaywright
+    );
     return { snapshot: text, truncated };
   } catch {
     // Evidence collection cannot undo an action that already completed.
@@ -204,6 +207,7 @@ export function webTools(views: PageViews, fallback?: PixelFallback): ToolComman
       const safeUrl = diagnosticUrl(page.url());
       const pagePath = URL.canParse(safeUrl) ? new URL(safeUrl).pathname : "/";
       const recording: JsonObject = {};
+      const beforeUrl = page.url();
       const deniedBefore = deniedNavigations(page);
       const result = await views
         .run(context.view!, context, async (page, context) => {
@@ -336,6 +340,27 @@ export function webTools(views: PageViews, fallback?: PixelFallback): ToolComman
                 break;
               case "web_click":
                 await locator!.click(opts);
+                if (
+                  context.recordPlaywright &&
+                  target.layer === "semantic" &&
+                  target.role === "link" &&
+                  page.url() === beforeUrl
+                ) {
+                  const href = (recording.locator as JsonObject | undefined)?.href;
+                  if (
+                    typeof href === "string" &&
+                    URL.canParse(href, beforeUrl) &&
+                    new URL(href, beforeUrl).href !== beforeUrl
+                  )
+                    await page
+                      .waitForURL((url) => url.href !== beforeUrl, {
+                        timeout: 3000,
+                        signal: context.signal,
+                      })
+                      .catch((error) => {
+                        if (!(error instanceof errors.TimeoutError)) throw error;
+                      });
+                }
                 break;
               case "web_fill":
                 await locator!.fill(String(args.value), opts);
