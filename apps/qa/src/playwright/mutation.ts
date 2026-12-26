@@ -17,6 +17,16 @@ function mutationFor(site: AssertionSite): Mutation {
         kind: "dom",
         setup: `await ${images}.evaluate(() => {const image=document.createElement("img");image.src="data:image/png;base64,AA==";document.body.append(image);});`,
       };
+    if (
+      subject.includes("scrollY + innerHeight >= document.documentElement.scrollHeight") &&
+      ["true", "false"].includes(expected[0] ?? "")
+    ) {
+      const forceBottom = (expected[0] === "false") !== negative;
+      const change = forceBottom
+        ? 'document.body.style.cssText+=";position:fixed!important;inset:0!important;overflow:hidden!important";document.documentElement.style.overflow="hidden";'
+        : 'const gap=document.createElement("div");gap.style.height="300vh";document.body.append(gap);scrollTo({top:0,behavior:"instant"});';
+      return { kind: "dom", setup: `await page.evaluate(()=>{${change}});` };
+    }
     if (/page\.evaluate\(\(\) => (?:window\.)?scrollY/.test(subject))
       return {
         kind: "dom",

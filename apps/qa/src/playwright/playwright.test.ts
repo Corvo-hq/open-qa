@@ -155,10 +155,10 @@ it("rejects exceptions, exclusions, and app response mocks before running the su
     const file = join(root, "unsafe.spec.ts");
     await writeFile(
       file,
-      `test.skip("hidden",()=>{});test.fixme("later",()=>{});
+      `test("empty",async({page})=>{await page.goto("/")});test.skip("hidden",()=>{});test.fixme("later",()=>{});
       test("mocked",async({page})=>{await page.route("**/*",r=>r.fulfill({body:"ok"}));try { expect(1).toBe(2) } catch {} });`
     );
-    expect(inspectSpec(file).problems).toHaveLength(4);
+    expect(inspectSpec(file).problems).toHaveLength(5);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

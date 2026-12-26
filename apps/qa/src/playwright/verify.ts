@@ -19,7 +19,14 @@ interface Receipt {
     retry: number;
     project: string;
     errors: string[];
-    assertions: { title: string; file?: string; line?: number; column?: number; error?: string }[];
+    assertions: {
+      title: string;
+      hook?: boolean;
+      file?: string;
+      line?: number;
+      column?: number;
+      error?: string;
+    }[];
   }[];
 }
 const reporter = `
@@ -30,9 +37,13 @@ module.exports=class {
   onStepEnd(test,result,step){
     if(step.category !== "expect") return;
     // expect.poll may report its internal matcher as a nested expect step.
-    for(let parent=step.parent; parent; parent=parent.parent) if(parent.category==="expect") return;
+    let hook=false;
+    for(let parent=step.parent; parent; parent=parent.parent) {
+      if(parent.category==="expect") return;
+      if(parent.category==="hook" || parent.category==="fixture") hook=true;
+    }
     const list=this.steps.get(result)||[]; this.steps.set(result,list);
-    list.push({title:step.title,...step.location,error:step.error?.message});
+    list.push({hook,title:step.title,...step.location,error:step.error?.message});
   }
   onTestEnd(test,result){
     this.tests.push({title:test.titlePath().slice(2).join(" › "),file:test.location.file,status:result.status,
@@ -79,6 +90,7 @@ async function run(options: {
       env: {
         ...process.env,
         OPEN_QA_VERIFY_RECEIPT: receipt,
+        PWTEST_CACHE_DIR: join(dir, "transform-cache"),
         ...(plugin && { PW_TEST_SOURCE_TRANSFORM: plugin, PW_TEST_SOURCE_TRANSFORM_SCOPE: scope }),
       },
     });
@@ -111,7 +123,7 @@ function baselineProblems(result: Receipt, spec: string) {
     }
     if (test.expected !== "passed" || test.status !== "passed" || test.retry !== 0)
       problems.push(test.title + " " + test.status + ": " + (test.errors[0] ?? test.expected));
-    if (!test.assertions.length) problems.push(test.title + " ran without expect");
+    if (!test.assertions.some((a) => !a.hook)) problems.push(test.title + " ran without expect");
     const key = JSON.stringify([test.title, test.project]);
     repeats.set(key, [...(repeats.get(key) ?? []), test.repeat]);
   }
@@ -212,7 +224,17 @@ export async function verifyPlaywright(
               s.file === step.file && s.line <= Number(step.line) && s.endLine >= Number(step.line)
           );
           if (!candidates.length) {
-            problems.push("Unrecognized runtime assertion in " + test.title + ": " + step.title);
+            problems.push(
+              "Unrecognized runtime assertion in " +
+                test.title +
+                ": " +
+                step.title +
+                " (" +
+                step.file +
+                ":" +
+                step.line +
+                ")"
+            );
             continue;
           }
           for (const s of candidates) {

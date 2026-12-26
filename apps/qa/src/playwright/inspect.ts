@@ -34,6 +34,7 @@ export function inspectSpec(spec: string) {
       true
     );
     const expects = new Set(["expect"]);
+    const tests = new Set(["test", "it"]);
     for (const node of source.statements) {
       if (!ts.isImportDeclaration(node) || !ts.isStringLiteral(node.moduleSpecifier)) continue;
       const from = node.moduleSpecifier.text;
@@ -41,6 +42,7 @@ export function inspectSpec(spec: string) {
       if (named && ts.isNamedImports(named))
         for (const entry of named.elements)
           if ((entry.propertyName ?? entry.name).text === "expect") expects.add(entry.name.text);
+          else if ((entry.propertyName ?? entry.name).text === "test") tests.add(entry.name.text);
       if (from.startsWith(".")) {
         const base = resolve(dirname(file), from);
         const stem = base.replace(/\.[cm]?js$/, "");
@@ -61,6 +63,15 @@ export function inspectSpec(spec: string) {
         diagnostic("catch may swallow errors");
       if (ts.isCallExpression(node)) {
         const name = node.expression;
+        if (ts.isIdentifier(name) && tests.has(name.text)) {
+          const body = node.arguments.at(-1);
+          if (
+            body &&
+            (ts.isArrowFunction(body) || ts.isFunctionExpression(body)) &&
+            !mayAssert(body.body, expects)
+          )
+            diagnostic("test contains no expect or assertion helper");
+        }
         if (ts.isPropertyAccessExpression(name)) {
           if (["skip", "fixme", "fail", "only"].includes(name.name.text))
             diagnostic("excluded or expected-failure test: " + name.name.text);
@@ -147,6 +158,20 @@ export function inspectSpec(spec: string) {
   inspect(resolve(spec));
   if (!sites.length) problems.push(basename(spec) + " contains no recognizable expect assertions");
   return { sites, problems };
+}
+// A user helper can contain the assertion in another module. The reporter
+// also checks that such a helper actually executed a matcher in the test.
+function mayAssert(node: ts.Node, expects: Set<string>): boolean {
+  if (ts.isCallExpression(node)) {
+    const callee = node.expression;
+    if (ts.isIdentifier(callee)) return true;
+    if (ts.isPropertyAccessExpression(callee)) {
+      const root = callee.expression.getText().split(/[.(]/)[0]!;
+      if (expects.has(root) || !["page", "context", "browser", "test", "console"].includes(root))
+        return true;
+    }
+  }
+  return ts.forEachChild(node, (child) => mayAssert(child, expects) || undefined) === true;
 }
 function endsWithThrow(block: ts.Block) {
   const last = block.statements.at(-1);
