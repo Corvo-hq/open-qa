@@ -17,6 +17,25 @@ export function createCli(
     .description("open-qa CLI")
     .version(pkg.version)
     .exitOverride();
+  const playwright = cli.command("playwright").description("Export and verify Playwright tests");
+  playwright
+    .command("export <run>")
+    .description("Compile a fresh public web recording to a standalone spec")
+    .option("--root <directory>", "QA directory containing runs", ".qa")
+    .requiredOption("--out <directory>", "New directory for the spec and helpers")
+    .addOption(
+      new Option("--runtime <name>", "Local subscription for assertion writing")
+        .choices(["claude-code", "codex"])
+        .default("claude-code")
+    )
+    .action(async (run, options) => {
+      const { tsImport } = await import("tsx/esm/api");
+      const { exportPlaywright } = (await tsImport(
+        "./playwright/export.ts",
+        import.meta.url
+      )) as typeof import("./playwright/export.ts");
+      console.log(JSON.stringify(await exportPlaywright(run, options)));
+    });
   for (const name of ["validate", "lint"] as const) {
     const command = cli
       .command(`${name} [path]`)

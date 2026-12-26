@@ -1,0 +1,17 @@
+key: workshop.help
+name: Workshop help
+story: The Workshop help heading is visible.
+tier: T1
+prod: never
+actors:
+  visitor:
+    views: [page]
+views:
+  page:
+    surface: web
+    start: /workshop-help
+steps:
+  - id: help
+    do: Confirm the Workshop help heading is visible. Verify the Read the guide link points to /missing-guide.
+    expect:
+      - web.visible: { view: page, role: heading, name: Workshop help }

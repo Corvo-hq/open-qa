@@ -1,0 +1,118 @@
+import { z } from "zod";
+import type { RunEvent } from "@corvo/qa-engine/protocol";
+
+type Action = Extract<RunEvent, { kind: "action" }>;
+export const recordedScenario = z.strictObject({
+  version: z.literal(1),
+  name: z.string(),
+  story: z.string(),
+  start: z.url(),
+  steps: z
+    .array(
+      z.strictObject({
+        id: z.string(),
+        instruction: z.string().min(1),
+        checks: z.array(z.object({ type: z.string() }).catchall(z.json())),
+      })
+    )
+    .min(1),
+});
+export type Step = z.infer<typeof recordedScenario>["steps"][number];
+const measured = z.strictObject({
+  frame: z.string(),
+  count: z.number().int().nonnegative(),
+  href: z.string().nullable(),
+  landmark: z.strictObject({ role: z.string(), name: z.string() }).nullable(),
+});
+
+export function literal(value: string) {
+  if (/\[redacted\]|\*\*\*|\{\{\s*secrets\./i.test(value))
+    throw new Error("Cannot export a redacted value");
+  return value
+    .split("{{run.marker}}")
+    .map((s) => JSON.stringify(s))
+    .join(" + marker + ")
+    .replace(/^"" \+ | \+ ""$/g, "");
+}
+export function roleLocator(base: string, role: string, name: string) {
+  return `${base}.getByRole(${literal(role)}, { name: ${literal(name)}, exact: true })`;
+}
+export function relativeUrl(url: string, start: string) {
+  const dest = new URL(url, start);
+  if (
+    !["http:", "https:"].includes(dest.protocol) ||
+    dest.origin !== new URL(start).origin ||
+    dest.username ||
+    dest.password
+  )
+    throw new Error("The recorded URL is outside the public web target");
+  return dest.pathname + dest.search + dest.hash;
+}
+export function actionsForStep(step: Step, events: Action[], start: string) {
+  const actions: { seq: number; tool: string; description: string; code: string[] }[] = [];
+  for (const event of events) {
+    if (/^view_|^step_/.test(event.tool)) continue;
+    const fail = (why: string): never => {
+      throw new Error(`${step.id}, action ${event.seq} (${event.tool}): ${why}`);
+    };
+    if (!event.ok) fail("failed action in the recording; record the intended journey again");
+    const arrived = event.data?.arrivedUrl;
+    if (typeof arrived !== "string")
+      throw new Error(`${step.id}: missing arrivedUrl; re-record with --record-playwright`);
+    const dest = relativeUrl(arrived, start);
+    const code: string[] = [];
+    const { args, tool, target } = event;
+    let description = tool;
+    if (tool === "web_goto") {
+      const path = relativeUrl(String(args.url), start);
+      if (typeof event.data?.linkToDestination !== "boolean") fail("missing link evidence");
+      if (event.data?.linkToDestination) {
+        const clause = step.instruction
+          .split(/[。；;\n]|(?<=\.)\s+/u)
+          .find(
+            (s) =>
+              s.includes(path) &&
+              /web_goto|直接(?:前往|開啟|開)|(?:go|navigate|open) directly|directly (?:visit|open|navigate)/i.test(
+                s
+              )
+          );
+        if (!clause || /\bif\b|若|如果/i.test(clause))
+          fail("direct navigation bypassed an existing link");
+      }
+      code.push(`await page.goto(${literal(path)});`);
+    } else if (tool === "web_scroll" && !args.ref && !args.targetRef) {
+      code.push(`await page.mouse.wheel(${Number(args.deltaX ?? 0)}, ${Number(args.deltaY)});`);
+    } else if (tool === "web_back" || tool === "web_reload")
+      code.push(tool === "web_back" ? "await page.goBack();" : "await page.reload();");
+    else if (["web_click", "web_fill", "web_select", "web_press", "web_wait_for"].includes(tool)) {
+      if (target?.layer !== "semantic" || !target.role)
+        throw new Error(`${step.id}: missing semantic target`);
+      const info = measured.safeParse(event.data?.locator);
+      if (!info.success)
+        throw new Error(`${step.id}: missing locator evidence; re-record with --record-playwright`);
+      const { frame, count, landmark, href } = info.data;
+      if (frame !== "main") fail("subframe actions need an explicit frame locator");
+      if (!count || (count > 1 && !landmark)) fail("the recorded locator is ambiguous or missing");
+      const locator = roleLocator(
+        count > 1 && landmark ? roleLocator("page", landmark.role, landmark.name) : "page",
+        target.role,
+        target.name ?? ""
+      );
+      description = `${tool} ${target.role} ${target.name ?? ""}`;
+      if (tool === "web_click") code.push(`await ${locator}.click();`);
+      if (tool === "web_fill") code.push(`await ${locator}.fill(${literal(String(args.value))});`);
+      if (tool === "web_press") code.push(`await ${locator}.press(${literal(String(args.key))});`);
+      if (tool === "web_select")
+        code.push(
+          `await ${locator}.selectOption([${z.array(z.string()).parse(args.values).map(literal).join(", ")}]);`
+        );
+      if (tool === "web_wait_for") code.push(`await ${locator}.waitFor({ state: "visible" });`);
+      if (tool === "web_click" && href !== null)
+        code.push(
+          `await page.waitForURL(url => url.href === new URL(${literal(dest)}, baseURL).href);`
+        );
+    } else fail("unsupported action; no coordinate or guessed fallback");
+    actions.push({ seq: event.seq, tool, description, code });
+  }
+  return actions;
+}
