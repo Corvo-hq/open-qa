@@ -502,7 +502,7 @@ export class ToolGateway {
             ...context,
             view,
           });
-          candidate.evidence = { snapshot };
+          candidate.evidence = { snapshot, ...(entry.viewport && { viewport: entry.viewport }) };
         }
         candidate.data = this.masking.redact(candidate.data);
         if (candidate.evidence) {

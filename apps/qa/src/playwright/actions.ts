@@ -22,6 +22,7 @@ const measured = z.strictObject({
   frame: z.string(),
   count: z.number().int().nonnegative(),
   href: z.string().nullable(),
+  structure: z.strictObject({ selector: z.string().min(1), heading: z.string() }).optional(),
   landmark: z.strictObject({ role: z.string(), name: z.string() }).nullable(),
 });
 
@@ -43,13 +44,20 @@ export function relativeUrl(url: string, start: string) {
     !["http:", "https:"].includes(dest.protocol) ||
     dest.origin !== new URL(start).origin ||
     dest.username ||
+    dest.pathname.startsWith("//") ||
     dest.password
   )
     throw new Error("The recorded URL is outside the public web target");
   return dest.pathname + dest.search + dest.hash;
 }
 export function actionsForStep(step: Step, events: Action[], start: string) {
-  const actions: { seq: number; tool: string; description: string; code: string[] }[] = [];
+  const actions: {
+    seq: number;
+    tool: string;
+    description: string;
+    arrived: string;
+    code: string[];
+  }[] = [];
   for (const event of events) {
     if (/^view_|^step_/.test(event.tool)) continue;
     const fail = (why: string): never => {
@@ -71,14 +79,19 @@ export function actionsForStep(step: Step, events: Action[], start: string) {
     if (tool === "web_goto") {
       const path = relativeUrl(String(args.url), start);
       if (typeof event.data?.linkToDestination !== "boolean") fail("missing link evidence");
-      if (event.data?.linkToDestination) {
+      if (
+        actions.some((a) => ["web_click", "screen_click", "screen_double_click"].includes(a.tool))
+      )
+        fail("direct navigation after a click in the same step");
+      {
         const clause = step.instruction
           .split(/[。；;\n]|(?<=\.)\s+/u)
           .find(
             (s) =>
               (s.match(/(?:https?:\/\/[^\s"'，。；;]+|\/[A-Za-z0-9_?&#=%./~-]*)/g) ?? []).some(
                 (url) =>
-                  URL.canParse(url, start) && new URL(url, start).href === new URL(path, start).href
+                  URL.canParse(url, start) &&
+                  new URL(url.replace(/[.,!?]+$/, ""), start).href === new URL(path, start).href
               ) &&
               !/\b(?:never|do not|don.t|without|avoid)\b|不(?:要|可|能|得)?(?:直接|用)|勿/i.test(
                 s
@@ -88,9 +101,15 @@ export function actionsForStep(step: Step, events: Action[], start: string) {
               )
           );
         if (!clause || /\bif\b|若|如果/i.test(clause))
-          fail("direct navigation bypassed an existing link");
+          fail(
+            "direct navigation requires an explicit, unconditional destination; an intended interaction may have been bypassed"
+          );
       }
       code.push(`await page.goto(${literal(path)});`);
+    } else if (tool === "web_wait_for" && typeof args.text === "string" && !args.ref) {
+      code.push(
+        `await page.getByText(${literal(args.text)}, { exact: true }).first().waitFor({ state: "visible" });`
+      );
     } else if (tool === "web_scroll" && !args.ref && !args.targetRef) {
       code.push(`await page.mouse.wheel(${Number(args.deltaX ?? 0)}, ${Number(args.deltaY)});`);
     } else if (tool === "web_back" || tool === "web_reload")
@@ -111,14 +130,18 @@ export function actionsForStep(step: Step, events: Action[], start: string) {
       const info = measured.safeParse(event.data?.locator);
       if (!info.success)
         throw new Error(`${step.id}: missing locator evidence; re-record with --record-playwright`);
-      const { frame, count, landmark, href } = info.data;
+      const { frame, count, landmark, href, structure } = info.data;
       if (frame !== "main") fail("subframe actions need an explicit frame locator");
-      if (!count || (count > 1 && !landmark)) fail("the recorded locator is ambiguous or missing");
-      const locator = roleLocator(
-        count > 1 && landmark ? roleLocator("page", landmark.role, landmark.name) : "page",
-        target.role,
-        target.name ?? ""
-      );
+      if (!count || (count > 1 && !landmark && !structure))
+        fail("the recorded locator is ambiguous or missing");
+      let scope = "page";
+      if (count > 1 && landmark) scope = roleLocator("page", landmark.role, landmark.name);
+      else if (count > 1 && structure) {
+        scope = `page.locator(${literal(structure.selector)})`;
+        if (structure.heading)
+          scope += `.filter({ has: ${roleLocator("page", "heading", structure.heading)} })`;
+      }
+      const locator = roleLocator(scope, target.role, target.name ?? "");
       description = `${tool} ${target.role} ${target.name ?? ""}`;
       if (tool === "screen_double_click") code.push(`await ${locator}.dblclick();`);
       if (tool === "web_click" || tool === "screen_click") code.push(`await ${locator}.click();`);
@@ -135,12 +158,10 @@ export function actionsForStep(step: Step, events: Action[], start: string) {
           fail("relative link lacks its recorded base URL; re-record");
         if (relativeUrl(href, typeof before === "string" ? before : start) !== dest)
           fail("the link destination differs from the URL reached; review the recording");
-        code.push(
-          `await page.waitForURL(url => url.href === new URL(${literal(dest)}, baseURL).href);`
-        );
+        code.push(`await expect(page).toHaveURL(new URL(${literal(dest)}, baseURL).href);`);
       }
     } else fail("unsupported action; no coordinate or guessed fallback");
-    actions.push({ seq: event.seq, tool, description, code });
+    actions.push({ seq: event.seq, tool, description, arrived, code });
   }
   return actions;
 }

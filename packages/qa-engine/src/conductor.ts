@@ -2225,8 +2225,8 @@ class Attempt {
 
   private collectEvidenceEvent(event: RunEvent): void {
     if (
-      this.deps.recordPlaywright &&
       event.kind === "action" &&
+      (this.deps.recordPlaywright || event.tool === "step_done") &&
       event.by === "agent" &&
       event.ok &&
       event.step

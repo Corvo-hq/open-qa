@@ -53,7 +53,7 @@ export const assertionSchema = z.discriminatedUnion("target", [
   }),
   z.strictObject({
     ...base,
-    target: z.enum(["navigation", "clicks"]),
+    target: z.literal("navigation"),
     matcher: z.enum(["includes", "includesPattern", "excludes", "excludesPattern"]),
     value: z.string(),
   }),
@@ -120,7 +120,6 @@ export function renderAssertion(a: z.infer<typeof assertionSchema>) {
       "page.evaluate(() => scrollY + innerHeight >= document.documentElement.scrollHeight - 1)",
     windows: "observed.windows",
     navigation: "observed.navigation",
-    clicks: "observed.clicks",
     submissions: "observed.submissions",
     media: "observed.media",
   };

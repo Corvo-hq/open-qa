@@ -22,3 +22,23 @@ it("measures a pixel click on a nested glyph against its actual landmark", async
     await browser.close();
   }
 });
+
+it("uses a unique structural container for same-name links and ignores layout-only pixel hits", async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.setContent(
+      '<main><section><h1>Workshops</h1><a href="/more">More</a></section><section><h2>Supplies</h2><a href="/more">More</a></section><div role="main" style="height:80px">Plain card</div></main>'
+    );
+    const target = await playwrightTarget(page.locator("section a").first(), page, "link", "More");
+    expect(target).toMatchObject({
+      count: 2,
+      landmark: null,
+      structure: { selector: "section", heading: "Workshops" },
+    });
+    const card = (await page.getByText("Plain card").boundingBox())!;
+    expect(await hitLocator(page, { x: card.x + 4, y: card.y + 4 })).toBeUndefined();
+  } finally {
+    await browser.close();
+  }
+});
