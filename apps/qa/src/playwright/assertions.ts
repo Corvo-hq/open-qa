@@ -7,41 +7,57 @@ const segment = z.discriminatedUnion("by", [
   z.strictObject({ by: z.literal("css"), selector: z.string().min(1) }),
   z.strictObject({ by: z.literal("first") }),
 ]);
-export const assertionSchema = z.strictObject({
+const base = {
   requirements: z.array(z.string()).min(1),
   after: z.number().int().nonnegative(),
-  target: z.enum([
-    "locator",
-    "url",
-    "scrollY",
-    "bottom",
-    "windows",
-    "navigation",
-    "clicks",
-    "submissions",
-    "media",
-  ]),
-  locator: z.array(segment).optional(),
-  matcher: z.enum([
-    "visible",
-    "inViewport",
-    "hidden",
-    "text",
-    "containsText",
-    "textPattern",
-    "value",
-    "attribute",
-    "count",
-    "checked",
-    "enabled",
-    "equals",
-    "excludes",
-    "excludesPattern",
-  ]),
-  value: z.union([z.string(), z.number(), z.boolean()]).optional(),
-  attribute: z.string().optional(),
   not: z.boolean().optional(),
-});
+};
+export const assertionSchema = z.discriminatedUnion("target", [
+  z.strictObject({
+    ...base,
+    target: z.literal("locator"),
+    locator: z.array(segment).min(1),
+    matcher: z.enum([
+      "visible",
+      "inViewport",
+      "hidden",
+      "text",
+      "containsText",
+      "textPattern",
+      "value",
+      "attribute",
+      "count",
+      "checked",
+      "enabled",
+    ]),
+    value: z.union([z.string(), z.number()]).optional(),
+    attribute: z.string().optional(),
+  }),
+  z.strictObject({
+    ...base,
+    target: z.literal("url"),
+    matcher: z.literal("equals"),
+    value: z.string().startsWith("/"),
+  }),
+  z.strictObject({
+    ...base,
+    target: z.enum(["scrollY", "windows", "submissions", "media"]),
+    matcher: z.literal("equals"),
+    value: z.number(),
+  }),
+  z.strictObject({
+    ...base,
+    target: z.literal("bottom"),
+    matcher: z.literal("equals"),
+    value: z.boolean(),
+  }),
+  z.strictObject({
+    ...base,
+    target: z.enum(["navigation", "clicks"]),
+    matcher: z.enum(["includes", "includesPattern", "excludes", "excludesPattern"]),
+    value: z.string(),
+  }),
+]);
 export const answerSchema = z.strictObject({
   steps: z.array(
     z.strictObject({
@@ -111,8 +127,8 @@ export function renderAssertion(a: z.infer<typeof assertionSchema>) {
   if (a.target === "url" || v === undefined) throw new Error("Expected a concrete value");
   const subject = `expect.poll(() => ${reads[a.target]})`;
   if (a.matcher === "equals") return `await ${subject}${neg}.toEqual(${v});`;
-  if (a.matcher === "excludes" && !a.not) return `await ${subject}.not.toContain(${v});`;
-  if (a.matcher === "excludesPattern" && !a.not)
-    return `await ${subject}.not.toEqual(expect.arrayContaining([expect.stringMatching(new RegExp(${v}))]));`;
-  throw new Error("Unsupported assertion combination");
+  const negative = a.matcher.startsWith("excludes") !== !!a.not ? ".not" : "";
+  if (a.matcher.endsWith("Pattern"))
+    return `await ${subject}${negative}.toEqual(expect.arrayContaining([expect.stringMatching(new RegExp(${v}))]));`;
+  return `await ${subject}${negative}.toContain(${v});`;
 }
