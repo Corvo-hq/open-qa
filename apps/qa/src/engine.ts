@@ -106,6 +106,7 @@ export interface EngineAdapters {
   connectStage?: (handle: StageHandle) => StageClient;
 }
 export interface EngineOptions extends EngineAdapters {
+  recordPlaywright?: boolean;
   budgetPrices?: string;
   budgetRoutes?: Awaited<ReturnType<typeof prepareBudgetRoutes>>;
   onBudget?: (id: string, summary: ModelBudgetSummary) => void;
@@ -627,6 +628,7 @@ export function createEngine(options: EngineOptions) {
       ),
     reviewerTimeoutMs: (options.reviewerConfig?.timeoutMs ?? 60_000) + 5000,
     reviewerScreenshots: options.reviewerConfig?.screenshots !== false,
+    recordPlaywright: options.recordPlaywright,
     replay: options.replay,
     replayImage: (runId, crop) => loadReplayImage(options.root, runId, crop),
     replayCache: options.replayCache ?? new FileReplayCache(options.root, redactor),

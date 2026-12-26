@@ -124,6 +124,7 @@ const PROGRESS = new Set<RunEventInput["type"]>([
 ]);
 
 export interface ConductorDeps {
+  recordPlaywright?: boolean;
   withHardBudget?(
     runId: string,
     usd: number,
@@ -338,6 +339,8 @@ class Attempt {
   private readonly deterministicFailures = new Set<string>();
   private readonly judgeResults = new Map<string, JudgeResult>();
   private readonly reviewInputs = new Map<string, ReviewEvidence["steps"][number]>();
+  private readonly completedReports = new Set<string>();
+  private readonly discrepancies: import("./protocol").Finding[] = [];
   private readonly reviewResults: ReviewerResult[] = [];
   private reviewFinished = false;
   private setupStarted = false;
@@ -430,12 +433,52 @@ class Attempt {
 
   async run(external?: AbortSignal): Promise<AttemptRecord> {
     const { deps, plan } = this;
+    if (
+      deps.recordPlaywright &&
+      (plan.lanes.length !== 1 ||
+        Object.keys(plan.views).length !== 1 ||
+        Object.values(plan.views)[0]?.surface !== "web" ||
+        plan.lease ||
+        plan.lanes[0]?.spec.lease ||
+        plan.run ||
+        plan.hooks.setup.length ||
+        plan.hooks.teardown.length ||
+        plan.lanes.some((lane) =>
+          lane.steps.some(
+            (step) =>
+              !step.do ||
+              step.run ||
+              step.judge ||
+              step.barrier ||
+              step.waitFor ||
+              Object.keys(step.save).length
+          )
+        ))
+    )
+      throw new Error(
+        "Playwright recording requires a single public web view with agent steps and no lifecycle hooks"
+      );
     await deps.store.createRun({
       id: this.runId,
       flow: plan.key,
       startedAt: this.startedAt,
       metadata: {
         attempt: this.attempt,
+        ...(deps.recordPlaywright && {
+          playwright: this.redactor.json({
+            version: 1,
+            name: plan.name,
+            story: plan.story,
+            start: new URL(Object.values(plan.views)[0]?.start ?? "/", deps.target.url).href,
+            steps: plan.lanes.flatMap((lane) =>
+              lane.steps.map((step) => ({
+                id: step.id,
+                instruction: step.do ?? "",
+                checks: [...step.expect, ...(lane.expectAlways ?? [])],
+              }))
+            ),
+          }),
+        }),
         ...(this.retryOf !== undefined && { retryOf: this.retryOf }),
       },
     });
@@ -1667,6 +1710,7 @@ class Attempt {
               actor,
               step: step.id,
               level: step.level,
+              ...(this.deps.recordPlaywright && { recordPlaywright: true }),
               ...(step.barrier && { barrier: step.barrier }),
             },
             signal
@@ -1931,6 +1975,15 @@ class Attempt {
         reason: "error",
         message: `Agent did not save ${unsaved.map(([name]) => name).join(", ")} with vars_set`,
       });
+    if (this.deps.recordPlaywright && state.phase !== "failed") {
+      const issue = this.discrepancies.find((finding) => finding.step === step.id);
+      if (issue || !this.completedReports.has(step.id))
+        return transitionStep(state, {
+          type: "fail",
+          reason: "blocked",
+          message: issue?.description ?? "Missing step_done mismatch report",
+        });
+    }
     return state;
   }
 
@@ -2023,6 +2076,9 @@ class Attempt {
     try {
       for await (const event of session.turn(
         buildStepInstruction(step) +
+          (this.deps.recordPlaywright
+            ? "\nRecord the requested user journey using semantic web tools. Use links, including those in the footer. Direct navigation is permitted only when explicitly instructed and its preconditions hold. If the requested control leads elsewhere, stop immediately and report the discrepancy. End each step with step_done({note, mismatch}), using an empty mismatch string only when everything matched. Describe all discrepancies, including those noticed before any workaround. Do not take an alternate route."
+            : "") +
           (replayFailure
             ? replayFailure.attempted
               ? `\nReplay stopped: ${replayFailure.reason}. Inspect the current state before acting. Do not repeat completed mutations. Resume at the failed command, not at the start of the step. The failed command may also have taken effect; verify its outcome before retrying.`
@@ -2168,6 +2224,33 @@ class Attempt {
   }
 
   private collectEvidenceEvent(event: RunEvent): void {
+    if (
+      this.deps.recordPlaywright &&
+      event.kind === "action" &&
+      event.by === "agent" &&
+      event.ok &&
+      event.step
+    ) {
+      const reason =
+        event.tool === "step_done"
+          ? event.args.mismatch
+          : event.tool === "step_blocked"
+            ? event.args.reason
+            : undefined;
+      if (typeof reason === "string") {
+        if (event.tool === "step_done") this.completedReports.add(event.step);
+        if (reason.trim())
+          this.discrepancies.push({
+            actor: event.actor,
+            step: event.step,
+            category: "functional",
+            severity: "medium",
+            description: reason.trim(),
+            eventSeqs: [event.seq],
+            shots: [],
+          });
+      }
+    }
     const entries: [string | undefined, unknown][] = [];
     if (event.kind === "action" || event.kind === "heal_result") {
       entries.push([event.beforeShot, event.beforeShotMasked], [event.shot, event.shotMasked]);
@@ -2767,9 +2850,12 @@ class Attempt {
       ...(this.resultEvidence.size && { evidence: [...this.resultEvidence.values()] }),
       verdict: result.verdict,
       finishedAt: this.deps.clock.now(),
-      findings: this.reviewResults.flatMap((result) =>
-        result.status === "completed" ? result.findings : []
-      ),
+      findings: [
+        ...this.discrepancies,
+        ...this.reviewResults.flatMap((result) =>
+          result.status === "completed" ? result.findings : []
+        ),
+      ],
       ...(reason !== undefined && { reason }),
     });
     return {

@@ -1,3 +1,4 @@
+import { playwrightTarget } from "./playwright-target";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { replayLocator, verifyReplayCrop } from "./page-replay";
@@ -202,6 +203,7 @@ export function webTools(views: PageViews, fallback?: PixelFallback): ToolComman
       const pagePathHash = views.pagePathHash(page.url());
       const safeUrl = diagnosticUrl(page.url());
       const pagePath = URL.canParse(safeUrl) ? new URL(safeUrl).pathname : "/";
+      const recording: JsonObject = {};
       const deniedBefore = deniedNavigations(page);
       const result = await views
         .run(context.view!, context, async (page, context) => {
@@ -276,6 +278,20 @@ export function webTools(views: PageViews, fallback?: PixelFallback): ToolComman
             if (locator && !(await locator.count()))
               throw new StageError(400, "stale_ref", browserErrors.stale_ref!);
             if (locator) target = await describeTarget(locator, ref, context);
+            if (context.recordPlaywright && locator && target.layer === "semantic")
+              recording.locator = await playwrightTarget(
+                locator,
+                page,
+                target.role ?? "",
+                target.name ?? ""
+              );
+            if (context.recordPlaywright && tool === "web_goto")
+              recording.linkToDestination = await page
+                .locator("a[href]")
+                .evaluateAll(
+                  (links, url) => links.some((a) => (a as HTMLAnchorElement).href === url),
+                  String(args.url)
+                );
             if (locator && tool !== "web_scroll") {
               let point;
               for (attempts = 1; attempts <= 2; attempts++) {
@@ -456,7 +472,13 @@ export function webTools(views: PageViews, fallback?: PixelFallback): ToolComman
       });
       return {
         ...result,
-        evidence: { ...result.evidence, browserOperationId: operationId, pagePathHash, pagePath },
+        evidence: {
+          ...result.evidence,
+          ...(context.recordPlaywright && { ...recording, arrivedUrl: page.url() }),
+          browserOperationId: operationId,
+          pagePathHash,
+          pagePath,
+        },
       };
     },
   }));

@@ -484,7 +484,26 @@ export class ToolGateway {
         firing.started();
       }
       try {
+        if (
+          context.recordPlaywright &&
+          name === "step_done" &&
+          typeof parsed.data.mismatch !== "string"
+        )
+          throw new ToolFailure(
+            "invalid_input",
+            "step_done requires mismatch (empty string if none)"
+          );
         const candidate = outputSchema.parse(await command.execute(parsed.data, context));
+        if (context.recordPlaywright && name === "step_done") {
+          const [entry] = this.listViews(context.actor);
+          if (!entry) throw new ToolFailure("missing_view", "Cannot record the end of the step");
+          const view = String(entry.view);
+          const snapshot = await this.viewDriver(view, context.actor).snapshot(view, {
+            ...context,
+            view,
+          });
+          candidate.evidence = { snapshot };
+        }
         candidate.data = this.masking.redact(candidate.data);
         if (candidate.evidence) {
           candidate.evidence = this.masking.redact(candidate.evidence);
@@ -635,6 +654,7 @@ export class ToolGateway {
     }
     context = {
       ...context,
+      recordPlaywright: this.steps.get(session.actor)?.recordPlaywright,
       level: this.steps.get(session.actor)?.level,
       step: this.steps.has(session.actor)
         ? this.steps.get(session.actor)!.step

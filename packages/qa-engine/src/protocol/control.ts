@@ -156,6 +156,7 @@ export const openViewResponseSchema = z.strictObject({
   browserSettings: observedWebDeviceSchema.optional(),
 });
 export const setStepRequestSchema = z.strictObject({
+  recordPlaywright: z.boolean().optional(),
   actor: idSchema,
   step: idSchema.optional(),
   barrier: idSchema.optional(),

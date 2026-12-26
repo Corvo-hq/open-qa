@@ -28,6 +28,7 @@ export interface ViewObservation {
   fingerprint: string;
 }
 export interface ToolContext {
+  readonly recordPlaywright?: boolean;
   readonly replay?: ReplayRequest["commands"][number];
   readonly actor: string;
   readonly view?: string;

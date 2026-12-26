@@ -159,6 +159,7 @@ export function createCli(
     });
   cli
     .command("run <path>")
+    .option("--record-playwright", "Record a fresh single-page scenario for Playwright export")
     .option("--run-context <file>", "JSON with CI, build and traceability references")
     .option("--accept-estimate", "Accept historical cost estimates above confirmation thresholds")
     .description("Run a flow or suite directory")
