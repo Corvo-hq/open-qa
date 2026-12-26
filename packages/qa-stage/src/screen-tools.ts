@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { hitLocator, playwrightTarget, waitForRecordedLink } from "./playwright-target";
 import { describeTarget } from "./web-tools";
 import { replayLocator, verifyReplayCrop } from "./page-replay";
 import type { Page } from "playwright";
@@ -114,12 +115,32 @@ async function execute(
   context.signal?.throwIfAborted();
   switch (tool) {
     case "screen_click":
-    case "screen_double_click":
+    case "screen_double_click": {
+      const before = page.url();
+      if (context.recordPlaywright) {
+        const locator = await hitLocator(page, target.point);
+        if (locator) {
+          const { role, name } = await describeTarget(locator, undefined, context);
+          if (role)
+            output.evidence = {
+              hitTarget: { role, name: name ?? "" },
+              locator: await playwrightTarget(locator, page, role, name ?? ""),
+            };
+        }
+      }
       await movePointer(page, target);
       await page.mouse.click(target.point.x, target.point.y, {
         clickCount: tool === "screen_double_click" ? 2 : 1,
       });
+      if (context.recordPlaywright)
+        await waitForRecordedLink(
+          page,
+          before,
+          (output.evidence?.locator as JsonObject | undefined)?.href,
+          context.signal
+        );
       break;
+    }
     case "screen_drag": {
       await movePointer(page, target);
       const started = Date.now();
@@ -175,9 +196,18 @@ export function screenTools(views: PageViews, dir: string): ToolCommand[] {
     execute: (args, context) => {
       const output: ToolOutput = { data: {} };
       return views
-        .run(context.view!, context, (page, context) =>
-          execute(name, args, page, context, dir, output)
-        )
+        .run(context.view!, context, async (page, context) => {
+          const beforeUrl = page.url();
+          const result = await execute(name, args, page, context, dir, output);
+          if (context.recordPlaywright)
+            result.evidence = {
+              frame: "main",
+              beforeUrl,
+              ...result.evidence,
+              arrivedUrl: page.url(),
+            };
+          return result;
+        })
         .catch((error) => ({
           ...output,
           error:

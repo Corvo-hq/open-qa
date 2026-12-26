@@ -61,7 +61,12 @@ export function actionsForStep(step: Step, events: Action[], start: string) {
       throw new Error(`${step.id}: missing arrivedUrl; re-record with --record-playwright`);
     const dest = relativeUrl(arrived, start);
     const code: string[] = [];
-    const { args, tool, target } = event;
+    const { args, tool } = event;
+    const hit = z.object({ role: z.string(), name: z.string() }).safeParse(event.data?.hitTarget);
+    const target =
+      event.target?.layer === "pixel" && hit.success
+        ? { layer: "semantic" as const, ...hit.data }
+        : event.target;
     let description = tool;
     if (tool === "web_goto") {
       const path = relativeUrl(String(args.url), start);
@@ -71,7 +76,13 @@ export function actionsForStep(step: Step, events: Action[], start: string) {
           .split(/[。；;\n]|(?<=\.)\s+/u)
           .find(
             (s) =>
-              s.includes(path) &&
+              (s.match(/(?:https?:\/\/[^\s"'，。；;]+|\/[A-Za-z0-9_?&#=%./~-]*)/g) ?? []).some(
+                (url) =>
+                  URL.canParse(url, start) && new URL(url, start).href === new URL(path, start).href
+              ) &&
+              !/\b(?:never|do not|don.t|without|avoid)\b|不(?:要|可|能|得)?(?:直接|用)|勿/i.test(
+                s
+              ) &&
               /web_goto|直接(?:前往|開啟|開)|(?:go|navigate|open) directly|directly (?:visit|open|navigate)/i.test(
                 s
               )
@@ -84,7 +95,17 @@ export function actionsForStep(step: Step, events: Action[], start: string) {
       code.push(`await page.mouse.wheel(${Number(args.deltaX ?? 0)}, ${Number(args.deltaY)});`);
     } else if (tool === "web_back" || tool === "web_reload")
       code.push(tool === "web_back" ? "await page.goBack();" : "await page.reload();");
-    else if (["web_click", "web_fill", "web_select", "web_press", "web_wait_for"].includes(tool)) {
+    else if (
+      [
+        "web_click",
+        "screen_click",
+        "screen_double_click",
+        "web_fill",
+        "web_select",
+        "web_press",
+        "web_wait_for",
+      ].includes(tool)
+    ) {
       if (target?.layer !== "semantic" || !target.role)
         throw new Error(`${step.id}: missing semantic target`);
       const info = measured.safeParse(event.data?.locator);
@@ -99,7 +120,8 @@ export function actionsForStep(step: Step, events: Action[], start: string) {
         target.name ?? ""
       );
       description = `${tool} ${target.role} ${target.name ?? ""}`;
-      if (tool === "web_click") code.push(`await ${locator}.click();`);
+      if (tool === "screen_double_click") code.push(`await ${locator}.dblclick();`);
+      if (tool === "web_click" || tool === "screen_click") code.push(`await ${locator}.click();`);
       if (tool === "web_fill") code.push(`await ${locator}.fill(${literal(String(args.value))});`);
       if (tool === "web_press") code.push(`await ${locator}.press(${literal(String(args.key))});`);
       if (tool === "web_select")
@@ -107,10 +129,16 @@ export function actionsForStep(step: Step, events: Action[], start: string) {
           `await ${locator}.selectOption([${z.array(z.string()).parse(args.values).map(literal).join(", ")}]);`
         );
       if (tool === "web_wait_for") code.push(`await ${locator}.waitFor({ state: "visible" });`);
-      if (tool === "web_click" && href !== null)
+      if (["web_click", "screen_click", "screen_double_click"].includes(tool) && href !== null) {
+        const before = event.data?.beforeUrl;
+        if (typeof before !== "string" && !href.startsWith("/") && !URL.canParse(href))
+          fail("relative link lacks its recorded base URL; re-record");
+        if (relativeUrl(href, typeof before === "string" ? before : start) !== dest)
+          fail("the link destination differs from the URL reached; review the recording");
         code.push(
           `await page.waitForURL(url => url.href === new URL(${literal(dest)}, baseURL).href);`
         );
+      }
     } else fail("unsupported action; no coordinate or guessed fallback");
     actions.push({ seq: event.seq, tool, description, code });
   }

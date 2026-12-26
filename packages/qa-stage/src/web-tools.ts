@@ -1,4 +1,4 @@
-import { playwrightTarget } from "./playwright-target";
+import { playwrightTarget, waitForRecordedLink } from "./playwright-target";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { replayLocator, verifyReplayCrop } from "./page-replay";
@@ -343,24 +343,14 @@ export function webTools(views: PageViews, fallback?: PixelFallback): ToolComman
                 if (
                   context.recordPlaywright &&
                   target.layer === "semantic" &&
-                  target.role === "link" &&
-                  page.url() === beforeUrl
-                ) {
-                  const href = (recording.locator as JsonObject | undefined)?.href;
-                  if (
-                    typeof href === "string" &&
-                    URL.canParse(href, beforeUrl) &&
-                    new URL(href, beforeUrl).href !== beforeUrl
-                  )
-                    await page
-                      .waitForURL((url) => url.href !== beforeUrl, {
-                        timeout: 3000,
-                        signal: context.signal,
-                      })
-                      .catch((error) => {
-                        if (!(error instanceof errors.TimeoutError)) throw error;
-                      });
-                }
+                  target.role === "link"
+                )
+                  await waitForRecordedLink(
+                    page,
+                    beforeUrl,
+                    (recording.locator as JsonObject | undefined)?.href,
+                    context.signal
+                  );
                 break;
               case "web_fill":
                 await locator!.fill(String(args.value), opts);
@@ -499,7 +489,12 @@ export function webTools(views: PageViews, fallback?: PixelFallback): ToolComman
         ...result,
         evidence: {
           ...result.evidence,
-          ...(context.recordPlaywright && { ...recording, arrivedUrl: page.url() }),
+          ...(context.recordPlaywright && {
+            frame: "main",
+            beforeUrl,
+            ...recording,
+            arrivedUrl: page.url(),
+          }),
           browserOperationId: operationId,
           pagePathHash,
           pagePath,
